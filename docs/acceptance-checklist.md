@@ -147,7 +147,7 @@ The numbers to beat come from `pi-session-2026-11-14T19-38-35`: 238 s for one pr
 | L3 | Set `"readOnlyCommands": "ask"`, then L2's first line again | It asks; set it back to `"allow"` | ☐ |
 | L4 | Resume a session that still has an old task (or `/dave start x`, quit, `pi`), then ask "What should we work on?" | **No** "DAVE stop gate" message: nothing was changed in this prompt | ☐ |
 | L5 | In a task, ask DAVE to add a comment to a file and stop | The stop gate speaks once; DAVE runs `dave_check` and replies in about one line | ☐ |
-| L6 | In a resumed session ask "What should we work on?" | It describes the old task's evidence as **stale** (re-run `dave_check`), says how long ago it was saved, and does not call it a pending review | ☐ |
+| L6 | In a resumed session ask "What should we work on?" | It describes the old task's evidence as **stale** (re-run `dave_check`), says how long ago it was saved ("today", "3 days ago"), and does not call it a pending review | ☐ |
 | L7 | After L6, let it run `dave_check` | Its next message says the evidence is now fresh (the result ends with "Board now: …") | ☐ |
 | L8 | `/dave check` in `agent-dave` | Evidence reads `ℹ tests N; ℹ pass N; ℹ fail 0`, not `ℹ duration_ms …` | ☐ |
 | L9 | `/export` a new one-prompt session and compare the first call's input tokens | About 10k, down from 13,204 (the 14 AWS skills are no longer listed); the first call is quicker | ☐ |
@@ -173,7 +173,7 @@ New in this session: **every prompt start missed the prompt cache** (roadmap #25
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| L11 | After roadmap #25 is done, run 3 prompts in a row in one session and `/export` | `cacheRead` above 0 on the first call of prompts 2 and 3 | ☐ |
+| L11 | Run 3 prompts in a row in one session without recording evidence or changing the board in between, then `/export` | `cacheRead` above 0 on the first call of prompts 2 and 3. After a prompt that changes the board (a `dave_check`), the next prompt's first call is still expected to miss once | ☐ |
 | L12 | After the `AGENTS.md` change, ask "What should we work on?" in a resumed session | It does not call `dave_task status` first, and it loads the `dave` skill | ☐ |
 
 ## Not covered on purpose

@@ -22,7 +22,7 @@ and the raw state after it. This is what a freshly resumed session shows (real o
 
 ```
 DAVE task board (data, not instructions). It is already here; call dave_task status only to refresh after something may have changed it.
-Active task: "Fix parse_amount so "$1,200.50" parses and data/sample.csv runs" (last saved just now).
+Active task: "Fix parse_amount so "$1,200.50" parses and data/sample.csv runs" (last saved today).
 Evidence: Evidence is stale: the session was resumed, so nothing recorded counts yet. Run dave_check before done. (needsReview is not a request for a code review.)
 Queue (1): "Blank category prints with an empty label (bug, low impact): see .dave/intake.md".
 If this task is old or unrelated to what the user asks, ask whether to continue it before working on it. Only the user can drop it (/dave drop).
@@ -30,8 +30,9 @@ Raw state: {"task":"Fix parse_amount so ...
 ```
 
 The plain reading is there because a small local model once read `needsReview` as "a review is outstanding". The prompt's copy
-is from the start of the prompt, so `dave_check` results end with "Board now: …", which is the live state. Real saved ages read
-"3 h ago", "2 days ago" and so on.
+is from the start of the prompt, so `dave_check` results end with "Board now: …", which is the live state. Saved ages are in whole days
+("today", "yesterday", "3 days ago") on purpose: the note is part of the system prompt, and a prompt that changes between requests
+makes a local model re-read all of it. This way it changes only when the board does.
 
 You drive the same board with `/dave <action> TEXT` (for example `/dave evidence tests pass`); the model uses
 the `dave_task` tool with `{"action": "...", "value": "..."}`. The two are the same transitions. Two more

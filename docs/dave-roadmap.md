@@ -106,12 +106,14 @@ The `AGENTS.md` changes made for #23 (approved by Sawyer, 2026-11-14):
 
 Five prompts, 513 s. Generation 233 s (1,890 output tokens), 107 s waiting on a person, tools under 2 s.
 
-- [ ] **#25 The prompt cache is missed on every new prompt.** All 4 prompt starts had `cacheRead` 0 (27 to 38 s each); inside a prompt the
+- [~] **#25 The prompt cache is missed on every new prompt.** Part (a) done 2026-11-14: ages are now whole days ("today", "yesterday"), so the
+  board note is identical from prompt to prompt while the board is unchanged (checked on the real extension). Part (b) is optional and
+  still open. Original finding: All 4 prompt starts had `cacheRead` 0 (27 to 38 s each); inside a prompt the
   cache works (e.g. 10,567 cached tokens on the second call). The 3 misses after the first cost 98 s, about 60 s of it prefill a hit
   would have avoided. Cause: the system prompt differs between prompts: the board note's "last saved N min ago" (added under #20) and the
-  raw board, which changes whenever evidence is recorded. **Decision needed:**
-  - (a) day-granular age ("saved today / 2 days ago") so the text is stable all day: fixes the age part only, low risk
-  - (b) as (a), plus the board sent as a trailing message through pi's `context` event (the system prompt becomes constant, so
+  raw board, which changes whenever evidence is recorded. Options were:
+  - [x] (a) day-granular age ("saved today / 2 days ago") so the text is stable all day: fixes the age part only, low risk
+  - [ ] (b) as (a), plus the board sent as a trailing message through pi's `context` event (the system prompt becomes constant, so
     even a board change costs only the last few hundred tokens): fixes all of it, but changes how the 27B quantized model sees the
     board, so it needs a live A/B (checklist L11)
 - [x] **#26 `2>/dev/null` made read-only commands ask.** `namesOnlyHere` counted `/dev/null` as a real file outside the project; it now uses the
