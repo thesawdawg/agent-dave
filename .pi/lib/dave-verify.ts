@@ -1,0 +1,109 @@
+/**
+ * DAVE's verification wiring for pi: the `dave_check` tool, the after-edit check, and the stop gate.
+ *
+ *  - dave_check / `/dave check` runs the profile's "verify" commands (.pi/checks.json) itself and records each
+ *    result as board evidence, stamped with the working-tree fingerprint. DAVE ran it; the model did not just say so.
+ *  - After an edit or write, the profile's "afterEdit" commands run, and a failure is appended to the tool
+ *    result so the model sees it at once. A pass adds nothing, to keep the context small.
+ *  - Stop gate: when the model is about to stop with a task active, files changed since the task began, and the
+ *    evidence is missing, stale or failing, it is told once per prompt and gets one more turn.
+ */
+import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-agent';
+import type {TSchema} from 'typebox';
+import type {TaskBoard} from './board.ts';
+import {evidenceLine, loadProfile, passed, runCheck, type CheckResult, type Profile} from './checks.ts';
+import {treeFingerprint} from './tree-fingerprint.ts';
+
+/** Tools whose successful result means files may have changed. */
+const EDIT_TOOLS: ReadonlySet<string> = new Set(['write', 'edit', 'multiedit']);
+
+/** Records one board action (stamping the tree, saving the board); supplied by dave.ts. */
+export type RecordAction = (action: string, value: string, ctx: ExtensionContext, options?: {ran?: boolean; failed?: boolean}) => Promise<string>;
+
+export type Verification = {
+  /** Run the verify checks and record evidence. Throws a plain sentence when it cannot. */
+  runVerify: (ctx: ExtensionContext, signal?: AbortSignal) => Promise<string>;
+  /** Call at the start of every user prompt so the stop gate can speak once for it. */
+  newPrompt: () => void;
+};
+
+/** A check result as the model should read it: the line, plus output when it did not pass. */
+function describe(result: CheckResult): string {
+  return passed(result) ? `PASS ${evidenceLine(result)}` : `FAIL ${evidenceLine(result)}\n${result.output}`;
+}
+
+/** Load the profile or explain, in one sentence, why there is none. */
+function requireProfile(ctx: ExtensionContext): Profile {
+  if (!ctx.cwd) throw new Error('There is no working folder to run checks in.');
+  const {profile, problem} = loadProfile(ctx.cwd);
+  if (problem) throw new Error(problem);
+  if (!profile) throw new Error('There is no .pi/checks.json. Ask the user to add one; changes to it need their approval.');
+  return profile;
+}
+
+export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record: RecordAction): Verification {
+  let nudged = false;
+  let queue: Promise<unknown> = Promise.resolve();
+
+  const runVerify = async (ctx: ExtensionContext, signal?: AbortSignal): Promise<string> => {
+    const profile = requireProfile(ctx);
+    if (!profile.verify.length) throw new Error('.pi/checks.json has no "verify" checks. Ask the user to add them.');
+    if (!board.state.task) throw new Error('No active task. Use dave_task start first, so the results have somewhere to be recorded.');
+    const lines: string[] = [];
+    let failures = 0;
+    for (const check of profile.verify) {
+      const result = await runCheck(ctx.cwd, check, profile.timeoutMs, signal);
+      if (!passed(result)) failures++;
+      // Cumulative: a later passing check must not clear an earlier failure in the same run.
+      await record('evidence', evidenceLine(result), ctx, {ran: true, failed: failures > 0});
+      lines.push(describe(result));
+    }
+    lines.push(failures ? `${failures} of ${profile.verify.length} checks failed. Fix the problem, then run dave_check again.` : `All ${profile.verify.length} checks passed. Evidence recorded.`);
+    return lines.join('\n\n');
+  };
+
+  pi.registerTool({
+    name: 'dave_check', label: 'DAVE project checks',
+    description: 'Run the project\'s reviewed verify checks from .pi/checks.json and record each result as task evidence. Use it instead of describing a test result yourself; done is refused while the last run failed or files changed since it.',
+    parameters: {type: 'object', properties: {}, additionalProperties: false} as TSchema,
+    async execute(_id, _params, signal, _update, ctx) {
+      return {content: [{type: 'text', text: await runVerify(ctx, signal)}], details: {}};
+    },
+  });
+
+  // After an edit: cheap checks, failures only. Serialized so overlapping edits do not run checks on top of each other.
+  pi.on('tool_result', async (event, ctx) => {
+    if (!EDIT_TOOLS.has(event.toolName) || event.isError || !ctx.cwd) return undefined;
+    const {profile} = loadProfile(ctx.cwd);
+    if (!profile?.afterEdit.length) return undefined;
+    const run = queue.then(async () => {
+      const results: CheckResult[] = [];
+      for (const check of profile.afterEdit) results.push(await runCheck(ctx.cwd, check, profile.timeoutMs, ctx.signal));
+      return results.filter(r => !passed(r));
+    });
+    queue = run.catch(() => undefined);
+    const failed = await run;
+    if (!failed.length) return undefined;
+    const text = `\n[DAVE after-edit check failed]\n${failed.map(describe).join('\n\n')}`;
+    return {content: [...event.content, {type: 'text' as const, text}]};
+  });
+
+  // Stop gate: one nudge per user prompt, then let the model stop.
+  pi.on('agent_before_settle', async (event, ctx) => {
+    const s = board.state;
+    if (nudged || !s.task || !ctx.cwd) return undefined;
+    const {profile} = loadProfile(ctx.cwd);
+    if (profile && !profile.stopGate) return undefined;
+    const tree = await treeFingerprint(ctx.cwd);
+    if (!tree || tree === s.startTree) return undefined; // unknown, or nothing changed since the task began
+    const stale = tree !== s.evidenceTree || s.needsReview;
+    if (!stale && !s.checksFailing) return undefined;
+    nudged = true;
+    const content = s.checksFailing && !stale
+      ? 'DAVE stop gate: the last check failed. Fix it and run dave_check again before you report this task as done.'
+      : 'DAVE stop gate: files changed since the last recorded evidence (or none is recorded). Run dave_check, or the relevant checks, and record the result with dave_task evidence before you report this task as done. If nothing needs checking, say why.';
+    return {entries: [...(event.entries ?? []), {type: 'custom_message' as const, customType: 'dave-stop-gate', content, display: true}], continue: true};
+  });
+
+  return {runVerify, newPrompt: () => { nudged = false; }};
+}

@@ -9,6 +9,8 @@ For a defect, reproduce it before changing code. Prefer minimal behavioral tests
 Implement small reversible changes using the existing stack. Preserve unrelated modifications.
 Run relevant checks, inspect the diff, and exercise UI changes in a browser when available.
 Record verification commands, outcomes, unavailable checks, decisions and next steps in the task board.
+When the project has .pi/checks.json, run dave_check instead of describing a result: it records the command, exit status and a fingerprint of the files. done is refused while the last run failed or files changed after it.
+A task survives a new session through .dave/task.json; after a resume, re-run dave_check before done.
 On resume, inspect actual files and rerun stale checks; recorded evidence is not proof of current state.
 Report changes, evidence and limitations. Ask before installs, migrations, commits, deletion or publication.
 Never git push. Do not bypass Guard or a denied action through another tool.

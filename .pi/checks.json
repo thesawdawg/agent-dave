@@ -1,0 +1,7 @@
+{
+  "verify": [
+    { "name": "node tests", "argv": ["node", "--test", "tests/*.test.mjs"] }
+  ],
+  "timeoutSeconds": 120,
+  "stopGate": true
+}
