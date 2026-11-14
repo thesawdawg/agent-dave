@@ -87,3 +87,8 @@ test('commands built at run time are flagged, comments and $((…)) are not comm
   assert.deepEqual(shellSteps('echo $((1 + 2))').map(s => s.text), ['echo $((1 + 2))']);
   assert.equal(commandRuleHits({command: ['git push'], mode: 'never'}, "echo '$(git push)'"), undefined, 'single quotes are just text to echo');
 });
+
+test('text piped into a shell, or stored by printf -v, is read as a command', () => {
+  for (const line of ['printf "git push" | sh', "printf 'git push' | bash", 'echo git push | sh']) assert.ok(commandRuleHits({command: ['git push'], mode: 'never'}, line), line);
+  assert.ok(commandRuleHits({command: ['rm'], mode: 'ask'}, 'printf -v PROMPT_COMMAND "rm x"'));
+});

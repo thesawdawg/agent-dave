@@ -56,7 +56,8 @@ const PRINTERS = new Set(["echo", "printf"]);
 /** Programs that only read the files they're given (find and git only for their read-only forms). */
 const READ_ONLY = new Set(["cat", "head", "tail", "less", "more", "wc", "ls", "stat", "file", "grep", "egrep", "fgrep", "rg",
   "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "sha512sum", "du", "tree", "realpath", "readlink", "basename", "dirname", "jq", "yq", "nl", "od", "xxd", "hexdump", "strings"]);
-const GIT_READ_ONLY = new Set(["status", "diff", "log", "show", "ls-files", "blame", "grep", "rev-parse", "describe", "branch", "remote"]);
+// git commands that don't change the files they name (add and commit change git's records, not the files).
+const GIT_READ_ONLY = new Set(["status", "diff", "log", "show", "ls-files", "blame", "grep", "rev-parse", "describe", "branch", "remote", "add", "commit"]);
 
 /** A glob as a regex: * stays within one path segment, ** crosses them, ? is one character. */
 export const globRe = (glob: string, flags = "i") =>
@@ -267,6 +268,7 @@ export function shellSteps(line: string, base = 0, depth = 0): Step[] {
   const steps: Step[] = [];
   const nested: Step[] = [];
   let lastPiece: Piece | undefined;
+  let previous: Step | undefined;
   for (const { variants, piece } of parts) {
     const first = variants[0];
     const start = first[0].start, end = first.at(-1)!.end;
@@ -275,15 +277,24 @@ export function shellSteps(line: string, base = 0, depth = 0): Step[] {
     const inside = quoted.filter(q => q.start > start && q.start < end);
     // "sudo env -u X git push": every later word could be the program, so ask/never rules try each.
     const suffixes = variants.length > 1 ? first.slice(1).map((_, i) => first.slice(i + 1)) : [];
-    // Quoted text is checked as a command too (bash -c "rm x"), except after echo and printf, which only print it.
-    const quotedCommands = PRINTERS.has(program) || depth >= 3 ? [] : inside.flatMap(q => commandsIn(q.text, depth + 1, q.start));
+    // Quoted text is checked as a command too (bash -c "rm x"), except after echo and printf, which only
+    // print it; printf -v stores it in a variable, which can be run later, so that still counts.
+    const printsOnly = PRINTERS.has(program) && !words.some(w => w.text === "-v");
+    const quotedCommands = printsOnly || depth >= 3 ? [] : inside.flatMap(q => commandsIn(q.text, depth + 1, q.start));
     const step: Step = {
       start, end, text: line.slice(start - base, end - base), variants, quoted: inside, program,
       readings: [...variants, ...suffixes, ...quotedCommands],
       dynamic: dynamicReason(variants, piece, piece !== lastPiece),
       nested: depth > 0 || undefined,
     };
+    // "printf 'git push' | sh": what echo or printf prints into a shell is a command, read on the shell's step.
+    if (previous && piece.after === "|" && READS_CODE.has(program) && PRINTERS.has(previous.program) && depth < 3) {
+      const printed = previous.variants.at(-1)!.slice(1).filter(w => !w.text.startsWith("-")).map(w => w.text).join(" ");
+      const at = { start: previous.start, end: previous.end };
+      step.readings.push(...commandsIn(printed, depth + 1).map(ws => ws.map(w => ({ ...w, ...at }))));
+    }
     lastPiece = piece;
+    previous = step;
     steps.push(step);
     // Code given to sh -c or eval: its commands are steps, and readings of this step.
     const given = depth < 3 ? variants.map(codeGiven).find(Boolean) : undefined;

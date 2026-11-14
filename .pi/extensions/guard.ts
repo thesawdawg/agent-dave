@@ -15,11 +15,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { patternMatches, recommendPatterns, simpleWords, validPattern, type GuardPattern } from "../lib/guard-pattern.ts";
 import { askCard, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
-import { allowable, baseWord, commandRuleHits, commandsIn, globRe, shellSteps, squash, stepRuleHits, type Span, type Step } from "../lib/guard-command.ts";
+import { allowable, baseWord, commandRuleHits, globRe, shellSteps, squash, stepRuleHits, type Span, type Step } from "../lib/guard-command.ts";
 import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
 import { activityBoard } from "../lib/activity.ts";
+import { PROTECTION_SUMMARY, globMayHitSecret, insideProtection, protection, realish } from "../lib/guard-protect.ts";
+import { shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
 import os from "node:os";
 import path from "node:path";
 
@@ -30,7 +32,7 @@ type Judge = JudgeLink & JudgeRules;
 type Dial = "ask-before-everything" | "ask-before-changes" | "ask-before-anything-leaves" | "just-do-it";
 type Rule = { pattern?: GuardPattern; command?: string[]; exact?: boolean; file?: string[]; tool?: string[]; access: "write" | "read" | "any"; mode: Mode; why: string; n: number };
 // explainer: "provider/model" for the Explain button; unset means DAVE's current model.
-type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
+type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
 // rule: the rule that decided, if one did. hits: the parts of the command (or path) that made it decide.
 // steps: for a shell line, how each simple command in it was decided (the strictest one decides the line).
 type Decision = { mode: Mode; why: string; source: string; key: string; capped?: boolean; rule?: Rule; hits?: Span[]; steps?: StepDecision[] };
@@ -63,6 +65,7 @@ const FALLBACK: Omit<Config, "source"> = {
   dial: "ask-before-changes",
   rules: [{ command: ["sudo", "doas", "su"], access: "write", mode: "never", why: "run something as administrator", n: 1 }],
   outsideThisFolder: "ask",
+  readOutsideThisFolder: "ask",
   destructiveTools: "ask",
   noOneToAsk: "never",
   judgeRules: JUDGE_DEFAULTS,
@@ -138,8 +141,10 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
       problems.push(`rule ${n}: "mode" should be allow, ask, never or check, not "${r.mode ?? ""}"; asking to be safe`);
       ruleMode = "ask";
     }
-    const access = ["write", "read", "any"].includes(r.access) ? r.access : "write";
-    if (r.access !== undefined && access !== r.access) problems.push(`rule ${n}: "access" must be write, read or any; using write`);
+    // A misspelled "access" on a never rule is read as "any": a typo must not quietly open reading.
+    const fallbackAccess = r.access !== undefined && ruleMode === "never" ? "any" : "write";
+    const access = ["write", "read", "any"].includes(r.access) ? r.access : fallbackAccess;
+    if (r.access !== undefined && access !== r.access) problems.push(`rule ${n}: "access" must be write, read or any; using ${fallbackAccess}`);
     const what = pattern ? `use ${pattern.tool} matching ${pattern.glob}` : command ? `run ${command.join(" / ")}` : file ? `${access === "read" ? "read" : "change"} ${file.join(" / ")}` : `use ${tool!.join(" / ")}`;
     rules.push({ pattern, command, exact: r.exact === true && !!command, file, tool, access, mode: ruleMode, why: String(r.why || what), n });
   });
@@ -175,6 +180,7 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
     otherCommands: raw.otherCommands === undefined ? undefined : mode(raw.otherCommands, "otherCommands", "ask"),
     judgeRules,
     outsideThisFolder: mode(raw.outsideThisFolder, "outsideThisFolder", "ask"),
+    readOutsideThisFolder: mode(raw.readOutsideThisFolder, "readOutsideThisFolder", "ask"),
     destructiveTools: mode(raw.destructiveTools, "destructiveTools", "ask"),
     noOneToAsk: noOne,
     explainer,
@@ -462,17 +468,22 @@ export default function (pi: ExtensionAPI) {
     const rule = (r: Rule, hits: Span[]): Decision => ({ mode: r.mode, why: r.why, source: r.n === 0 ? "session pattern" : `rule ${r.n} in ${config.source}`, key: `rule:${r.n}:${r.why}`, rule: r, hits });
     const target = typeof input.path === "string" ? path.resolve(cwd, input.path) : undefined;
     const command = SHELLS.has(toolName) ? String(input.command ?? "") : undefined;
-    const commands = command !== undefined ? commandsIn(command) : [];
-
-    // Every word in the command that could be a path, so a file rule also catches "cat .env".
-    // "a=b>c" is split into a, b and c, each keeping its place in the line for highlighting, and a
-    // leading @ is dropped: curl -d @.env and -F f=@.env send that file.
-    const pathWords = commands.flat().flatMap((w) => {
-      let at = w.start;
-      return w.text.split(/[<>=]/).map((text) => ({ text, start: at, end: (at += text.length + 1) - 1 }));
-    }).map((w) => (w.text.startsWith("@") ? { ...w, text: w.text.slice(1), start: w.start + 1 } : w))
-      .filter((w) => w.text && !w.text.startsWith("-") && w.text !== "_");
-    const asPath = (w: string) => path.resolve(cwd, w.replace(/^~(?=[\\/]|$)/, os.homedir()));
+    // Every path the call names and what it does to it (guard-paths.ts), so a file rule also catches
+    // "cat .env", a write through "echo x > f", a path after "cd dir", and MCP tools' file_path fields.
+    const touched = command !== undefined ? shellPaths(command, cwd) : toolPaths(toolName, input, cwd);
+    /** Does a file rule's pattern name this path? Judged as written and by where it really leads (symlinks). */
+    const names = (pattern: string, t: TouchedPath) => t.nameOnly && pattern.includes("/")
+      ? globRe(path.basename(pattern)).test(path.basename(t.text))
+      : fileMatches(pattern, t.abs, cwd) || fileMatches(pattern, realish(t.abs), cwd);
+    /**
+     * The paths a file rule covers. A write rule covers paths the call writes, by any tool including the
+     * shell (echo x > .git/hooks/x). A read rule covers what read tools read, and anything a shell
+     * command names, since it may read it too (curl -d @x). Other tools (MCP) may do either.
+     */
+    const fileHits = (r: Rule, within?: Span): TouchedPath[] => touched.filter((t) =>
+      (!within || (t.start >= within.start && t.end <= within.end)) && (r.access !== "write" || t.access === "write")
+      && (r.access !== "read" || t.access === "read" || command !== undefined || !(WRITES.has(toolName) || READS.has(toolName)))
+      && r.file!.some((p) => names(p, t)));
     // The subject in the approval card is the command or the path; a match on it highlights all of it.
     const whole = (): Span[] => [{ start: 0, end: (command ?? (typeof input.path === "string" ? input.path : "")).length }];
     const steps = command !== undefined ? shellSteps(command) : [];
@@ -486,13 +497,9 @@ export default function (pi: ExtensionAPI) {
       }
       const hits = r.command && command !== undefined ? commandRuleHits({ command: r.command, exact: r.exact, mode: r.mode }, command) : undefined;
       if (hits) return hits;
-      if (r.file && command !== undefined && r.access !== "write") {
-        const files = pathWords.filter((w) => r.file!.some((p) => fileMatches(p, asPath(w.text), cwd)));
-        if (files.length) return files;
-      }
-      if (r.file && target) {
-        const covers = r.access === "any" || (r.access === "write" ? WRITES.has(toolName) : READS.has(toolName));
-        if (covers && r.file.some((p) => fileMatches(p, target, cwd))) return whole();
+      if (r.file) {
+        const files = fileHits(r);
+        if (files.length) return command !== undefined ? files.map(({ start, end }) => ({ start, end })) : whole();
       }
       return r.tool && r.tool.some((p) => toolMatches(p, toolName)) ? [] : undefined;
     };
@@ -505,9 +512,8 @@ export default function (pi: ExtensionAPI) {
       if (r.pattern) return patternMatches(r.pattern, toolName, { command: step.text }, cwd) ? span : undefined;
       if (r.command) return stepRuleHits({ command: r.command, exact: r.exact, mode: r.mode }, step, command!);
       if (r.file) {
-        if (r.access === "write") return undefined;
-        const files = pathWords.filter((w) => w.start >= step.start && w.end <= step.end && r.file!.some((p) => fileMatches(p, asPath(w.text), cwd)));
-        return files.length ? files : undefined;
+        const files = fileHits(r, step);
+        return files.length ? files.map(({ start, end }) => ({ start, end })) : undefined;
       }
       return r.tool && r.tool.some((p) => toolMatches(p, toolName)) ? [] : undefined;
     };
@@ -543,9 +549,13 @@ export default function (pi: ExtensionAPI) {
     /** What decides a call no rule matched: otherCommands for shell commands, then the settings and the dial. */
     function otherwise(shell: boolean): Decision {
       if (shell && config.otherCommands) return { mode: config.otherCommands, why: "run this command", source: `otherCommands in ${config.source}`, key: `cmd:${command}` };
-      if (target && WRITES.has(toolName)) {
-        const rel = path.relative(cwd, target);
-        if (rel.startsWith("..") || path.isAbsolute(rel)) return { mode: config.outsideThisFolder, why: "change a file outside this folder", source: `outsideThisFolder in ${config.source}`, key: "outside" };
+      // Judged by where paths really lead, so a symlink in the folder can't point a write outside it.
+      const outside = (t: string) => { const rel = path.relative(realish(cwd), realish(t)); return rel.startsWith("..") || path.isAbsolute(rel); };
+      if (target && WRITES.has(toolName) && outside(target)) {
+        return { mode: config.outsideThisFolder, why: "change a file outside this folder", source: `outsideThisFolder in ${config.source}`, key: "outside" };
+      }
+      if (READS.has(toolName) && touched.some((t) => outside(t.abs))) {
+        return { mode: config.readOutsideThisFolder, why: "read files outside this folder", source: `readOutsideThisFolder in ${config.source}`, key: "outside-read" };
       }
       const hints = pi.getAllTools().find((t) => t.name === toolName)?.annotations;
       if (hints?.destructiveHint === true) return { mode: config.destructiveTools, why: `use ${toolName}`, source: `destructiveTools in ${config.source}`, key: `tool:${toolName}` };
@@ -553,7 +563,7 @@ export default function (pi: ExtensionAPI) {
       const dial = (mode: Mode, why: string): Decision => ({ mode, why, source: `dial "${config.dial}"`, key: `dial:${toolName}` });
       if (config.dial === "ask-before-everything" && toolName !== "codemode") return dial("ask", `use ${toolName}`);
       if (config.dial === "ask-before-changes" && !HARMLESS.has(toolName) && hints?.readOnlyHint !== true) return dial("ask", `use ${toolName}`);
-      if (!HARMLESS.has(toolName) && !WRITES.has(toolName) && !READS.has(toolName)) return dial("check", `use unknown tool ${toolName}`);
+      if (!HARMLESS.has(toolName) && !WRITES.has(toolName) && !READS.has(toolName)) return dial("check", shell ? "run this command" : `use unknown tool ${toolName}`);
       return dial("allow", "do this");
     }
   }
@@ -777,10 +787,77 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on("tool_call", async (event, ctx) => {
-    const verdict = on ? await gate(event, ctx) : undefined;
+    // Built-in protection comes first: it holds with the guard off and whatever guard.jsonc says.
+    const floor = await protect(event, ctx);
+    if (floor?.block) return floor.block;
+    const verdict = on && !floor?.approved ? await gate(event, ctx, floor?.sensitive) : undefined;
     if (verdict) return verdict;
     return lastLook(event, ctx);
   });
+
+  /** What a call touches that's on the built-in lists (guard-protect.ts), with how it touches it. */
+  function protectedTouches(toolName: string, input: Record<string, unknown>, cwd: string) {
+    const touched = SHELLS.has(toolName) ? shellPaths(String(input.command ?? ""), cwd) : toolPaths(toolName, input, cwd);
+    return touched.flatMap((t) => {
+      const p = t.glob ? (globMayHitSecret(t.abs, cwd) ? { level: "secret" as const, what: "files a pattern could match, including secrets" } : undefined)
+        : protection(t.abs, cwd) ?? insideProtection(t.abs, cwd, { write: t.access === "write", readsAll: t.readsAll });
+      return p ? [{ ...t, ...p }] : [];
+    });
+  }
+
+  /**
+   * Built-in protection. Secrets: blocked, always. The guard's own files: only with RUN typed by a
+   * person. Agent instructions and CI: passed on to the gate, which then always asks.
+   */
+  async function protect(event: any, ctx: any): Promise<{ block?: { block: true; reason: string }; approved?: boolean; sensitive?: string } | undefined> {
+    const input = (event.input ?? {}) as Record<string, unknown>;
+    const hits = protectedTouches(event.toolName, input, ctx.cwd);
+    if (!hits.length) return undefined;
+    const call = subject(event.toolName, input);
+    const marked = (list: typeof hits): CodeBlock[] => [{ ...call, highlights: SHELLS.has(event.toolName) ? list.map(({ start, end }) => ({ start, end })) : [{ start: 0, end: call.text.length }] }];
+    const secrets = hits.filter((h) => h.level === "secret");
+    if (secrets.length) {
+      const [first] = secrets;
+      const reason = `guard: ${first.text} is ${first.what}, which DAVE may never read or change (built-in protection). Don't try another way; tell the user what you needed it for.`;
+      showBlocked(ctx, event.toolName, input, {
+        title: "guard · protected", lead: `DAVE tried to use ${first.what}: ${first.text}. That's always blocked.`, blocks: marked(secrets),
+        details: [["protected", `${first.what}, on the guard's built-in list; guard.jsonc can't change that`], ["told DAVE", reason]],
+      });
+      return { block: { block: true, reason } };
+    }
+    const guarded = hits.filter((h) => h.level === "guard" && h.access === "write");
+    // A never rule still wins: no RUN card for something the rules forbid outright; the gate blocks it.
+    if (guarded.length && on && decide(load(ctx.cwd).config, event.toolName, input, ctx.cwd).mode === "never") return undefined;
+    if (guarded.length) {
+      const [first] = guarded;
+      const reason = `guard: changing ${first.text} (${first.what}) needs the user to type RUN, and they didn't. Don't try another way; tell the user what you wanted to change and why.`;
+      if (!ctx.hasUI) {
+        showBlocked(ctx, event.toolName, input, {
+          title: "guard · blocked", lead: `DAVE tried to change ${first.what}: ${first.text}. The guard blocked it.`, blocks: marked(guarded),
+          details: [["because", "changes to these files need someone to type RUN, and no one was here"], ["told DAVE", reason]],
+        });
+        return { block: { block: true, reason } };
+      }
+      const ok = await confirmRun(ctx, {
+        lead: `DAVE wants to change ${first.what}: ${first.text}.`, blocks: marked(guarded),
+        note: "This is on the guard's built-in protected list. A model that could change these files without you could switch the guard off. Only allow it if you asked for this change.",
+      }, event.toolName, input);
+      return ok ? { approved: true } : { block: { block: true, reason } };
+    }
+    const sensitive = hits.find((h) => h.level === "sensitive" && h.access === "write");
+    return sensitive ? { sensitive: `${sensitive.what} (${sensitive.text})` } : undefined;
+  }
+
+  /** The red card for a call that needs a person to type RUN. True only when they did. */
+  async function confirmRun(ctx: any, card: Pick<QuestionCard, "lead" | "blocks" | "note">, toolName: string, input: Record<string, unknown>): Promise<boolean> {
+    const choice = await askCard(ctx, {
+      title: "guard · STOP", tone: "danger", escHint: "block this call", ...card,
+      options: [{ label: "No, block it", kind: "no" }, { label: "I understand the risk, let me confirm", kind: "more" }],
+    }, { explain: explainButton(ctx, load(ctx.cwd).config, toolName, input) });
+    if (choice !== "I understand the risk, let me confirm") return false;
+    const typed = await ctx.ui.input("Type RUN to run it. Anything else, including Esc, closes this approval and blocks the call; it does not go back.", "");
+    return (typed || "").trim() === "RUN";
+  }
 
   // The last look: runs after everything else said yes (see CATASTROPHES).
   async function lastLook(event: any, ctx: any) {
@@ -796,23 +873,19 @@ export default function (pi: ExtensionAPI) {
       });
       return { block: true, reason };
     }
-    const choice = await askCard(ctx, {
-      title: "guard · STOP", tone: "danger", escHint: "block this call",
-      lead: `This could ${what}.`,
-      blocks: [subject(event.toolName, input)],
+    const ok = await confirmRun(ctx, {
+      lead: `This could ${what}.`, blocks: [subject(event.toolName, input)],
       note: "It was allowed, but it's on the guard's list of catastrophic commands. Are you sure?",
-      options: [{ label: "No, block it", kind: "no" }, { label: "I understand the risk, let me confirm", kind: "more" }],
-    }, { explain: explainButton(ctx, load(ctx.cwd).config, event.toolName, input) });
-    if (choice !== "I understand the risk, let me confirm") return { block: true, reason };
-    const typed = await ctx.ui.input("Type RUN to run it. Anything else, including Esc, closes this approval and blocks the call; it does not go back.", "");
-    if ((typed || "").trim() !== "RUN") return { block: true, reason };
-    return undefined;
+    }, event.toolName, input);
+    return ok ? undefined : { block: true, reason };
   }
 
-  async function gate(event: any, ctx: any) {
+  // `sensitive` names a built-in "always ask" file the call changes (AGENTS.md, CI): it can't be allowed silently.
+  async function gate(event: any, ctx: any, sensitive?: string) {
     const { config } = load(ctx.cwd, ctx);
     const input = (event.input ?? {}) as Record<string, unknown>;
-    const d = await resolve(config, decide(config, event.toolName, input, ctx.cwd), event.toolName, input, ctx.cwd, ctx);
+    let d = await resolve(config, decide(config, event.toolName, input, ctx.cwd), event.toolName, input, ctx.cwd, ctx);
+    if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive}`, source: `built-in protection: ${sensitive} always asks` };
     const approvalKey = JSON.stringify([ctx.cwd, event.toolName, input]);
     let mode = d.mode;
     // DAVE never turns an approval requirement into implicit permission.
@@ -1005,12 +1078,16 @@ export default function (pi: ExtensionAPI) {
       }
       const lines = [
         `guard is ${on ? "ON" : "OFF"} · rules from ${config.source} · dial: ${config.dial}`,
-        ...config.rules.map((r) => `  ${String(r.n).padStart(2)}. ${r.mode.padEnd(6)} ${r.command ? (r.exact ? "exact command" : "command") : r.file ? `file (${r.access})` : r.pattern ? "pattern" : "tool"}: ${(r.pattern ? [`${r.pattern.tool} ${r.pattern.glob}`] : (r.command || r.file || r.tool)!).join(", ")}  · ${r.why}`),
-        `  other commands: ${config.otherCommands ?? "the dial decides"} · outside this folder: ${config.outsideThisFolder} · destructive MCP tools: ${config.destructiveTools} · nobody to ask: ${config.noOneToAsk}`,
+        ...config.rules.map((r) => `  ${String(r.n).padStart(2)}. ${r.mode.padEnd(6)} ${r.command ? (r.exact ? "exact command" : "command") : r.file ? `file (${r.access === "write" ? "changes only" : r.access})` : r.pattern ? "pattern" : "tool"}: ${(r.pattern ? [`${r.pattern.tool} ${r.pattern.glob}`] : (r.command || r.file || r.tool)!).join(", ")}  · ${r.why}`),
+        `  other commands: ${config.otherCommands ?? "the dial decides"} · changes outside this folder: ${config.outsideThisFolder} · reads outside this folder: ${config.readOutsideThisFolder} · destructive MCP tools: ${config.destructiveTools} · nobody to ask: ${config.noOneToAsk}`,
+        `  built-in, always on (guard.jsonc can't change these):`,
+        `    never read or changed: ${PROTECTION_SUMMARY.secret.join(", ")}`,
+        `    changes need you to type RUN: ${PROTECTION_SUMMARY.guard.join(", ")}`,
+        `    changes always ask: ${PROTECTION_SUMMARY.sensitive.join(", ")}`,
         config.judge
           ? `  judge: ${config.judge.model} at ${config.judge.url}${config.judge.apiKey ? " (with key)" : ""}, from ${config.judge.from} · allow only at ${Math.round(config.judge.allowAt * 100)}%+ · if unreachable: ${config.judge.ifUnavailable} · strictest verdict: ${config.judge.maxVerdict}`
           : `  judge: not connected. /guard judge setup connects one`,
-        ...(allowed.size ? [`  allowed this session: ${[...allowed].map((k) => k.split(":").pop()).join(", ")}`] : []),
+        ...(allowed.size ? [`  allowed this session: ${[...allowed].map((k) => { const [, tool, input] = JSON.parse(k) as [string, string, Record<string, unknown>]; return subject(tool, input).text; }).join(" · ")}`] : []),
         ...sessionPatterns.filter(p => p.cwd === ctx.cwd).map(p => `  session ${p.rule.mode}: ${p.rule.pattern!.tool} ${p.rule.pattern!.glob}`),
         ...problems.map((p) => `  ! ${p}`),
         `Edit ${CONFIG} to change project patterns; /guard clear-patterns clears session patterns. Try: /guard test git push · /guard judge`,

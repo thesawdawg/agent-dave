@@ -1,0 +1,91 @@
+// Which paths a tool call touches, and whether it reads or writes them. File rules and the built-in
+// protection both start here, so a path is found the same way whichever tool the model picks.
+import os from "node:os";
+import path from "node:path";
+import { readOnlyStep, shellSteps, writeTargets, type Span, type Step } from "./guard-command.ts";
+
+/** A path a call names, where it sits in the command (for highlighting), and what the call does to it. */
+export type TouchedPath = Span & {
+  text: string;
+  abs: string;
+  access: "read" | "write";
+  /** A glob (cat .e*): what it names is only known when it runs. */
+  glob: boolean;
+  /** After a cd the guard couldn't follow (cd $X), only the file's name is known, not its folder. */
+  nameOnly: boolean;
+  /** The call reads everything under this path, if it's a folder (grep -r, tar, cp -r, the grep tool). */
+  readsAll: boolean;
+};
+
+/** Programs that read every file under a folder they're given, always or with -r/-R/-a. */
+const READS_ALL = new Set(["rg", "ag", "ack", "tar", "zip", "7z", "rsync", "scp", "du"]);
+const READS_ALL_WITH_FLAG = new Set(["grep", "egrep", "fgrep", "cp", "chmod", "chown", "ls"]);
+
+/** Tools that only read, and tools that write, by pi's built-in names. Any other tool may do either. */
+export const READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
+export const WRITE_TOOLS = new Set(["write", "edit"]);
+/** The input fields tools use for paths, including MCP tools (path, file_path, target, …). */
+const PATH_FIELDS = ["path", "file", "file_path", "filePath", "filename", "target", "destination", "dest", "source", "src", "dir", "directory", "cwd"];
+const PATH_LISTS = ["paths", "files", "sources"];
+
+export const expandHome = (p: string) => p.replace(/^~(?=[\\/]|$)/, os.homedir());
+const isGlob = (p: string) => /[*?[{]/.test(p);
+
+/** The paths a non-shell tool names in its input. */
+export function toolPaths(toolName: string, input: Record<string, unknown>, cwd: string): TouchedPath[] {
+  const access = READ_TOOLS.has(toolName) ? "read" : "write";
+  const found: string[] = [];
+  for (const key of PATH_FIELDS) if (typeof input[key] === "string") found.push(input[key] as string);
+  for (const key of PATH_LISTS) if (Array.isArray(input[key])) found.push(...(input[key] as unknown[]).filter((v): v is string => typeof v === "string"));
+  // grep's file filter can name files too: grep {glob: ".env*"}.
+  if (toolName === "grep" && typeof input.glob === "string") found.push(path.join(typeof input.path === "string" ? input.path : ".", input.glob));
+  if (!found.length && READ_TOOLS.has(toolName)) found.push(".");
+  return found.map(text => ({ text, start: 0, end: text.length, abs: path.resolve(cwd, expandHome(text)), access, glob: isGlob(text), nameOnly: false, readsAll: toolName === "grep" }));
+}
+
+/**
+ * The paths a shell command names, step by step. A literal "cd dir" moves where later relative
+ * paths resolve (G-16); after one it can't follow, only names are judged. Redirect targets and
+ * anything a step that isn't read-only names count as written.
+ */
+export function shellPaths(line: string, cwd: string): TouchedPath[] {
+  const out: TouchedPath[] = [];
+  const seen = new Set<string>();
+  let dir: string | undefined = cwd;
+  for (const step of shellSteps(line)) {
+    const base = step.nested ? cwd : dir;
+    const writes = new Set(writeTargets(step).map(w => `${w.start}:${w.text}`));
+    const readOnly = readOnlyStep(step);
+    const flags = step.variants.at(-1)!.map(w => w.text);
+    const readsAll = READS_ALL.has(step.program) || (READS_ALL_WITH_FLAG.has(step.program) && flags.some(f => /^-\w*[rRa]\w*$|^--recursive$/.test(f)) && step.program !== "ls");
+    for (const w of [...step.readings.flat(), ...writeTargets(step)]) {
+      // "a=b>c" names a, b and c; a leading @ (curl -d @.env, -F f=@.env) sends that file.
+      let at = w.start;
+      const exactPlace = w.raw === w.text;
+      for (const piece of w.text.split(/[<>=]/)) {
+        const start = exactPlace ? at : w.start, end = exactPlace ? at + piece.length : w.end;
+        at += piece.length + 1;
+        const text = piece.replace(/^@/, "");
+        if (!text || text.startsWith("-")) continue;
+        const key = `${start}:${text}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const expanded = expandHome(text);
+        const abs = path.isAbsolute(expanded) ? expanded : path.resolve(base ?? cwd, expanded);
+        const access = writes.has(`${w.start}:${w.text}`) || !readOnly ? "write" : "read";
+        out.push({ text, start, end, abs, access, glob: isGlob(text), nameOnly: !base && !path.isAbsolute(expanded), readsAll });
+      }
+    }
+    if (!step.nested && step.program === "cd") dir = cdTarget(step, dir);
+  }
+  return out;
+}
+
+/** Where a literal cd leads, or undefined when it can't be known before it runs (cd $X, cd -). */
+function cdTarget(step: Step, from: string | undefined): string | undefined {
+  const arg = step.variants.at(-1)!.slice(1).find(w => !w.text.startsWith("-"));
+  if (!arg) return os.homedir();
+  if (arg.text === "-" || /[$`*?[]/.test(arg.text)) return undefined;
+  const target = expandHome(arg.text);
+  return path.isAbsolute(target) ? target : from && path.resolve(from, target);
+}

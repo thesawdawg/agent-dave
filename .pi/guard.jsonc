@@ -48,7 +48,7 @@
     // the folder you mounted, never .env, .git, .ssh or DAVE's own settings. So only delete asks.
     { "tool": ["list_dir", "read_file", "search_files", "file_info", "write_file", "edit_file", "move_path"], "mode": "allow", "why": "use DAVE's Android file tools in Termux home or the mounted folder" },
     { "tool": "delete_path", "mode": "ask", "why": "delete a file or folder on the phone" },
-    { "command": "git push", "mode": "never", "why": "push commits" },
+    { "command": ["git push", "git send-pack"], "mode": "never", "why": "push commits" },
     { "command": ["git commit", "npm install", "npm ci", "pip install", "uv add", "uv sync", "pi install"], "mode": "ask", "why": "install dependencies or commit changes" },
     // Never, even if you'd say yes: these need a person at the keyboard.
     { "command": ["sudo", "doas", "su"], "mode": "never", "why": "run something as administrator" },
@@ -87,6 +87,12 @@
 
   // Changing a file outside the agent-dave folder.
   "outsideThisFolder": "ask",
+  // Reading a file outside it (read, grep, find, ls). Set "allow" if reading your other projects gets noisy.
+  "readOutsideThisFolder": "ask",
+  // Built in and always on, whatever this file says (/guard lists them): secrets such as ~/.ssh,
+  // ~/.aws, .env files and private keys are never read or changed; the guard's own files
+  // (.pi/guard.jsonc, .pi/extensions, .pi/lib, .pi/mcp.json, ~/.pi/agent) and shell startup files
+  // change only when you type RUN; AGENTS.md, .vscode and CI workflows always ask.
   // MCP tools whose server says they destroy or overwrite something.
   "destructiveTools": "ask",
   // When nobody can answer (print mode, crew workers), "ask" becomes this.

@@ -151,6 +151,10 @@
       "$ref": "#/definitions/mode",
       "description": "Writing or editing a file outside this folder."
     },
+    "readOutsideThisFolder": {
+      "$ref": "#/definitions/mode",
+      "description": "Reading a file outside this folder with the read, grep, find or ls tools. Secrets (~/.ssh, ~/.aws, .env files, private keys) are never readable, whatever this says."
+    },
     "destructiveTools": {
       "$ref": "#/definitions/mode",
       "description": "MCP tools whose server marks them as destructive."
