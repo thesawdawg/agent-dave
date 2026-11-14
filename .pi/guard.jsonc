@@ -42,10 +42,6 @@
   // Any of command/file/tool can be a list: "command": ["rm", "rmdir"]
   // End every rule with a comma, even the last one.
   "rules": [
-    {"pattern":{"tool":"bash","glob":"find /home/sawyer/Documents/agent-dave/.pi/skills /home/sawyer/.pi/agent/skills -name *.md"},"mode":"allow","why":"use bash matching find /home/sawyer/Documents/agent-dave/.pi/skills /home/sawyer/.pi/agent/skills -name *.md (this project pattern)"},
-
-    // Saved from a guard prompt on 2026-11-10
-    { "command": "cd /home/sawyer/Documents/agent-dave && cat .pi/settings.json; cat package.json 2>/dev/null; node --version; for f in .pi/extensions/*.ts .pi/lib/*.ts; do echo \"== $f\"; node --experimental-strip-types --check \"$f\" 2>&1 | tail -5; done; echo; for t in tests/*.mjs; do echo \"== $t\"; node --test \"$t\" 2>&1 | grep -E \"^# (pass|fail)|not ok|Error\" | head -10; done", "exact": true, "mode": "allow", "why": "run this exact command (allowed by you)" },
     { "tool": ["dave_implement", "dave_publish_update"], "mode": "ask", "why": "create an isolated writer or publish a reviewed update PR" },
     { "tool": "dave_review", "mode": "ask", "why": "run a read-only reviewer using the configured model provider" },
     { "tool": "dave_task", "mode": "allow", "why": "maintain local task records" },
@@ -53,20 +49,21 @@
     // the folder you mounted, never .env, .git, .ssh or DAVE's own settings. So only delete asks.
     { "tool": ["list_dir", "read_file", "search_files", "file_info", "write_file", "edit_file", "move_path"], "mode": "allow", "why": "use DAVE's Android file tools in Termux home or the mounted folder" },
     { "tool": "delete_path", "mode": "ask", "why": "delete a file or folder on the phone" },
-    { "command": ["git push", "git send-pack"], "mode": "never", "why": "push commits" },
+    { "command": ["git push", "git send-pack"], "mode": "ask", "why": "push commits" },
     { "command": ["git commit", "npm install", "npm ci", "pip install", "uv add", "uv sync", "pi install"], "mode": "ask", "why": "install dependencies or commit changes" },
-    // Never, even if you'd say yes: these need a person at the keyboard.
-    { "command": ["sudo", "sudoedit", "doas", "pkexec", "su"], "mode": "never", "why": "run something as administrator" },
-    { "command": "chmod 777", "mode": "never", "why": "open a file to everyone" },
+    // Administrator rights and open permissions: you see the card each time (nobody there: blocked).
+    { "command": ["sudo", "sudoedit", "doas", "pkexec", "su"], "mode": "ask", "why": "run something as administrator" },
+    { "command": "chmod 777", "mode": "ask", "why": "open a file to everyone" },
 
     // Shell tests and printing: the glue in multi-step commands ("if [ -d x ]; then ...; fi").
     // Each step of a command is decided on its own, so these never wave a risky step through, and an
     // allow rule never covers a step that writes a file ("echo x > f") or runs "$(...)" in quotes.
     { "command": ["[", "[[", "test", "true", "false", ":", "echo", "printf", "pwd", "cd"], "mode": "allow", "why": "test, print or change folder in the shell" },
 
-    // Secrets and internals.
+    // Secrets stay blocked: .env, ~/.ssh and pi's saved keys are also on the built-in list below,
+    // which this file can't relax. git's internals (hooks, config) ask.
     { "file": ".env", "access": "any", "mode": "never", "why": "read or change your secrets in .env" },
-    { "file": [".git", ".ssh", "~/.pi/agent"], "mode": "never", "why": "change git's internals, SSH keys or pi's saved keys" },
+    { "file": [".git", ".ssh", "~/.pi/agent"], "mode": "ask", "why": "change git's internals, SSH keys or pi's saved keys" },
 
     // Ask first: anything that deletes, publishes or sends.
     { "command": ["rm", "rmdir", "unlink", "shred", "find -delete", "Remove-Item", "git rm"], "mode": "ask", "why": "delete files" },

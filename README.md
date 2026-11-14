@@ -37,8 +37,8 @@ Skills are folders in `.pi/skills/`, each with a `SKILL.md` DAVE opens only when
 
 Each rule picks a **mode**: `allow` runs it, `ask` asks you first, `never` blocks it. A `never` rule always wins; otherwise rules are checked top to bottom and the first match decides. An `allow` command rule covers a command line only if every command in it is allowed, so `pip install x && rm -rf ~` isn't waved through by a rule for `pip install`. Out of the box:
 
-- **Never:** `git push`, `sudo`, `chmod 777`, reading or changing `.env`, and writing to `.git/`, `.ssh/` or pi's saved keys in `~/.pi/agent/`.
-- **Ask first:** dependency installs, commits, deleting files, sending data to a website, `scp`/`ssh`/mail, changing files outside this folder, and MCP tools their server marks as destructive.
+- **Never:** reading or changing `.env` (and the other built-in secrets below).
+- **Ask first:** `git push`, `sudo` and friends, `chmod 777`, changes to `.git/`, dependency installs, commits, deleting files, sending data to a website, `scp`/`ssh`/mail, changing files outside this folder, and MCP tools their server marks as destructive.
 
 A rule matches a shell **command** by its words (`"rm"`, `"git push"`), a **file** by name or path (`".env"`, `"notes/private"`), or a **tool** by name (`"create_issue"`):
 
