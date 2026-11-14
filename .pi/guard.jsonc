@@ -40,6 +40,8 @@
   // Any of command/file/tool can be a list: "command": ["rm", "rmdir"]
   // End every rule with a comma, even the last one.
   "rules": [
+    {"pattern":{"tool":"bash","glob":"find /home/sawyer/Documents/agent-dave/.pi/skills /home/sawyer/.pi/agent/skills -name *.md"},"mode":"allow","why":"use bash matching find /home/sawyer/Documents/agent-dave/.pi/skills /home/sawyer/.pi/agent/skills -name *.md (this project pattern)"},
+
     // Saved from a guard prompt on 2026-11-10
     { "command": "cd /home/sawyer/Documents/agent-dave && cat .pi/settings.json; cat package.json 2>/dev/null; node --version; for f in .pi/extensions/*.ts .pi/lib/*.ts; do echo \"== $f\"; node --experimental-strip-types --check \"$f\" 2>&1 | tail -5; done; echo; for t in tests/*.mjs; do echo \"== $t\"; node --test \"$t\" 2>&1 | grep -E \"^# (pass|fail)|not ok|Error\" | head -10; done", "exact": true, "mode": "allow", "why": "run this exact command (allowed by you)" },
     { "tool": ["dave_implement", "dave_publish_update"], "mode": "ask", "why": "create an isolated writer or publish a reviewed update PR" },
