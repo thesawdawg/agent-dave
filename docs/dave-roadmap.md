@@ -108,7 +108,9 @@ Five prompts, 513 s. Generation 233 s (1,890 output tokens), 107 s waiting on a 
 
 - [~] **#25 The prompt cache is missed on every new prompt.** Part (a) done 2026-11-14: ages are now whole days ("today", "yesterday"), so the
   board note is identical from prompt to prompt while the board is unchanged (checked on the real extension). Part (b) is optional and
-  still open. Original finding: All 4 prompt starts had `cacheRead` 0 (27 to 38 s each); inside a prompt the
+  still open. Live measurements (2026-11-14, pi 1.5.2 run by Claude against the same model server): prompts with an unchanged board and unchanged
+  settings hit the cache fully (15,511 of 15,533 tokens cached, 8 s); switching the thinking level between prompts misses it fully; and the prompt
+  after one that changed the board (a `dave_check`) re-read all 16,798 tokens in 43.6 s. That last cost is what part (b) would remove. Original finding: All 4 prompt starts had `cacheRead` 0 (27 to 38 s each); inside a prompt the
   cache works (e.g. 10,567 cached tokens on the second call). The 3 misses after the first cost 98 s, about 60 s of it prefill a hit
   would have avoided. Cause: the system prompt differs between prompts: the board note's "last saved N min ago" (added under #20) and the
   raw board, which changes whenever evidence is recorded. Options were:
@@ -118,9 +120,12 @@ Five prompts, 513 s. Generation 233 s (1,890 output tokens), 107 s waiting on a 
     board, so it needs a live A/B (checklist L11)
 - [x] **#26 `2>/dev/null` made read-only commands ask.** `namesOnlyHere` counted `/dev/null` as a real file outside the project; it now uses the
   guard's existing list of non-file targets (`/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`). `> out.txt` still asks.
+- [x] **#29 A task loaded from an old file read "today" in later sessions.** The age came from the session entry's own timestamp (when it was
+  copied in), so the prompt text flipped from "3 days ago" to "today" after the first resume and cost one cache miss. The board entry now
+  carries its real `savedAt`. Found and fixed from live runs in pi; second prompt went from 709 new tokens to 31.
 - [ ] **#27 Identical evidence piles up.** The same `ran tree 3a071cd18d84 … tests 90` line was recorded 3 times (two `dave_check`, one
   `/dave check`), and the board is in the prompt. Replace a repeat for the same tree and command instead of appending.
-- [ ] **#28 Recheck after the `AGENTS.md` change.** In this session (before it) the model called `dave_task status` although the prompt said
+- [x] **#28 Recheck after the `AGENTS.md` change.** Live (pi 1.5.2, non-interactive): for "What should we work on?" the model quoted the new `AGENTS.md` rule, loaded the `dave` skill first, ran `dave.sh brief`, and did not call `dave_task status`. Original finding: In this session (before it) the model called `dave_task status` although the prompt said
   the board was already there, and did not load the `dave` skill for "what should we work on?". L12.
 - Observation, no change proposed: the stop gate fired for a docs-only edit while the active task was an old "testing" placeholder, and the
   model attached a test run to it. It followed the nudge sensibly; the cost was one 0.7 s check.

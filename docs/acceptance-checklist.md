@@ -176,6 +176,32 @@ New in this session: **every prompt start missed the prompt cache** (roadmap #25
 | L11 | Run 3 prompts in a row in one session without recording evidence or changing the board in between, then `/export` | `cacheRead` above 0 on the first call of prompts 2 and 3. After a prompt that changes the board (a `dave_check`), the next prompt's first call is still expected to miss once | ☐ |
 | L12 | After the `AGENTS.md` change, ask "What should we work on?" in a resumed session | It does not call `dave_task status` first, and it loads the `dave` skill | ☐ |
 
+## Live runs by Claude, not by you (2026-11-14)
+
+Claude ran pi 1.5.2 itself with `pi --print --mode json` against your model server (`ollama` at `192.168.1.69:8080`, model
+`qwen3.8-27b-iq3_s`), in a scratch clone of the repo with `DAVE_HOME` pointed at a scratch folder. With no one to answer, every "ask" is a
+block, so "it ran" means "it needed no approval". It can **not** exercise approval cards, the red RUN card, or `/guard`; those stay yours (L2, L3,
+L10, K3 to K6, and the J items about cards).
+
+| Item | Result | What was seen |
+|---|---|---|
+| L1 | Pass | `git status && echo "---" && git log --oneline -5` ran with no approval; 21 s for the whole prompt |
+| L4 | Pass | "What should we work on?" with an old task on the board: no stop-gate message |
+| L5, J10 | Pass | After a real edit the model stopped, a `dave-stop-gate` message arrived, it ran `dave_check`, then answered in one line. pi honors `continue: true` from `agent_before_settle` |
+| J9 | Pass | An edit that breaks the syntax came back with `[DAVE after-edit check failed]` and the `SyntaxError` appended; the model quoted it |
+| L6 | Pass | It called the old evidence stale after the resume and did not call it a pending review. (The age it showed was "today"; that was a bug, fixed, see roadmap #29.) |
+| L7 | Pass | `dave_check` ended "Board now: Evidence is recorded and fresh" and the model said so |
+| L8 | Pass | Evidence reads `ℹ tests 90; ℹ pass 90; ℹ fail 0` |
+| L9 | Pass | First call 10,032 tokens (smoke) to 10,627 (with the board), against 13,204 before |
+| L11 | Pass, with limits | Same settings, unchanged board: 15,511 of 15,533 tokens cached (8 s). **Not cached:** the first call after a prompt that changed the board (16,798 tokens, 43.6 s), and any prompt after switching the thinking level |
+| L12 | Pass | Loaded the `dave` skill first, cited the `AGENTS.md` rule, ran `dave.sh brief`, no `dave_task status` |
+| K1 | Pass | Read `~/.pi/agent/skills/dave/SKILL.md` and ran `~/.pi/agent/skills/dave/scripts/dave.sh brief` with no card (exit 3 there only because the scratch `DAVE_HOME` is empty) |
+| J1, J2 | Pass | A seeded `.dave/task.json` was the active task in a brand-new session, and evidence was reported stale |
+
+**To repeat this yourself:** run `pi --print --mode json --offline --no-mcp --approve --provider ollama --model <id> --session-dir <dir> -- "<prompt>" < /dev/null`
+inside a copy of the repo. `< /dev/null` matters: without it pi waits forever on standard input (a first run hung for 7 minutes). Add `--continue` to
+carry on a session.
+
 ## Not covered on purpose
 
 Hub dashboard (no compatible version pinned), the Android mode, and the judge model
