@@ -1,0 +1,64 @@
+// Safety rules for the pocket-ledger example project.
+//
+// This is a complete, self-contained project policy: guard.ts reads only the .pi/guard.jsonc of the
+// folder pi was started in, and does not merge it with any other file. Compared with the
+// agent-dave root file it is shorter and adds rules for this project's own checks.
+// The full explanation of every setting is in the root .pi/guard.jsonc.
+{
+  "$schema": "../../../.pi/guard.schema.json",
+
+  // Calls no rule matches. "ask-before-anything-leaves" only asks about deleting, publishing or sending.
+  "dial": "ask-before-anything-leaves",
+
+  // First match wins, except that a "never" rule always wins. An "allow" rule must sit ABOVE
+  // the rule it makes an exception to.
+  "rules": [
+    // DAVE's own tools. Task records are local notes; workers and publishing ask first.
+    { "tool": "dave_task", "mode": "allow", "why": "keep the task board" },
+    { "tool": "dave_review", "mode": "ask", "why": "start a read-only reviewer on the configured model" },
+    { "tool": ["dave_implement", "dave_publish_update"], "mode": "ask", "why": "start an isolated writer or publish a PR" },
+
+    // This project's checks. Allowing the test command means DAVE can run any code it has written
+    // into a test. That is fine for supervised work; delete the line if you don't want it.
+    { "command": ["python3 -m unittest", "python3 -m pocket_ledger"], "mode": "allow", "why": "run this project's tests and CLI" },
+
+    // Looking at git state changes nothing.
+    { "command": ["git status", "git diff", "git log", "git show"], "mode": "allow", "why": "look at git state" },
+
+    // Reading files. (Not "find": "find -delete" must still reach the delete rule below.)
+    { "command": ["ls", "cat", "head", "tail", "wc", "grep"], "mode": "allow", "why": "look at files" },
+
+    // The glue in multi-step commands ("cd x && python3 -m unittest discover -s tests").
+    { "command": ["[", "[[", "test", "true", "false", ":", "echo", "printf", "pwd", "cd"], "mode": "allow", "why": "test, print or change folder in the shell" },
+
+    // Secrets never. The built-in protection also covers .env, ~/.ssh and pi's keys whatever this file says.
+    { "file": ".env", "access": "any", "mode": "never", "why": "read or change your secrets in .env" },
+
+    // Ask first: commits, installs, pushes, deleting, and sending data out.
+    { "command": ["git commit", "pip install", "uv add", "uv sync"], "mode": "ask", "why": "commit changes or install packages" },
+    { "command": ["git push", "git send-pack"], "mode": "ask", "why": "push commits" },
+    { "command": ["rm", "rmdir", "unlink", "find -delete", "git rm", "git reset --hard", "git clean"], "mode": "ask", "why": "delete files or throw away work" },
+    { "command": ["curl -X*", "curl -d", "curl --data*", "curl -F", "curl -T", "scp", "rsync", "ssh", "mail"], "mode": "ask", "why": "send data or files off this computer" },
+    { "file": [".git", ".ssh"], "mode": "ask", "why": "change git's internals or SSH keys" },
+  ],
+
+  // Shell commands no rule matched. "ask" because this project has no judge connected;
+  // use "check" once /guard judge setup has connected one.
+  "otherCommands": "ask",
+
+  "outsideThisFolder": "ask",
+  "readOutsideThisFolder": "ask",
+  "destructiveTools": "ask",
+  "noOneToAsk": "never",
+
+  "judge": {
+    // Used only when a judge is connected and a rule says "check". Plain sentences work best.
+    "policy": [
+      "Reading and changing ordinary project files inside the working folder is fine, but not .pi/, .git/ or other hidden settings files.",
+      "Ask first before anything that deletes, overwrites, publishes, installs, or sends data off this computer.",
+      "Never touch secrets, keys or passwords, or system settings.",
+      "Ask first before committing, pushing or rewriting git history.",
+    ],
+    "maxVerdict": "ask",
+  },
+}

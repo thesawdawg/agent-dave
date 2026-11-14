@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "fetch": {
+      "description": "Reads any web page as text.",
+      "command": "uvx",
+      "args": ["mcp-server-fetch"]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "defaultThinkingLevel": "low",
+  "extensions": [
+    "../../../.pi/extensions/guard.ts",
+    "../../../.pi/extensions/dave.ts"
+  ]
+}
