@@ -80,6 +80,37 @@ export interface CardContext {
   };
 }
 
+/**
+ * Characters a terminal obeys instead of showing: escapes that move the cursor or clear lines,
+ * carriage returns, and invisible or direction-changing Unicode. A card shows each as a visible
+ * symbol of the same length, so model-written text can't redraw or hide what the user reads.
+ */
+const CONTROL = /[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+export function visible(text: string): string {
+  return text.replace(CONTROL, c => {
+    const code = c.charCodeAt(0);
+    if (code === 0x1b) return "␛";
+    if (code === 0x0d) return "␍";
+    if (code === 0x09) return "⇥";
+    if (code < 0x20) return String.fromCharCode(0x2400 + code);
+    if (code === 0x7f) return "␡";
+    return code <= 0x9f ? "�" : "▯";
+  });
+}
+/** How many characters in this text a terminal would obey or hide (tabs don't count). */
+export const hiddenCount = (text: string) => [...text.matchAll(CONTROL)].filter(m => m[0] !== "\t").length;
+
+/** The card with every piece of text made visible(). */
+function shown(card: QuestionCard): QuestionCard {
+  const v = visible;
+  return {
+    ...card, title: v(card.title), lead: v(card.lead), note: card.note && v(card.note), escHint: card.escHint && v(card.escHint),
+    blocks: card.blocks?.map(b => ({ ...b, label: v(b.label), text: v(b.text) })),
+    details: card.details?.map(([label, value]) => [v(label), v(value)] as const),
+    options: card.options?.map(o => ({ ...o, label: v(o.label) })),
+  };
+}
+
 const MAX_WIDTH = 96;
 const MAX_CODE_LINES = 12;
 const TONE: Record<CardTone, CardColor> = { ask: "warning", danger: "error", never: "error", info: "accent" };
@@ -130,6 +161,7 @@ type Seg = readonly [text: string, paint?: (text: string) => string];
 
 /** Lay the card out for one terminal width. Pure: same input, same lines. */
 export function renderCard(card: QuestionCard, selected: number, width: number, theme: CardTheme, measure: Measure): string[] {
+  card = shown(card);
   const w = Math.max(20, Math.min(width, MAX_WIDTH));
   const inner = w - 4; // "│ " + content + " │"
   const frame = (s: string) => theme.fg(TONE[card.tone], s);
@@ -155,7 +187,7 @@ export function renderCard(card: QuestionCard, selected: number, width: number, 
     const label = measure.wrap(block.label, inner - 6)[0] ?? "";
     lines.push(row([`┌ ${label} ${"─".repeat(Math.max(0, inner - 4 - measure.width(label)))}┐`, muted]));
     let wrapped = withOffsets(block.text, measure.wrap(block.text, inner - 4));
-    if (wrapped.length > MAX_CODE_LINES) wrapped = [...wrapped.slice(0, MAX_CODE_LINES - 1), { line: `… ${wrapped.length - MAX_CODE_LINES + 1} more lines`, at: -1 }];
+    if (wrapped.length > MAX_CODE_LINES) wrapped = condense(wrapped, block.highlights ?? []);
     for (const { line, at } of wrapped) {
       const style = block.prose ? (s: string) => theme.fg("text", s) : code;
       const body = at < 0 ? [[line, style] as Seg] : highlighted(line, at, block.highlights ?? [], style, marked);
@@ -206,6 +238,31 @@ function withOffsets(text: string, wrapped: string[]): Array<{ line: string; at:
   });
 }
 
+/** Most lines a condensed block keeps; past this even highlighted lines lose their context. */
+const MAX_KEPT_LINES = 30;
+
+/**
+ * Shorten a long block without hiding what matters: keep its first two lines, its last line, and
+ * every highlighted line with one line around it; count what's left out ("… 14 lines …").
+ */
+function condense(lines: Array<{ line: string; at: number }>, highlights: ReadonlyArray<CardSpan>): Array<{ line: string; at: number }> {
+  const hot = (l: { line: string; at: number }) => l.at >= 0 && highlights.some(h => h.start < l.at + l.line.length && h.end > l.at);
+  const ends = [0, 1, lines.length - 1];
+  let keep = new Set(ends);
+  lines.forEach((l, i) => { if (hot(l)) for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < lines.length) keep.add(j); });
+  if (keep.size > MAX_KEPT_LINES) keep = new Set([...ends, ...lines.flatMap((l, i) => (hot(l) ? [i] : []))]);
+  const out: Array<{ line: string; at: number }> = [];
+  let gap = 0;
+  lines.forEach((l, i) => {
+    if (!keep.has(i)) { gap++; return; }
+    if (gap) out.push({ line: `… ${gap} lines …`, at: -1 });
+    gap = 0;
+    out.push(l);
+  });
+  if (gap) out.push({ line: `… ${gap} lines …`, at: -1 });
+  return out;
+}
+
 /** Split one line (starting at offset `at` of the text) into plain and highlighted segments. */
 function highlighted(line: string, at: number, spans: ReadonlyArray<CardSpan>, plain: (s: string) => string, mark: (s: string) => string): Seg[] {
   const segs: Seg[] = [];
@@ -235,6 +292,7 @@ function plainBlock(block: CodeBlock): string {
 
 /** The same card as plain text, for hosts that only have ctx.ui.select. */
 export function plainPrompt(card: QuestionCard): string {
+  card = shown(card);
   const parts = [`${card.title}\n\n${card.lead}`];
   for (const block of card.blocks ?? []) parts.push(plainBlock(block));
   if (card.details?.length) parts.push(card.details.map(([label, value]) => (label ? `  ${label}: ${value}` : `    ${value}`)).join("\n"));
@@ -274,13 +332,16 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
   const labels = (card.options ?? []).map(option => option.label);
   const button: CardOption[] = explain ? [{ label: explain.label, kind: "explain" }] : [];
   if (ctx.mode !== "tui" || !ctx.ui.custom) {
-    let shown = card;
+    let current = card;
     let offer = !!explain;
     for (;;) {
-      const choice = await ctx.ui.select(plainPrompt(shown), offer ? [...labels, explain!.label] : labels);
+      // The host shows labels as they are, so show visible() ones and map the answer back.
+      const offered = offer ? [...labels, explain!.label] : labels;
+      const picked = await ctx.ui.select(plainPrompt(current), offered.map(visible));
+      const choice = picked === undefined ? undefined : offered[offered.map(visible).indexOf(picked)] ?? picked;
       if (!offer || choice !== explain!.label) return choice;
       offer = false;
-      shown = withExplanation(card, await explain!.run().then(text => explained(explain!.by, text), failed));
+      current = withExplanation(card, await explain!.run().then(text => explained(explain!.by, text), failed));
     }
   }
   const measure = await loadMeasure().catch(() => plainMeasure);

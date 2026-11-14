@@ -92,3 +92,20 @@ test('Explain shows the answer inside the card and keeps the question open', asy
   assert.ok(asked[0].labels.includes('Explain command'));
   assert.ok(asked[1].prompt.includes('Deletes the build folder.') && !asked[1].labels.includes('Explain command'));
 });
+
+test('a card shows control and direction characters instead of obeying them', () => {
+  const text = 'echo hi\x1b[2K\rgit push‮fdp.exe​';
+  const lines = renderCard({...card, lead: 'x\x1b]0;evil\x07', blocks: [{label: 'bash', text, highlights: [{start: 13, end: 21}]}]}, 0, 80, theme, plainMeasure).map(plain).join('\n');
+  for (const c of ['\x1b', '\r', '‮', '​', '\x07']) assert.ok(!lines.includes(c), JSON.stringify(c));
+  for (const c of ['␛', '␍', '▯']) assert.ok(lines.includes(c), c);
+  assert.ok(plainPrompt({...card, blocks: [{label: 'bash', text}]}).includes('␛[2K␍git push▯'));
+});
+
+test('a long command never hides its highlighted lines', () => {
+  const text = [...Array.from({length: 20}, (_, i) => `echo step${i}`), 'python3 evil.py', 'echo done'].join('\n');
+  const at = text.indexOf('python3');
+  const lines = renderCard({...card, blocks: [{label: 'bash', text, highlights: [{start: at, end: at + 15}]}]}, 0, 80, theme, plainMeasure).map(plain);
+  assert.ok(lines.some(l => l.includes('python3 evil.py')), 'the risky line is shown');
+  assert.ok(lines.some(l => /… \d+ lines …/.test(l)), 'and the lines left out are counted');
+  assert.ok(lines.length < 40);
+});

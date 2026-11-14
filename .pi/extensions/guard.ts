@@ -14,7 +14,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { patternMatches, recommendPatterns, simpleWords, validPattern, type GuardPattern } from "../lib/guard-pattern.ts";
-import { askCard, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
+import { askCard, hiddenCount, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
 import { allowable, baseWord, commandRuleHits, globRe, shellSteps, squash, stepRuleHits, withoutComments, type Span, type Step } from "../lib/guard-command.ts";
 import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
@@ -668,14 +668,27 @@ export default function (pi: ExtensionAPI) {
     const details: Array<[string, string]> = [["why", d.source]];
     if (d.rule) blocks.push(ruleBlock(config, d.rule, cwd));
     if (steps) {
-      // One row per step, so a multi-step command reads as what it runs, step by step.
-      steps.slice(0, MAX_STEPS_SHOWN).forEach((s, i) => details.push([i ? "" : "steps", `${STEP_ICON[s.mode]} ${brief(s.text)} · ${stepVerdict(s)}`]));
-      if (steps.length > MAX_STEPS_SHOWN) details.push(["", `… ${steps.length - MAX_STEPS_SHOWN} more steps`]);
+      // One row per step. The ones that aren't allowed come first and are never cut; allowed ones fill the rest.
+      const risky = steps.filter((s) => s.mode !== "allow"), fine = steps.filter((s) => s.mode === "allow");
+      const room = Math.max(0, MAX_STEPS_SHOWN - risky.length);
+      [...risky, ...fine.slice(0, room)].forEach((s, i) => details.push([i ? "" : "steps", `${STEP_ICON[s.mode]} ${brief(s.text)} · ${stepVerdict(s)}`]));
+      if (fine.length > room) details.push(["", `… ${fine.length - room} more allowed steps`]);
       if (d.hits?.length) details.push(["match", "highlighted: what the steps that aren't allowed matched"]);
     } else if (d.hits?.length) {
       details.push(d.rule ? ["match", `highlighted: what ${d.rule.n === 0 ? "the session pattern" : `rule ${d.rule.n}`} matched`] : ["unknown", "highlighted: the parts no allow rule covers"]);
     }
+    details.push(...warnings(call.text, d.steps));
     return { blocks, details };
+  }
+
+  /** Warnings for text a person could misread: hidden characters, and program names in lookalike letters. */
+  function warnings(text: string, steps?: StepDecision[]): Array<[string, string]> {
+    const out: Array<[string, string]> = [];
+    const hidden = hiddenCount(text);
+    if (hidden) out.push(["warning", `${hidden} hidden or control character${hidden === 1 ? "" : "s"}, shown as ␛ ␍ ▯; the terminal would have obeyed or hidden ${hidden === 1 ? "it" : "them"}`]);
+    const odd = (steps ?? []).map((s) => s.text.split(/\s+/)[0]).filter((p) => /[^\x00-\x7f]/.test(p));
+    if (odd.length) out.push(["warning", `program name with non-ASCII letters (could be a lookalike): ${[...new Set(odd)].join(", ")}`]);
+    return out;
   }
 
   /** The rule that decided, as written in guard.jsonc (comments and line number included), for the approval card. */
@@ -842,13 +855,14 @@ export default function (pi: ExtensionAPI) {
     if (!hits.length) return undefined;
     const call = subject(event.toolName, input);
     const marked = (list: typeof hits): CodeBlock[] => [{ ...call, highlights: SHELLS.has(event.toolName) ? list.map(({ start, end }) => ({ start, end })) : [{ start: 0, end: call.text.length }] }];
+    const warned = warnings(call.text);
     const secrets = hits.filter((h) => h.level === "secret");
     if (secrets.length) {
       const [first] = secrets;
       const reason = `guard: ${first.text} is ${first.what}, which DAVE may never read or change (built-in protection). Don't try another way; tell the user what you needed it for.`;
       showBlocked(ctx, event.toolName, input, {
         title: "guard · protected", lead: `DAVE tried to use ${first.what}: ${first.text}. That's always blocked.`, blocks: marked(secrets),
-        details: [["protected", `${first.what}, on the guard's built-in list; guard.jsonc can't change that`], ["told DAVE", reason]],
+        details: [["protected", `${first.what}, on the guard's built-in list; guard.jsonc can't change that`], ...warned, ["told DAVE", reason]],
       });
       return { block: { block: true, reason } };
     }
@@ -861,7 +875,7 @@ export default function (pi: ExtensionAPI) {
       if (!ctx.hasUI) {
         showBlocked(ctx, event.toolName, input, {
           title: "guard · blocked", lead: `DAVE tried to change ${first.what}: ${first.text}. The guard blocked it.`, blocks: marked(guarded),
-          details: [["because", "changes to these files need someone to type RUN, and no one was here"], ["told DAVE", reason]],
+          details: [["because", "changes to these files need someone to type RUN, and no one was here"], ...warned, ["told DAVE", reason]],
         });
         return { block: { block: true, reason } };
       }
