@@ -153,6 +153,29 @@ The numbers to beat come from `pi-session-2026-11-14T19-38-35`: 238 s for one pr
 | L9 | `/export` a new one-prompt session and compare the first call's input tokens | About 10k, down from 13,204 (the 14 AWS skills are no longer listed); the first call is quicker | ☐ |
 | L10 | Add `{ "skills": ["../skill-packs/aws"] }` to `.pi/settings.json` (type RUN), `/reload` | The AWS skills are listed again; remove the line afterwards | ☐ |
 
+### What the first L1-L10 session (`L1-L10.jsonl`) showed
+
+Read from the session file, not ticked for you. "Not shown" means the session has no evidence either way (slash commands such as
+`/guard test` are not recorded in it).
+
+| # | Result | Evidence |
+|---|---|---|
+| L1 | Pass | `git status --short && git log --oneline -3` ran in the same second it was called. A later command waited 107 s because of `2>/dev/null` (fixed, roadmap #26) |
+| L2, L3, L10 | Not shown | |
+| L4 | Pass | "what should we work on?" got no stop-gate message |
+| L5 | Pass | After a docs edit the gate spoke once; DAVE ran `dave_check` and answered in one line (11 s) |
+| L6 | Partly | No "review pending" misreading, and it set the stale "testing" task aside. It did not say the evidence was stale or how old the task was, called `dave_task status` anyway, and did not load the `dave` skill (roadmap #28) |
+| L7 | Pass | The `dave_check` result ended "Board now: Evidence is recorded and fresh"; the next message did not call it stale |
+| L8 | Pass | Evidence line: `ℹ tests 90; ℹ pass 90; ℹ fail 0` |
+| L9 | Pass | First call 10,409 tokens (was 13,204) in 27.0 s (was 36.7 s); 25 skills listed (was 39) |
+
+New in this session: **every prompt start missed the prompt cache** (roadmap #25), and L11 below tests the fix once chosen.
+
+| # | Do | Look for | Result |
+|---|---|---|---|
+| L11 | After roadmap #25 is done, run 3 prompts in a row in one session and `/export` | `cacheRead` above 0 on the first call of prompts 2 and 3 | ☐ |
+| L12 | After the `AGENTS.md` change, ask "What should we work on?" in a resumed session | It does not call `dave_task status` first, and it loads the `dave` skill | ☐ |
+
 ## Not covered on purpose
 
 Hub dashboard (no compatible version pinned), the Android mode, and the judge model

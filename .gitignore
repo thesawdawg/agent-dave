@@ -17,3 +17,4 @@ Thumbs.db
 
 # Session exports from pi's /export
 pi-session-*.html
+/*.jsonl

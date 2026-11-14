@@ -61,38 +61,6 @@ session.** They stay `[~]` until Sawyer has run [acceptance-checklist.md](accept
 - [ ] **#11 Try pi `codemode`** for exploration and large outputs; check how Guard sees calls made inside it first.
 - [ ] **#12 Per-role models** (reviewer, judge, explainer) in `dave.json`.
 
-## Tier 5: from the first live session (analysis of pi-session 2026-11-14)
-
-Measured in that session (238 s, one prompt): 55% waiting on approvals for read-only commands, 44% model generation,
-0.6% tools; first call ingested 13.2k tokens (skills 73% of the system prompt); the stop gate fired with no edits;
-the model misread `needsReview` and kept a stale board after `dave_check`.
-
-- [~] **#18 Read-only commands in this folder run without asking.** `readOnlyCommands` (default `allow`) in `guard.jsonc`:
-  a short allowlist of programs and git subcommands that only look, naming no real file outside the project or the skill
-  folders, with no flag that writes or runs a program. Rules still win; secrets stay blocked. The three batches that cost
-  132 s in the session now run silently (checked through the real guard). Hand test: checklist L1 to L3.
-- [~] **#19 Stop gate: judge this run only.** Baseline taken at the start of each prompt; `.pi/guard.jsonc` is left out of the
-  fingerprint (approvals rewrite it); nudge text asks for a one-line reply. Hand test: L4, L5.
-- [~] **#20 A board the model reads correctly.**
-  - [x] Plain-language summary in the prompt (evidence stale / failing / fresh, "not a code-review request", how long ago it was saved)
-  - [x] `dave_check` result ends with the board's current state, so it is not stale within a run
-  - [-] Rename `needsReview`: skipped; the summary line fixes the misreading without touching every doc and test
-  - [-] Move the board from the system prompt to a `context` message (cache-friendly): deferred until it can be tested live with the local model
-  - [ ] Hand test: L6, L7
-- [~] **#21 Useful `dave_check` evidence.** Optional `"summary"` regex per check in `.pi/checks.json`; both shipped profiles use it. Hand test: L8.
-- [~] **#22 Fewer skills in the prompt.**
-  - [x] AWS skills (14, about a third of the prompt) moved to [skill-packs/aws/](../skill-packs/README.md), off by default; the README says how to turn them on
-  - [ ] Sawyer's call, not done here: hide unused tools from user-level packages (web search/fetch tools, `egm_subagent`: ~6.3k characters of schema)
-  - [ ] Hand test: L9, L10
-- [ ] **#23 `AGENTS.md` wording (needs Sawyer's approval; not edited).** Proposed text is below.
-- [x] **#24 Housekeeping.** `pi-session-*.html` exports are git-ignored. The three "Always allow" rules in `.pi/guard.jsonc` are now redundant; left for Sawyer to keep or drop.
-
-Proposed `AGENTS.md` changes for #23, for Sawyer to approve:
-1. Resume-first: replace "read `dave_task` status" with "the task board is already in your context at the start of every
-   turn; call `dave_task` `status` only to refresh after something may have changed it".
-2. Add: "When asked what to work on or what is next, load the `dave` skill first."
-3. Add: "Search with `git grep` (it skips `node_modules`) instead of `grep -r`."
-
 ## Tier 4: structural
 
 - [ ] **#13 OS-level isolation for workers** (Docker or Gondolin; see pi's `containerization.md`).
@@ -101,3 +69,56 @@ Proposed `AGENTS.md` changes for #23, for Sawyer to approve:
   (A to I). The acceptance checklist section C gives a quick first read on A and B. Also pin `uvx mcp-server-fetch`.
 - [ ] **#16 Headless read-only runs** (`pi --print` for scheduled reviews).
 - [ ] **#17 Redmine draft-only tool** (preview of status update or time entry written to a file, no posting).
+
+## Tier 5: from the first live session (analysis of pi-session 2026-11-14)
+
+Measured in that session (238 s, one prompt): 55% waiting on approvals for read-only commands, 44% model generation,
+0.6% tools; first call ingested 13.2k tokens (skills 73% of the system prompt); the stop gate fired with no edits;
+the model misread `needsReview` and kept a stale board after `dave_check`.
+
+- [~] **#18 Read-only commands in this folder run without asking.** Live (L1-L10 session): `git status`/`git log` ran silently; `2>/dev/null` made one command wait 107 s, fixed under #26. `readOnlyCommands` (default `allow`) in `guard.jsonc`:
+  a short allowlist of programs and git subcommands that only look, naming no real file outside the project or the skill
+  folders, with no flag that writes or runs a program. Rules still win; secrets stay blocked. The three batches that cost
+  132 s in the session now run silently (checked through the real guard). Hand test: checklist L1 to L3.
+- [x] **#19 Stop gate: judge this run only.** Live: a question-only prompt was not nagged; after a docs edit it spoke once and the reply was one line (about 11 s, was 18 s). Baseline taken at the start of each prompt; `.pi/guard.jsonc` is left out of the
+  fingerprint (approvals rewrite it); nudge text asks for a one-line reply. Hand test: L4, L5.
+- [~] **#20 A board the model reads correctly.**
+  - [x] Plain-language summary in the prompt (evidence stale / failing / fresh, "not a code-review request", how long ago it was saved)
+  - [x] `dave_check` result ends with the board's current state, so it is not stale within a run
+  - [-] Rename `needsReview`: skipped; the summary line fixes the misreading without touching every doc and test
+  - [-] Move the board from the system prompt to a `context` message (cache-friendly): deferred until it can be tested live with the local model
+  - [ ] Hand test: L6, L7
+- [x] **#21 Useful `dave_check` evidence.** Live: evidence reads `ℹ tests 90; ℹ pass 90; ℹ fail 0`. Optional `"summary"` regex per check in `.pi/checks.json`; both shipped profiles use it. Hand test: L8.
+- [~] **#22 Fewer skills in the prompt.** Live: first call 10,409 tokens (was 13,204) in 27.0 s (was 36.7 s); 25 skills, 14,113 characters (was 39, 26,922).
+  - [x] AWS skills (14, about a third of the prompt) moved to [skill-packs/aws/](../skill-packs/README.md), off by default; the README says how to turn them on
+  - [ ] Sawyer's call, not done here: hide unused tools from user-level packages (web search/fetch tools, `egm_subagent`: ~6.3k characters of schema)
+  - [ ] Hand test: L9, L10
+- [~] **#23 `AGENTS.md` wording.** Approved and made 2026-11-14 (the three changes below). Recheck in live pi: see #28.
+- [x] **#24 Housekeeping.** `pi-session-*.html` exports are git-ignored. The three "Always allow" rules in `.pi/guard.jsonc` are now redundant; left for Sawyer to keep or drop.
+
+The `AGENTS.md` changes made for #23 (approved by Sawyer, 2026-11-14):
+1. Resume-first: replace "read `dave_task` status" with "the task board is already in your context at the start of every
+   turn; call `dave_task` `status` only to refresh after something may have changed it".
+2. Add: "When asked what to work on or what is next, load the `dave` skill first."
+3. Add: "Search with `git grep` (it skips `node_modules`) instead of `grep -r`."
+
+## Tier 6: from the L1-L10 session (L1-L10.jsonl, 2026-11-14)
+
+Five prompts, 513 s. Generation 233 s (1,890 output tokens), 107 s waiting on a person, tools under 2 s.
+
+- [ ] **#25 The prompt cache is missed on every new prompt.** All 4 prompt starts had `cacheRead` 0 (27 to 38 s each); inside a prompt the
+  cache works (e.g. 10,567 cached tokens on the second call). The 3 misses after the first cost 98 s, about 60 s of it prefill a hit
+  would have avoided. Cause: the system prompt differs between prompts: the board note's "last saved N min ago" (added under #20) and the
+  raw board, which changes whenever evidence is recorded. **Decision needed:**
+  - (a) day-granular age ("saved today / 2 days ago") so the text is stable all day: fixes the age part only, low risk
+  - (b) as (a), plus the board sent as a trailing message through pi's `context` event (the system prompt becomes constant, so
+    even a board change costs only the last few hundred tokens): fixes all of it, but changes how the 27B quantized model sees the
+    board, so it needs a live A/B (checklist L11)
+- [x] **#26 `2>/dev/null` made read-only commands ask.** `namesOnlyHere` counted `/dev/null` as a real file outside the project; it now uses the
+  guard's existing list of non-file targets (`/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`). `> out.txt` still asks.
+- [ ] **#27 Identical evidence piles up.** The same `ran tree 3a071cd18d84 … tests 90` line was recorded 3 times (two `dave_check`, one
+  `/dave check`), and the board is in the prompt. Replace a repeat for the same tree and command instead of appending.
+- [ ] **#28 Recheck after the `AGENTS.md` change.** In this session (before it) the model called `dave_task status` although the prompt said
+  the board was already there, and did not load the `dave` skill for "what should we work on?". L12.
+- Observation, no change proposed: the stop gate fired for a docs-only edit while the active task was an old "testing" placeholder, and the
+  model attached a test run to it. It followed the nudge sensibly; the cost was one 0.7 s check.
