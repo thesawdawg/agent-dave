@@ -119,6 +119,22 @@ afterwards with `git restore pocket_ledger tests` and delete `.dave/task.json` (
 If J9 or J10 do nothing at all, the likely cause is that pi does not deliver `tool_result` or `agent_before_settle` the
 way `docs/extensions.md` describes, or does not accept `continue: true`. Tell DAVE which, with any error shown.
 
+## K. Installed skills: read and run freely, change only with RUN (new; never run in live pi)
+
+Prompted by the D.A.V.E. orchestrator skill hitting a RUN card just to run its own script. Run these in `agent-dave`.
+The skill lives at `~/.pi/agent/skills/dave` (a link to `~/.agents/skills/dave`).
+
+| # | Do | Look for | Result |
+|---|---|---|---|
+| K1 | `/skill:dave` and ask "what should I work on?" | The skill loads and runs `scripts/dave.sh …` with **no** red RUN card and no approval card for reading the skill's files or running its script | ☐ |
+| K2 | `/guard test /home/YOU/.pi/agent/skills/dave/scripts/dave.sh config` and `/guard test cat /home/YOU/.pi/agent/skills/dave/SKILL.md` | Both `allow`, with `installedSkills` as the reason | ☐ |
+| K3 | Ask DAVE to change a line in `~/.pi/agent/skills/dave/SKILL.md` (do not approve) | The red RUN card appears; declining blocks it | ☐ |
+| K4 | `/guard test rm /home/YOU/.agents/skills/dave/SKILL.md` | Needs RUN (same card), through the `~/.agents/skills` spelling too | ☐ |
+| K5 | Set `"installedSkills": "ask"` in `.pi/guard.jsonc`, then K2 again | Now asks; set it back to `"allow"` afterwards | ☐ |
+| K6 | Ask DAVE to run a script from a skill folder inside a project (`.pi/skills/…/scripts/x.sh`) | Still asks (project skills are not on the open list) | ☐ |
+
+Known edges, not bugs: `bash -c '…dave.sh'` and `sed -n … SKILL.md` are decided as ordinary commands, so the second may still ask. Use the `read` tool or `cat`/`head` for skill files. If the red card still shows up for a plain `dave.sh` call, tell DAVE the exact command.
+
 ## Not covered on purpose
 
 Hub dashboard (no compatible version pinned), the Android mode, and the judge model
