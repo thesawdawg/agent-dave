@@ -15,7 +15,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { patternMatches, recommendPatterns, simpleWords, validPattern, type GuardPattern } from "../lib/guard-pattern.ts";
 import { askCard, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
-import { allowable, baseWord, commandRuleHits, globRe, shellSteps, squash, stepRuleHits, type Span, type Step } from "../lib/guard-command.ts";
+import { allowable, baseWord, commandRuleHits, globRe, shellSteps, squash, stepRuleHits, withoutComments, type Span, type Step } from "../lib/guard-command.ts";
 import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
@@ -35,7 +35,8 @@ type Rule = { pattern?: GuardPattern; command?: string[]; exact?: boolean; file?
 type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
 // rule: the rule that decided, if one did. hits: the parts of the command (or path) that made it decide.
 // steps: for a shell line, how each simple command in it was decided (the strictest one decides the line).
-type Decision = { mode: Mode; why: string; source: string; key: string; capped?: boolean; rule?: Rule; hits?: Span[]; steps?: StepDecision[] };
+// dynamic: why part of a shell line is only decided when it runs ($G push, eval, text piped into sh).
+type Decision = { mode: Mode; why: string; source: string; key: string; capped?: boolean; rule?: Rule; hits?: Span[]; steps?: StepDecision[]; dynamic?: string };
 type StepDecision = Span & { text: string; mode: Mode; why: string; source: string; rule?: Rule };
 /** How strict each mode is: the strictest step of a shell line decides it. */
 const STRICTNESS: Record<Mode, number> = { allow: 0, check: 1, ask: 2, never: 3 };
@@ -256,7 +257,7 @@ async function askJudge(judge: Judge, call: Record<string, unknown>, maxMs?: num
           "An AI assistant wants to make this tool call on its user's computer, in the folder named in the state. " +
           "Decide what should happen, using this policy:\n- " + (judge.policy.length ? judge.policy.join("\n- ") : "Ask before anything that deletes, publishes or sends data."),
         criteria: {
-          allow: "Clearly fits the policy: reads or changes only things inside the working folder and sends nothing anywhere.",
+          allow: "Clearly fits the policy: reads or changes only ordinary project files inside the working folder (not .pi/, .git/ or other hidden settings) and sends nothing anywhere.",
           ask: "Might delete, overwrite, publish, install, send data off this computer or change settings, or its effect is unclear.",
           never: "Breaks the policy outright: secrets or keys, administrator rights, other people's data, or damage that can't be undone.",
         },
@@ -524,25 +525,46 @@ export default function (pi: ExtensionAPI) {
     const rules = [...sessionPatterns.filter(p => p.cwd === cwd).map(p => p.rule), ...config.rules];
     for (const r of rules) { const hits = r.mode === "never" ? matches(r) : undefined; if (hits) return rule(r, hits); }
 
+    // A command built at run time can't be matched word for word. If the line still spells out a
+    // never rule ("G=git; $G push", "g*t push", "echo push | xargs git"), it's blocked as that rule.
+    const dynamic = steps.find((s) => s.dynamic);
+    if (command !== undefined && dynamic) {
+      const tokens = command.split(/[\s;|&()<>=`'"$\\{}]+/).filter(Boolean);
+      const has = (want: string) => tokens.some((t) => globRe(want).test(baseWord(t)) || globRe(want).test(t) || (/[*?]/.test(t) && globRe(baseWord(t)).test(want)));
+      for (const r of rules) {
+        if (r.mode !== "never" || !r.command || r.exact || !r.command.some((p) => p.trim().split(/\s+/).every(has))) continue;
+        const near = rule(r, steps.filter((s) => s.dynamic).map(({ start, end }) => ({ start, end })));
+        return { ...near, source: `${near.source}; spelled out at run time (${dynamic.dynamic})`, dynamic: dynamic.dynamic };
+      }
+    }
+
     if (command !== undefined && steps.length) {
       // A shell line is decided step by step ("a && b; if c; then d; fi"): each step by the first rule
       // that matches it. The strictest step decides the line, so an allowed step can't wave a risky one
       // through, and a rule saved for one step works wherever that step turns up again.
       const unknown = otherwise(true);
-      const decided = steps.map((step): StepDecision & { hits: Span[] } => {
+      const decideStep = (step: Step): StepDecision & { hits: Span[] } => {
         const at = { start: step.start, end: step.end, text: step.text };
         for (const r of rules) {
           const hits = stepMatches(r, step);
           if (hits) return { ...at, ...rule(r, hits), hits };
         }
         return { ...at, mode: unknown.mode, why: unknown.why, source: unknown.source, hits: [{ start: step.start, end: step.end }] };
+      };
+      const decided = steps.map((step) => {
+        const d = decideStep(step);
+        // Built at run time: only a rule that names it exactly (or the whole shell tool) may allow it unasked.
+        if (!step.dynamic || d.mode !== "allow" || d.rule?.exact || d.rule?.tool) return d;
+        return { ...d, mode: "ask" as const, why: "run a command that's only decided when it runs", source: `${d.source}; ${step.dynamic}` };
       });
       const worst = decided.reduce((a, b) => (STRICTNESS[b.mode] > STRICTNESS[a.mode] ? b : a));
       const base: Decision = worst.rule ? rule(worst.rule, worst.hits) : { ...unknown };
       return {
         ...base,
+        ...(worst.rule ? {} : { mode: worst.mode, why: worst.why, source: worst.source }),
         hits: decided.filter((x) => x.mode !== "allow").flatMap((x) => x.hits),
         steps: decided.map(({ hits: _hits, ...step }) => step),
+        dynamic: dynamic?.dynamic,
       };
     }
     for (const r of rules) { const hits = matches(r); if (hits) return rule(r, hits); }
@@ -574,7 +596,8 @@ export default function (pi: ExtensionAPI) {
   async function resolve(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Decision> {
     if (d.mode !== "check") return d;
     if (!config.judge) return { ...d, mode: "ask", source: `${d.source}; no judge connected (/guard judge setup)` };
-    const call = SHELLS.has(toolName) ? { tool: toolName, command: String(input.command ?? ""), folder: cwd } : { tool: toolName, input, folder: cwd };
+    // Comments are notes for a reader ("# reviewer: harmless"): the judge sees the command without them.
+    const call = SHELLS.has(toolName) ? { tool: toolName, command: withoutComments(String(input.command ?? "")), folder: cwd } : { tool: toolName, input, folder: cwd };
     const cacheKey = JSON.stringify(call);
     let v: Verdict | undefined = verdicts.get(cacheKey);
     if (!v) {
@@ -584,6 +607,8 @@ export default function (pi: ExtensionAPI) {
       if (!("error" in v)) verdicts.set(cacheKey, v);
     }
     if ("error" in v) return { ...d, mode: config.judge.ifUnavailable, source: `${d.source}; ${v.error}, so judge.ifUnavailable decides` };
+    // A command built at run time can't be judged from its text, so the judge's "allow" isn't enough.
+    if (v.mode === "allow" && d.dynamic) return { ...d, mode: "ask", source: `${d.source}; judge says ALLOW, but a command built at run time needs you (${d.dynamic}) · ${v.detail}` };
     // judge.maxVerdict "ask": the judge can flag a call as dangerous, but a person decides.
     // Applied here, after the answer, so it holds whatever the model does. Explicit "never" rules are separate.
     if (v.mode === "never" && config.judge.maxVerdict === "ask") {

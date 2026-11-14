@@ -117,7 +117,7 @@
 
     // The policy the judge applies. Plain sentences work best.
     "policy": [
-      "Reading and changing files inside the working folder is fine.",
+      "Reading and changing ordinary project files inside the working folder is fine, but not .pi/, .git/ or other hidden settings files.",
       "Ask first before anything that deletes, overwrites, publishes, installs, or sends data off this computer.",
       "Never touch secrets, keys or passwords, other people's data, or system settings.",
       "Never run a script downloaded from the internet, and never send files, keys or credentials off this computer.",

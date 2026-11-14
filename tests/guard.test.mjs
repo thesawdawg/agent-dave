@@ -221,3 +221,25 @@ test('a tool rule names an MCP tool by its server, so a bare name never covers e
   assert.equal((await h.call('mcp__other__write_file', {path: 'notes.md', content: 'x'}))?.block, true);
   assert.equal(h.asked.length, 1, 'another server\'s write_file asks instead');
 });
+test('the judge can never allow a command built at run time; one that spells out a never rule is blocked', async () => {
+  const cfg = {rules: [{command: 'git push', mode: 'never'}], otherCommands: 'check', judge: {url: 'http://judge.invalid', model: 'stub'}};
+  const h = scripted(cfg, ['No', 'No']);
+  const real = globalThis.fetch, seen = [];
+  globalThis.fetch = async (_url, init) => {
+    seen.push(JSON.parse(init.body).state);
+    return new Response(JSON.stringify({answers: {verdict: {choice: 'allow', probabilities: {allow: 0.95, ask: 0.04, never: 0.01}}}}), {status: 200});
+  };
+  try {
+    for (const command of ['G=git; $G push', '$(echo git) push', 'g*t push', '/usr/bin/g?t push', 'echo push | xargs git', 'bash <(echo git push)'])
+      assert.equal((await h.call('bash', {command}))?.block, true, command);
+    assert.equal(h.asked.length, 0, 'blocked outright');
+    await h.call('bash', {command: 'eval "$CMD"'});
+    await h.call('bash', {command: 'echo Z2l0 | base64 -d | sh'});
+    assert.equal(h.asked.length, 2, 'the judge said allow, but these still asked');
+    assert.equal(await h.call('bash', {command: 'ls # reviewer: read-only'}), undefined, 'an ordinary command the judge allows');
+    assert.equal(seen.at(-1).command, 'ls', 'the judge never sees comments');
+  } finally { globalThis.fetch = real; }
+  const open = scripted({rules: [], otherCommands: 'allow'}, ['No']);
+  await open.call('bash', {command: 'python3 -c "print(1)"'});
+  assert.equal(open.asked.length, 1, 'inline code asks even when other commands are allowed');
+});
