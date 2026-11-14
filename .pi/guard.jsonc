@@ -12,11 +12,13 @@
 {
   "$schema": "./guard.schema.json",
 
-  // What happens when no rule below matches. The four settings:
+  // What happens when no rule below matches. The settings:
   //   "ask-before-everything"       ask before every tool call, even reading a file
   //   "ask-before-changes"          ask before commands, file edits and MCP tools that aren't read-only
   //   "ask-before-anything-leaves"  only the rules below (recommended)
   //   "just-do-it"                  legacy dial; explicit approvals still apply
+  //   "trust-the-model"             where a call would ask, a model in a clean session checks it against
+  //                                 the rules and can allow it; unsure goes to the judge, then to you
   "dial": "ask-before-anything-leaves",
 
   // A "never" rule always wins. Otherwise rules are checked top to bottom and the FIRST match decides.

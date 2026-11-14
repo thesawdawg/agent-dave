@@ -347,3 +347,28 @@ test('a file held in a variable asks; assigning one does not trip the protected-
   for (const command of ['cat $FILE', 'F=.env; cat $F', 'echo hi > $OUT']) assert.equal((await h.call('bash', {command}))?.block, true, command);
   for (const command of ['X=.env', 'export K=~/.ssh/id_rsa', 'echo $PATH', 'cat $HOME/notes.txt']) assert.equal(await h.call('bash', {command}), undefined, command);
 });
+
+test('trust-the-model: the model answers where the guard would ask, and never overrules protection', async () => {
+  const cfg = {dial: 'trust-the-model', rules: [{command: 'git push', mode: 'never'}, {command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'never'};
+  const h = harness(cfg, true);
+  let answer = 'allow', asked = 0, seen = '';
+  h.ctx.model = {provider: 'fake', id: 'm'};
+  h.ctx.modelRegistry = {find: () => undefined, complete: async (_m, context) => {
+    asked++; seen = context.messages[0].content;
+    return {stopReason: 'stop', content: [{type: 'text', text: `VERDICT: ${answer}\nWHY: because`}]};
+  }};
+  assert.equal(await h.call('bash', {command: 'rm notes.md'}), undefined, 'an ask rule is answered by the model');
+  assert.equal(h.prompts(), 0);
+  assert.match(seen, /NEVER command "git push"/, 'the model is shown the rules');
+  assert.equal((await h.call('bash', {command: 'git push'})).block, true, 'a never rule still blocks');
+  assert.equal(asked, 1, 'and the model was not asked about it');
+  answer = 'unsure';
+  await h.call('bash', {command: 'rm other.md'});
+  assert.equal(h.prompts(), 1, 'unsure goes to you');
+  answer = 'never';
+  await h.call('bash', {command: 'rm third.md'});
+  assert.equal(h.prompts(), 2, 'never is a question, not a block');
+  answer = 'allow';
+  assert.equal((await h.call('bash', {command: 'rm -rf ~'})).block, true, 'the last look still stops a catastrophe the model allowed');
+  assert.equal((await h.call('read', {path: '.env'})).block, true, 'built-in protection still blocks secrets');
+});

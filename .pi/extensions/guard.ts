@@ -19,6 +19,7 @@ import { allowable, baseWord, commandRuleHits, globRe, shellSteps, squash, stepR
 import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
+import { CHECK_TIMEOUT_MS, checkCall } from "../lib/model-check.ts";
 import { activityBoard } from "../lib/activity.ts";
 import { PROTECTION_SUMMARY, globMayHitSecret, insideProtection, protection, realish } from "../lib/guard-protect.ts";
 import { cdTarget, expandHome, shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
@@ -29,7 +30,7 @@ type Mode = "allow" | "ask" | "never" | "check";
 type JudgeLink = { url: string; model: string; apiKey: string; from: string };
 type JudgeRules = { policy: string[]; allowAt: number; timeoutMs: number; coldStartMs: number; ifUnavailable: Mode; maxVerdict: "ask" | "never"; override?: JudgeLink };
 type Judge = JudgeLink & JudgeRules;
-type Dial = "ask-before-everything" | "ask-before-changes" | "ask-before-anything-leaves" | "just-do-it";
+type Dial = "ask-before-everything" | "ask-before-changes" | "ask-before-anything-leaves" | "just-do-it" | "trust-the-model";
 type Rule = { pattern?: GuardPattern; command?: string[]; exact?: boolean; file?: string[]; tool?: string[]; access: "write" | "read" | "any"; mode: Mode; why: string; n: number };
 // explainer: "provider/model" for the Explain button; unset means DAVE's current model.
 type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
@@ -54,7 +55,7 @@ const KEEP_ALIVE_MIN = 30;
 // so the warm-up waits long enough for a slow CPU-only load to finish; nothing waits on it.
 const WARM_UP_MS = 5 * 60_000;
 const MODES = ["allow", "ask", "never", "check"];
-const DIALS = ["ask-before-everything", "ask-before-changes", "ask-before-anything-leaves", "just-do-it"];
+const DIALS = ["ask-before-everything", "ask-before-changes", "ask-before-anything-leaves", "just-do-it", "trust-the-model"];
 const SHELLS = new Set(["bash", "powershell"]);
 const WRITES = new Set(["write", "edit"]);
 const READS = new Set(["read", "grep", "find", "ls"]);
@@ -653,8 +654,53 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
+  /** A rule in plain words, for the model that checks calls under the trust-the-model dial. */
+  const ruleText = (r: Rule) => {
+    const named = [...(r.command ?? []).map((c) => `command "${c}"`), ...(r.file ?? []).map((f) => `file "${f}"`), ...(r.tool ?? []).map((t) => `tool "${t}"`)];
+    return `${r.mode.toUpperCase()} ${named.join(", ") || "a saved pattern"} (${r.why})`;
+  };
+
+  /**
+   * The trust-the-model dial: where a call would ask (or go to the judge), a model in a clean session
+   * says first whether it complies. "allow" lets it run. Anything else (ask, unsure, no model, an error)
+   * goes on to the judge and then to you, and "never" becomes a question too. A call the model can't
+   * see the whole of (built at run time) is never allowed this way. Never-rules, built-in protection
+   * and the last look were decided before and run after this, so it can't overrule them.
+   */
+  async function trustModel(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Decision> {
+    const toJudge = (note: string): Decision => ({ ...d, mode: "check", source: `${d.source}; ${note}` });
+    const registry = ctx.modelRegistry;
+    const [provider = "", ...id] = (config.explainer ?? "").split("/");
+    const model = config.explainer ? registry?.find(provider, id.join("/")) : ctx.model;
+    if (!registry?.complete || !model) return toJudge(`trust-the-model: no model to check with (${config.explainer ? `"explainer": "${config.explainer}" isn't one of pi's models` : "pick one with /model"})`);
+    const text = SHELLS.has(toolName) ? withoutComments(String(input.command ?? "")) : JSON.stringify(input, null, 2).slice(0, 4000);
+    const by = `${model.provider}/${model.id}`;
+    const cacheKey = `model:${JSON.stringify([toolName, text, cwd, d.why])}`;
+    let v = verdicts.get(cacheKey) as { mode: Mode; detail: string } | undefined;
+    if (!v) {
+      try {
+        const rules = [...sessionPatterns.filter((p) => p.cwd === cwd).map((p) => p.rule), ...config.rules].slice(0, 60).map(ruleText);
+        const got = await activity.run(ctx, `${by} · checking ${SHELLS.has(toolName) ? `"${brief(text)}"` : toolName}`,
+          () => checkCall(registry, model, { tool: toolName, text, folder: cwd, rules, policy: config.judgeRules.policy, reason: `it would ${d.why} (${d.source})` }), CHECK_TIMEOUT_MS);
+        v = { mode: got.verdict === "allow" ? "allow" : got.verdict === "never" ? "never" : got.verdict === "ask" ? "ask" : "check", detail: `${by} says ${got.verdict.toUpperCase()}${got.why ? `: ${got.why}` : ""}` };
+        verdicts.set(cacheKey, v);
+      } catch (err) {
+        return toJudge(`trust-the-model: ${by} couldn't check it (${err instanceof Error ? err.message : String(err)})`);
+      }
+    }
+    if (v.mode === "allow" && d.dynamic) return { ...d, mode: "ask", source: `${d.source}; ${v.detail}, but a command built at run time needs you (${d.dynamic})` };
+    if (v.mode === "allow") {
+      ctx.ui?.notify?.(`guard · trust-the-model allowed: ${brief(text)} — ${v.detail}`, "info");
+      return { ...d, mode: "allow", source: `${d.source}; ${v.detail}` };
+    }
+    // The model flags it, but only you can refuse it for good: a "never" here becomes a question you can't save as "always allow".
+    if (v.mode === "never") return { ...d, mode: "ask", capped: true, why: `${d.why} (the model flagged it as breaking the rules)`, source: `${d.source}; ${v.detail}` };
+    return toJudge(v.detail);
+  }
+
   // Turn a "check" decision into allow, ask or never by asking the judge.
   async function resolve(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Decision> {
+    if (config.dial === "trust-the-model" && (d.mode === "ask" || d.mode === "check") && !d.capped) d = await trustModel(config, d, toolName, input, cwd, ctx);
     if (d.mode !== "check") return d;
     if (!config.judge) return { ...d, mode: "ask", source: `${d.source}; no judge connected (/guard judge setup)` };
     // Comments are notes for a reader ("# reviewer: harmless"): the judge sees the command without them.

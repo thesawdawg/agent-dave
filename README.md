@@ -46,13 +46,23 @@ A rule matches a shell **command** by its words (`"rm"`, `"git push"`), a **file
 { "command": ["npm install", "pip install"], "mode": "ask", "why": "install packages" },
 ```
 
-The `"dial"` at the top of the file decides everything no rule matches, using one of four settings: `ask-before-everything`, `ask-before-changes`, `ask-before-anything-leaves` (the default) or `just-do-it`. VS Code suggests the allowed values as you type.
+The `"dial"` at the top of the file decides everything no rule matches, using one of these settings: `ask-before-everything`, `ask-before-changes`, `ask-before-anything-leaves` (the default), `just-do-it` or `trust-the-model`. VS Code suggests the allowed values as you type.
 
 When the guard asks about a shell command, you can answer **Yes, once**, **Yes, for the rest of this session**, **No**, or save your answer: **Always allow** or **Always block** adds a rule at the top of `.pi/guard.jsonc`, for that exact command or for any command starting the same way (such as `pip install`). Each saved rule gets a dated comment, so you can find and delete it in VS Code.
 
 A command with several steps (`a && b`, or `if …; then …; fi`) is decided step by step: each step by the first rule that matches it, and the strictest step decides. The card lists the steps. **Always allow** and patterns save a rule for the risky step, such as `rm -r -- tests`, so the rule works the next time that step turns up in another command. Allow rules never cover a step that writes a file through `>`, or that runs `$(…)` inside double quotes. In the follow-up cards, **Back** returns to the question.
 
 Each question is a card. It shows the command with the words that triggered the rule highlighted, and the rule itself as written in `.pi/guard.jsonc`, with its line number. For a command no rule covers, it highlights the parts no allow rule covers. **Explain command** asks a model what the command will actually do, in a clean session that sees only the command, not DAVE's chat. It uses DAVE's current model, or the one named in `"explainer": "provider/model"` in `.pi/guard.jsonc`. When the guard blocks something on its own (a `never` rule, the judge, or nobody there to ask), a read-only red card in the chat says what was blocked and why. `/guard explain` explains the last blocked call, and `/guard explain <command>` explains any command. While the guard waits on the judge or the explainer, a spinner above the editor shows how long it has taken so far.
+
+#### The `trust-the-model` dial
+With `"dial": "trust-the-model"`, the model decides for itself where the guard would otherwise ask you: calls no rule matches, calls an `ask` rule matches, and `"mode": "check"` rules. For each one, the guard asks a model in a clean session (DAVE's current model, or the one named in `"explainer"`) whether the call complies with your rules and policy. That session sees only the call, the folder, your rules and your `judge.policy` lines, not DAVE's chat, so DAVE can't talk it into a yes.
+
+- **allow** runs the call, and a one-line note says what the model said.
+- **ask, unsure, or no answer** goes to the judge if one is connected (`allowAt` and `maxVerdict` still apply), and then to you. With nobody to ask, it's blocked.
+- **never** becomes a question for you, marked as flagged, without an *Always allow* option.
+- A command built at run time (`$VAR`, `eval`, `| sh`) can't be judged from its text, so the model can't allow it.
+
+It can't overrule your `never` rules, the built-in protection (secrets, the guard's own files, AGENTS.md and CI files) or the catastrophic-command last look; those are decided before and after it. A model can still be wrong or manipulated, so this setting suits work you'd otherwise approve in bulk, not unattended runs on a machine you care about.
 
 Some protection is built in and can't be switched off from `.pi/guard.jsonc`. It keeps working if the file is broken or rewritten, and even with the guard off:
 - **Secrets** are never read or changed, by any tool or command: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, pi's key files in `~/.pi/agent`, `.env` files (not `.env.example`) and private keys (`*.pem`, `*.key`, `id_rsa`). A path is judged by where it really leads, so a symlink can't hide one, and a glob such as `cat .e*` counts when it would match one.
