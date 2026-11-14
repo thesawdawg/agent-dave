@@ -5,7 +5,7 @@
 //              shell startup files. With nobody at the keyboard they are blocked.
 //   sensitive  changes always ask: files that steer agents or run code for you (AGENTS.md, CI).
 // Paths are judged as written and by where they really lead, so a symlink can't hide a secret.
-import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -126,9 +126,6 @@ function expandBraces(word: string, limit = 32): string[] {
   return m[1].split(",").flatMap(alt => expandBraces(word.slice(0, m.index) + alt + word.slice(m.index + m[0].length), limit)).slice(0, limit);
 }
 
-/** Names a glob might expand to that are secrets: each is tried against the glob's last part. */
-const SECRET_EXAMPLES = [".env", ".env.local", ".env.production", "id_rsa", "id_ed25519", "server.pem", "server.key", "cert.p12"];
-
 /** Could this glob (cat .e*, ~/.s*\/id_*, .{e,}nv) expand to a secret? Then it counts as naming one. */
 export function globMayHitSecret(word: string, cwd: string): boolean {
   if (!/[*?[{]/.test(word)) return false;
@@ -139,7 +136,10 @@ export function globMayHitSecret(word: string, cwd: string): boolean {
     const base = shellGlobRe(path.basename(abs));
     if (!/[*?[]/.test(dir)) {
       if (protection(path.join(dir, "any-file"), cwd)?.level === "secret") return true;
-      return SECRET_EXAMPLES.some(n => base.test(n) && protection(path.join(dir, n), cwd)?.level === "secret");
+      // What the glob would really expand to here: "cat *" skips .env (as bash does), "cat .e*" doesn't.
+      let names: string[] = [];
+      try { names = readdirSync(dir); } catch { return false; }
+      return names.some(n => base.test(n) && protection(path.join(dir, n), cwd)?.level === "secret");
     }
     const dirs = shellGlobRe(dir);
     return SECRET_PLACES.some(([place]) => dirs.test(path.join(home, place)) || dirs.test(path.dirname(path.join(home, place))))

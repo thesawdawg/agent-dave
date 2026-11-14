@@ -28,7 +28,10 @@ test('a symlink is judged by what it points at', () => {
   assert.equal(level('notes.txt'), 'secret');
 });
 
-test('a glob that could name a secret counts as naming it', () => {
+test('a glob counts as naming a secret when it would expand to one', () => {
+  writeFileSync(path.join(project, 'server.pem'), 'key');
+  writeFileSync(path.join(project, 'notes.md'), 'hi');
   for (const w of ['.e*', '.en?', '.[e]nv', '.{e,}nv', '*.pem', '~/.s*/id_*', '.env*']) assert.ok(globMayHitSecret(w, project), w);
-  for (const w of ['*.md', 'src/*.ts', '.eslintrc*']) assert.equal(globMayHitSecret(w, project), false, w);
+  for (const w of ['*.md', 'src/*.ts', '.eslintrc*', 'missing/*']) assert.equal(globMayHitSecret(w, project), false, w);
+  assert.equal(globMayHitSecret('*', path.join(project, 'sub')), false, 'a folder with no secrets in it');
 });
