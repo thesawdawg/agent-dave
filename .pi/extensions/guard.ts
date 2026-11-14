@@ -465,11 +465,13 @@ export default function (pi: ExtensionAPI) {
     const commands = command !== undefined ? commandsIn(command) : [];
 
     // Every word in the command that could be a path, so a file rule also catches "cat .env".
-    // "a=b>c" is split into a, b and c, each keeping its place in the line for highlighting.
+    // "a=b>c" is split into a, b and c, each keeping its place in the line for highlighting, and a
+    // leading @ is dropped: curl -d @.env and -F f=@.env send that file.
     const pathWords = commands.flat().flatMap((w) => {
       let at = w.start;
       return w.text.split(/[<>=]/).map((text) => ({ text, start: at, end: (at += text.length + 1) - 1 }));
-    }).filter((w) => w.text && !w.text.startsWith("-") && w.text !== "_");
+    }).map((w) => (w.text.startsWith("@") ? { ...w, text: w.text.slice(1), start: w.start + 1 } : w))
+      .filter((w) => w.text && !w.text.startsWith("-") && w.text !== "_");
     const asPath = (w: string) => path.resolve(cwd, w.replace(/^~(?=[\\/]|$)/, os.homedir()));
     // The subject in the approval card is the command or the path; a match on it highlights all of it.
     const whole = (): Span[] => [{ start: 0, end: (command ?? (typeof input.path === "string" ? input.path : "")).length }];
