@@ -158,6 +158,8 @@ Also in `docs/`:
 
 - **[master-dave-candidates.md](docs/master-dave-candidates.md):** proposed coding-agent extensions, MCP servers, skills, and custom builds for review; includes [intent questions](docs/master-dave-questions.md). No additions have been installed.
 - **[master-dave-update.md](docs/master-dave-update.md):** proposed `/dave-update` review, verification, and source-PR workflow.
+- **[example-project/](docs/example-project/README.md):** a small project with a complete `.pi/` folder, project `AGENTS.md`, `.dave/` notes and a worked `dave_task` walkthrough. Read it to see what a finished setup looks like; DAVE can read it as a reference.
+- **[dave-roadmap.md](docs/dave-roadmap.md)** and **[acceptance-checklist.md](docs/acceptance-checklist.md):** planned improvements with to-do markers, and the hand-test list for what is already built.
 - **[skill-designer.md](docs/skill-designer.md):** a 20-minute fill-in guide for writing a skill.
 - **[resources.md](docs/resources.md):** pi's docs, the Agent Skills spec and related tools.
 - **[pi-cli-reference.md](docs/pi-cli-reference.md):** every `pi` command and option.
