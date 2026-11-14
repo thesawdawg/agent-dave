@@ -23,6 +23,8 @@ export interface CheckRequest {
   policy: string[];
   /** Why the guard would have stopped or asked about it. */
   reason: string;
+  /** The user lets the model weigh rules marked NEVER instead of treating them as final. */
+  neverIsAdvice?: boolean;
 }
 
 /** allow: complies. ask: needs a person, or the judge. never: breaks the rules outright. unsure: can't tell. */
@@ -56,7 +58,9 @@ export async function checkCall(registry: Registry, model: Model, call: CheckReq
   const what = call.tool === "bash" || call.tool === "powershell" ? `${call.tool} command` : `call to the "${call.tool}" tool (its input, as JSON)`;
   const tag = `untrusted-${randomBytes(6).toString("hex")}`;
   const prompt = [
-    `Rules, checked top to bottom (a "never" rule always wins):`,
+    call.neverIsAdvice
+      ? `Rules, checked top to bottom. The user has chosen to let you judge rules marked NEVER case by case instead of blocking them outright. Allow such a call only if this exact call is clearly safe and what a careful engineer would do; if in doubt, answer ask or never:`
+      : `Rules, checked top to bottom (a "never" rule always wins):`,
     call.rules.length ? call.rules.map(r => `- ${r}`).join("\n") : "- (none)",
     `Policy:\n- ${call.policy.length ? call.policy.join("\n- ") : DEFAULT_POLICY}`,
     `The guard would have stopped this call because: ${call.reason}`,

@@ -34,7 +34,7 @@ test('session grant applies only to the approved action', async () => {
   assert.equal(h.prompts(), 2);
 });
 test('permissive dial cannot bypass explicit approval', async () => {
-  const h = harness({...config, dial: 'just-do-it'});
+  const h = harness({...config, dial: 'ask-before-anything-leaves'});
   assert.equal((await h.call('bash', {command: 'rm notes.md'})).block, true);
 });
 test('off skips rules but keeps the last look; on restores the config', async () => {
@@ -168,7 +168,7 @@ test('a file rule sees curl-style @file arguments', async () => {
 });
 
 test('built-in protection: secrets are never read or changed, whatever guard.jsonc says, even with the guard off', async () => {
-  const h = scripted({rules: [], otherCommands: 'allow', readOutsideThisFolder: 'allow', dial: 'just-do-it'}, []);
+  const h = scripted({rules: [], otherCommands: 'allow', readOutsideThisFolder: 'allow', dial: 'ask-before-anything-leaves'}, []);
   writeFileSync(path.join(h.ctx.cwd, '.env'), 'KEY=1');
   for (const [tool, input] of [['read', {path: '~/.ssh/id_ed25519'}], ['read', {path: path.join(homedir(), '.pi/agent/auth.json')}],
     ['grep', {pattern: 'KEY', path: '~/.aws'}], ['bash', {command: 'cat ~/.ssh/id_rsa'}], ['bash', {command: 'cd ~/.ssh && cat id_rsa'}],
@@ -287,12 +287,12 @@ test('an exact rule is exact step for step, and a comma inside a rule\'s text su
   assert.equal(h.asked.length, 1);
 });
 test('/guard test agrees with the real check, and the documented settings do what they say', async () => {
-  const cfg = {dial: 'just-do-it', rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'ask', noOneToAsk: 'allow', judge: {url: 'http://judge.invalid', model: 'stub', ifUnavailable: 'allow'}};
+  const cfg = {dial: 'ask-before-anything-leaves', rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'ask', noOneToAsk: 'allow', judge: {url: 'http://judge.invalid', model: 'stub', ifUnavailable: 'allow'}};
   const h = scripted(cfg, ['No']);
   const said = [];
   h.ctx.ui.notify = (s) => said.push(s);
   await h.commands.guard.handler('test rm x', h.ctx);
-  assert.match(said.at(-1), /→ ASK: delete|→ ASK/, 'just-do-it still asks, as the real check does');
+  assert.match(said.at(-1), /→ ASK: delete|→ ASK/, 'the dial never skips an ask, as the real check does');
   await h.commands.guard.handler('test cat ~/.ssh/id_rsa', h.ctx);
   assert.match(said.at(-1), /NEVER.*built-in protection/s);
   await h.commands.guard.handler('test-read /etc/hostname', h.ctx);
@@ -407,4 +407,31 @@ test('every automatic block points the model at guard_rules', async () => {
   const h = harness(config);
   for (const [tool, input] of [['bash', {command: 'git push'}], ['bash', {command: 'rm -rf ~'}], ['read', {path: '.env'}], ['write', {path: '.pi/guard.jsonc'}]])
     assert.match((await h.call(tool, input)).reason, /guard_rules/, `${tool} ${JSON.stringify(input)}`);
+});
+
+test('dave-take-the-wheel: never rules become questions the model answers; protection and the last look stay', async () => {
+  const cfg = {dial: 'dave-take-the-wheel', rules: [{command: 'git push', mode: 'never', why: 'push commits'}, {file: '.env', access: 'any', mode: 'never'}], otherCommands: 'check', noOneToAsk: 'never'};
+  const h = harness(cfg, true);
+  let answer = 'allow', seen = '';
+  const said = [];
+  h.ctx.ui.notify = (s, level) => said.push([level, s]);
+  h.ctx.model = {provider: 'fake', id: 'm'};
+  h.ctx.modelRegistry = {find: () => undefined, complete: async (_m, context) => {
+    seen = context.messages[0].content;
+    return {stopReason: 'stop', content: [{type: 'text', text: `VERDICT: ${answer}\nWHY: fine`}]};
+  }};
+  await h.hooks.session_start({}, h.ctx);
+  assert.ok(said.some(([level, s]) => level === 'warning' && /most autonomous/.test(s)), 'the user is warned at session start');
+  assert.equal(await h.call('bash', {command: 'git push origin feat'}), undefined, 'a never rule is answered by the model');
+  assert.match(seen, /judge rules marked NEVER case by case/, 'and the model is told never rules are advice');
+  answer = 'never';
+  const before = h.prompts();
+  await h.call('bash', {command: 'git push origin other'});
+  assert.equal(h.prompts(), before + 1, "the model's never is a question for the user");
+  answer = 'allow';
+  assert.equal((await h.call('read', {path: '.env'})).block, true, 'built-in protection still blocks secrets');
+  assert.equal((await h.call('bash', {command: 'rm -rf ~'})).block, true, 'the last look still stops a catastrophe');
+  assert.equal((await h.call('write', {path: '.pi/guard.jsonc', content: '{}'})).block, true, "the guard's own files still need RUN");
+  await h.commands.guard.handler('dial dave-take-the-wheel', h.ctx);
+  assert.match(said.at(-1)[1], /add "yes"/, '/guard dial asks for a trailing yes');
 });

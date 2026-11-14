@@ -16,9 +16,11 @@
   //   "ask-before-everything"       ask before every tool call, even reading a file
   //   "ask-before-changes"          ask before commands, file edits and MCP tools that aren't read-only
   //   "ask-before-anything-leaves"  only the rules below (recommended)
-  //   "just-do-it"                  legacy dial; explicit approvals still apply
   //   "trust-the-model"             where a call would ask, a model in a clean session checks it against
   //                                 the rules and can allow it; unsure goes to the judge, then to you
+  //   "dave-take-the-wheel"         MORE AUTONOMOUS, MORE RISK: also turns every "never" into a question
+  //                                 that model answers, so it can do what you blocked. Secrets, the guard's
+  //                                 own files and catastrophic commands still stop it. Supervised work only.
   "dial": "ask-before-anything-leaves",
 
   // A "never" rule always wins. Otherwise rules are checked top to bottom and the FIRST match decides.

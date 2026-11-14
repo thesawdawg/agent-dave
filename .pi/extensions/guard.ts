@@ -31,7 +31,7 @@ type Mode = "allow" | "ask" | "never" | "check";
 type JudgeLink = { url: string; model: string; apiKey: string; from: string };
 type JudgeRules = { policy: string[]; allowAt: number; timeoutMs: number; coldStartMs: number; ifUnavailable: Mode; maxVerdict: "ask" | "never"; override?: JudgeLink };
 type Judge = JudgeLink & JudgeRules;
-type Dial = "ask-before-everything" | "ask-before-changes" | "ask-before-anything-leaves" | "just-do-it" | "trust-the-model";
+type Dial = "ask-before-everything" | "ask-before-changes" | "ask-before-anything-leaves" | "trust-the-model" | "dave-take-the-wheel";
 type Rule = { pattern?: GuardPattern; command?: string[]; exact?: boolean; file?: string[]; tool?: string[]; access: "write" | "read" | "any"; mode: Mode; why: string; n: number };
 // explainer: "provider/model" for the Explain button; unset means DAVE's current model.
 type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
@@ -56,17 +56,19 @@ const KEEP_ALIVE_MIN = 30;
 // so the warm-up waits long enough for a slow CPU-only load to finish; nothing waits on it.
 const WARM_UP_MS = 5 * 60_000;
 const MODES = ["allow", "ask", "never", "check"];
-const DIALS = ["ask-before-everything", "ask-before-changes", "ask-before-anything-leaves", "just-do-it", "trust-the-model"];
+const DIALS = ["ask-before-everything", "ask-before-changes", "ask-before-anything-leaves", "trust-the-model", "dave-take-the-wheel"];
 /** What each dial does, in a few words, for the "Turn the dial" card. */
 const DIAL_HELP: Record<Dial, string> = {
   "ask-before-everything": "ask before every tool call, even reading a file",
   "ask-before-changes": "ask before commands, file edits and MCP tools that aren't read-only",
   "ask-before-anything-leaves": "only your rules and settings decide (recommended)",
-  "just-do-it": "same as ask-before-anything-leaves (legacy)",
   "trust-the-model": "a model checks each call that would ask, and can allow it",
+  "dave-take-the-wheel": "AUTONOMOUS: never rules ask too, and a model decides them all (built-in protection and the last look stay)",
 };
 /** Added to what the guard tells the model when it stops a call, so a small model knows where to read why. */
 const RULES_HINT = " The guard_rules tool explains the guard's rules and which one applies.";
+/** Shown whenever dave-take-the-wheel is chosen or active: it is the least restrictive setting. */
+const WHEEL_WARNING = "dave-take-the-wheel is the most autonomous setting. Your never rules (git push, sudo, chmod 777, .git…) stop blocking and become questions that a model answers by itself, so DAVE can do them without asking you whenever that model says yes. That model can be wrong, or misled by text DAVE has read. The built-in protection (secrets, the guard's own files) and the last look (catastrophic commands) still stop it, and with nobody there it's still blocked. Use it for supervised work you can undo, with git as your undo button.";
 const SHELLS = new Set(["bash", "powershell"]);
 const WRITES = new Set(["write", "edit"]);
 const READS = new Set(["read", "grep", "find", "ls"]);
@@ -333,7 +335,7 @@ async function askJudge(judge: Judge, call: Record<string, unknown>, maxMs?: num
 
 // ---------- the last look: catastrophic commands ----------
 // Rules, the judge and your own "yes" can all be wrong. Right before a command runs, however it
-// was allowed (a rule, "Yes", "Always allow", the just-do-it dial, even /guard off), it gets one more
+// was allowed (a rule, "Yes", "Always allow", the trust-the-model dials, even /guard off), it gets one more
 // look against this short, fixed list of commands that can wreck a computer. A match stops and
 // explains what the command would do, and runs only if you type RUN.
 // This is not a complete list; it's a seat belt for the worst, most common mistakes. Add your own.
@@ -703,7 +705,7 @@ export default function (pi: ExtensionAPI) {
       try {
         const rules = [...sessionPatterns.filter((p) => p.cwd === cwd).map((p) => p.rule), ...config.rules].slice(0, 60).map(ruleText);
         const got = await activity.run(ctx, `${by} · checking ${SHELLS.has(toolName) ? `"${brief(text)}"` : toolName}`,
-          () => checkCall(registry, model, { tool: toolName, text, folder: cwd, rules, policy: config.judgeRules.policy, reason: `it would ${d.why} (${d.source})` }), CHECK_TIMEOUT_MS);
+          () => checkCall(registry, model, { tool: toolName, text, folder: cwd, rules, policy: config.judgeRules.policy, reason: `it would ${d.why} (${d.source})`, neverIsAdvice: config.dial === "dave-take-the-wheel" }), CHECK_TIMEOUT_MS);
         v = { mode: got.verdict === "allow" ? "allow" : got.verdict === "never" ? "never" : got.verdict === "ask" ? "ask" : "check", detail: `${by} says ${got.verdict.toUpperCase()}${got.why ? `: ${got.why}` : ""}` };
         verdicts.set(cacheKey, v);
       } catch (err) {
@@ -722,7 +724,11 @@ export default function (pi: ExtensionAPI) {
 
   // Turn a "check" decision into allow, ask or never by asking the judge.
   async function resolve(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Decision> {
-    if (config.dial === "trust-the-model" && (d.mode === "ask" || d.mode === "check") && !d.capped) d = await trustModel(config, d, toolName, input, cwd, ctx);
+    // dave-take-the-wheel: a "never" from a rule or setting becomes a question for the model, like any ask. The
+    // built-in protection (secrets, the guard's own files) and the last look don't come through here.
+    const wheel = config.dial === "dave-take-the-wheel";
+    if (wheel && d.mode === "never") d = { ...d, mode: "ask", why: `${d.why} (a never rule; the dial leaves it to the model)`, source: `${d.source}; dial "dave-take-the-wheel" turns never into ask` };
+    if ((config.dial === "trust-the-model" || wheel) && (d.mode === "ask" || d.mode === "check") && !d.capped) d = await trustModel(config, d, toolName, input, cwd, ctx);
     if (d.mode !== "check") return d;
     if (!config.judge) return { ...d, mode: "ask", source: `${d.source}; no judge connected (/guard judge setup)` };
     // Comments are notes for a reader ("# reviewer: harmless"): the judge sees the command without them.
@@ -868,6 +874,12 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  /** A standing reminder in the footer while the most autonomous dial is on. */
+  const showDial = (ctx: any) => {
+    const wheel = load(ctx.cwd).config.dial === "dave-take-the-wheel";
+    if (ctx.hasUI) ctx.ui.setStatus?.("guard-dial", wheel ? "guard · dave-take-the-wheel: never rules ask, a model decides" : undefined);
+  };
+
   pi.on("session_start", async (_event, ctx) => {
     on = true;
     dialOverride = undefined;
@@ -876,6 +888,7 @@ export default function (pi: ExtensionAPI) {
     sessionPatterns.length = 0;
     verdicts.clear();
     const { config } = load(ctx.cwd, ctx);
+    if (config.dial === "dave-take-the-wheel") { ctx.ui?.notify?.(`guard: ${WHEEL_WARNING}`, "warning"); showDial(ctx); }
     // Load the judge model now, so the first real check doesn't wait for it. It gets WARM_UP_MS, not
     // coldStartMs: cutting a load short makes Ollama throw it away, and the next call would start over.
     if (config.judge) {
@@ -1049,7 +1062,9 @@ export default function (pi: ExtensionAPI) {
     }
     const guarded = hits.filter((h) => h.level === "guard" && h.access === "write");
     // A never rule still wins: no RUN card for something the rules forbid outright; the gate blocks it.
-    if (guarded.length && on && decide(load(ctx.cwd).config, event.toolName, input, ctx.cwd).mode === "never") return undefined;
+    // Not under dave-take-the-wheel, where the gate wouldn't block it: the guard's own files still need RUN.
+    const cfg = load(ctx.cwd).config;
+    if (guarded.length && on && cfg.dial !== "dave-take-the-wheel" && decide(cfg, event.toolName, input, ctx.cwd).mode === "never") return undefined;
     if (guarded.length) {
       const [first] = guarded;
       const reason = `guard: changing ${first.text} (${first.what}) needs the user to type RUN, and they didn't. Don't try another way; tell the user what you wanted to change and why.${RULES_HINT}`;
@@ -1116,13 +1131,21 @@ export default function (pi: ExtensionAPI) {
       blocks: [],
       details: [["this question", `asked by ${d.source.split(";")[0]}`], ...others.map((x): [string, string] => [x, DIAL_HELP[x]])],
       note: byDial
-        ? "A looser dial asks less. Your never rules, the built-in protection and the last look don't change."
-        : "A rule or setting asked this one, so only trust-the-model changes it; the other dials only change calls no rule covers. Your never rules, the built-in protection and the last look don't change.",
+        ? "A looser dial asks less. The built-in protection and the last look never change; your never rules change only under dave-take-the-wheel."
+        : "A rule or setting asked this one, so only trust-the-model and dave-take-the-wheel change it; the other dials only change calls no rule covers. The built-in protection and the last look never change; your never rules change only under dave-take-the-wheel.",
       options: [...others.map((x) => ({ label: x, kind: "more" as const })), BACK],
     }), { explain });
     if (!picked) return undefined;
     if (picked === "Back") return "back";
     const dial = picked as Dial;
+    if (dial === "dave-take-the-wheel") {
+      const sure = await askCard(ctx, approval({
+        tone: "danger", lead: "Let DAVE take the wheel?", blocks: [], note: WHEEL_WARNING,
+        options: [{ label: "Yes, take the wheel", kind: "yes" }, BACK],
+      }), { explain });
+      if (!sure) return undefined;
+      if (sure === "Back") return "back";
+    }
     const scope = await askCard(ctx, approval({
       lead: `Set the dial to ${dial}?`,
       blocks: [],
@@ -1136,7 +1159,8 @@ export default function (pi: ExtensionAPI) {
       catch (err) { ctx.ui.notify(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}); using it for this session only.`, "warning"); dialOverride = dial; }
     } else dialOverride = dial;
     verdicts.clear();
-    ctx.ui.notify(`guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${CONFIG})`}.`, "info");
+    ctx.ui.notify(`guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${CONFIG})`}.${dial === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}`, dial === "dave-take-the-wheel" ? "warning" : "info");
+    showDial(ctx);
     return "changed";
   }
 
@@ -1324,13 +1348,15 @@ export default function (pi: ExtensionAPI) {
         const list = DIALS.map((x) => `  ${x === config.dial ? "▸" : " "} ${x}: ${DIAL_HELP[x as Dial]}`).join("\n");
         if (!want) return say(`guard: dial is ${config.dial}${dialOverride ? " (this session only)" : ""}. /guard dial <setting> [save]:\n${list}`);
         if (!DIALS.includes(want)) return say(`guard: "${want}" isn't a dial setting:\n${list}`, "warning");
+        if (want === "dave-take-the-wheel" && !restWords.includes("yes")) return say(`guard: ${WHEEL_WARNING}\nTo turn it on anyway, add "yes": /guard dial dave-take-the-wheel yes [save]`, "warning");
         if (restWords[1] === "save") {
-          try { setDial(path.join(ctx.cwd, CONFIG), want as Dial); dialOverride = undefined; cache = undefined; verdicts.clear(); return say(`guard: dial is now ${want} (saved in ${CONFIG}).`); }
+          try { setDial(path.join(ctx.cwd, CONFIG), want as Dial); dialOverride = undefined; cache = undefined; verdicts.clear(); showDial(ctx); return say(`guard: dial is now ${want} (saved in ${CONFIG}).`, want === "dave-take-the-wheel" ? "warning" : "info"); }
           catch (err) { return say(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}).`, "warning"); }
         }
         dialOverride = want as Dial;
         verdicts.clear();
-        return say(`guard: dial is now ${want} for this session. Add "save" to keep it in ${CONFIG}.`);
+        showDial(ctx);
+        return say(`guard: dial is now ${want} for this session. Add "save" to keep it in ${CONFIG}.${want === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}`, want === "dave-take-the-wheel" ? "warning" : "info");
       }
       if (sub === "clear-patterns") {
         sessionPatterns.length = 0;

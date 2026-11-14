@@ -47,15 +47,15 @@
         "ask-before-everything",
         "ask-before-changes",
         "ask-before-anything-leaves",
-        "just-do-it",
-        "trust-the-model"
+        "trust-the-model",
+        "dave-take-the-wheel"
       ],
       "markdownEnumDescriptions": [
         "Ask before every tool call, even reading a file.",
         "Ask before shell commands, file edits and MCP tools that aren't read-only.",
         "Only the rules decide. Recommended.",
-        "Legacy: the same as ask-before-anything-leaves. \"ask\" and \"never\" rules still apply.",
-        "Where a call would ask, a model in a clean session checks it against the rules first and can allow it. Unsure goes to the judge, then to you. \"never\" rules, built-in protection and the last look still apply."
+        "Where a call would ask, a model in a clean session checks it against the rules first and can allow it. Unsure goes to the judge, then to you. \"never\" rules, built-in protection and the last look still apply.",
+        "MORE AUTONOMOUS, MORE RISK. Like trust-the-model, but \"never\" rules become questions the model answers too, so it can do things you blocked. Built-in protection (secrets, the guard's own files) and the last look still apply. Use it for supervised work you can undo."
       ]
     },
     "rules": {
