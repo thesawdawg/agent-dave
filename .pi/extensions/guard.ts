@@ -91,7 +91,24 @@ function parseJsonc(text: string): unknown {
       i = end < 0 ? text.length : end + 1;
     } else out += c;
   }
-  return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
+  // Drop trailing commas before } or ], outside strings only: "a, ]" inside a rule's text stays as it is.
+  let clean = "";
+  for (let i = 0; i < out.length; i++) {
+    const c = out[i];
+    if (c === '"') {
+      const start = i;
+      for (i++; i < out.length && out[i] !== '"'; i++) if (out[i] === "\\") i++;
+      clean += out.slice(start, i + 1);
+      continue;
+    }
+    if (c === ",") {
+      let j = i + 1;
+      while (j < out.length && /\s/.test(out[j])) j++;
+      if (out[j] === "}" || out[j] === "]") continue;
+    }
+    clean += c;
+  }
+  return JSON.parse(clean);
 }
 
 const list = (v: unknown) => (v === undefined ? undefined : (Array.isArray(v) ? v : [v]).map(String).filter(Boolean));

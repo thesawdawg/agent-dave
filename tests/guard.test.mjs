@@ -275,3 +275,12 @@ test('the last look reads commands as the shell will run them', async () => {
   await h.commands.guard.handler('test rm -rf ~/project/build', h.ctx);
   assert.doesNotMatch(said.at(-1), /LAST LOOK/, 'an ordinary folder under home is fine');
 });
+test('an exact rule is exact step for step, and a comma inside a rule\'s text survives loading', async () => {
+  const h = scripted({rules: [{command: 'echo done # then rm -rf build', exact: true, mode: 'allow'}], otherCommands: 'ask'}, ['No']);
+  await h.call('bash', {command: 'echo done # then\nrm -rf build'});
+  assert.equal(h.asked.length, 1, 'a newline starts a new step, so the exact rule does not cover it');
+  const cwd = h.ctx.cwd;
+  writeFileSync(path.join(cwd, '.pi/guard.jsonc'), '{ "rules": [ { "command": "python3 x.py \\"a, ]\\"", "exact": true, "mode": "allow" }, ], "otherCommands": "ask", }');
+  assert.equal(await h.call('bash', {command: 'python3 x.py "a, ]"'}), undefined);
+  assert.equal(h.asked.length, 1);
+});
