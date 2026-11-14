@@ -208,7 +208,8 @@ export function commandWords(line: string, base = 0): { parts: Array<{ variants:
       while (words.length) {
         // Keywords and braces aren't programs: "then rm x" runs rm. Without this, a rule for rm never sees it.
         if (KEYWORDS.has(words[0].text)) { words = words.slice(1); continue; }
-        if (words[0].text === "function") { words = words.slice(2); continue; }
+        // "function f { … }" defines a command like "f() { … }" does: its body is only decided when f runs (a fork bomb hides here).
+        if (words[0].text === "function") { piece.afterOutput = true; words = words.slice(2); continue; }
         if (HEADERS.has(words[0].text)) break;
         variants.push(words);
         if (/^[A-Za-z_]\w*=/.test(words[0].text)) { words = words.slice(1); continue; }

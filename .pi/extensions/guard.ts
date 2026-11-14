@@ -331,31 +331,34 @@ type Catastrophe = { what: string; test: (line: string, cwd: string) => boolean 
 // rm -r on the whole drive, your home folder or a system folder (not /tmp/x, not ~/project).
 const RM_TARGETS = "(\\/|\\/\\*|~|~\\/|~\\/\\*|\\$home|\\$home\\/|\\$home\\/\\*|\\/(home|etc|usr|bin|sbin|lib|lib64|boot|var|opt|root|dev|proc|sys|system|users|library|applications|private)\\/?\\*?)";
 const re = (src: string) => new RegExp(src, "i");
+// Block devices: plain disks, NVMe, SD cards, and the loop, RAID, LVM, network and compressed devices.
+const DISKS = "(sd|hd|vd|xvd|nvme|disk|rdisk|mmcblk|dm-|loop|md|nbd|zram|mapper\\/)";
 const CATASTROPHES: Catastrophe[] = [
   { what: "delete everything on the drive, your home folder or a system folder",
     test: (l) => re(`\\brm\\b[^;&|]*\\s-[a-z]*r[a-z]*\\b[^;&|]*\\s${RM_TARGETS}(?=\\s|$|[;&|])`).test(l) || /\brm\b.*--no-preserve-root/i.test(l) },
   { what: "delete everything in the folder it runs in, which here is your home folder or the top of the drive",
     test: (l, cwd) => isTopOrHome(cwd) && /\brm\b[^;&|]*\s-[a-z]*r[a-z]*\b[^;&|]*\s(\.|\*|\.\/\*)(?=\s|$|[;&|])/i.test(l) },
   { what: "delete every file under the top of the drive or your home folder",
-    test: (l) => /\bfind\s+(\/|~|\$home)\/?\s.*(-delete\b|-exec\s+rm\b)/i.test(l) },
+    test: (l) => /\bfind\s+(\/|~|\$home|\/(root|users))\/?\s.*(-delete\b|-exec\s+rm\b)/i.test(l) },
   { what: "delete Windows itself, or everything on drive C:",
     test: (l) => /\b(remove-item|ri|del|erase|rd|rmdir)\b.*(c:\/(windows|program files|program files \(x86\)|users)?\/?(system32\/?)?(?=["'\s]|$)|\$env:(windir|systemroot|systemdrive|userprofile)|%(windir|systemroot|systemdrive|userprofile)%)/i.test(l) },
   { what: "erase or reformat a whole disk",
     test: (l) => /\bmkfs(\.\w+)?\b|\bformat(\.com)?\s+[a-z]:|\bformat-volume\b|\bclear-disk\b|\binitialize-disk\b|\bdiskpart\b|\b(wipefs|sfdisk|fdisk|parted|sgdisk)\b.*\/dev\//i.test(l) },
   { what: "overwrite a disk directly, destroying everything on it",
-    test: (l) => /\bdd\b.*\bof=\/dev\/(sd|hd|vd|xvd|nvme|disk|rdisk|mmcblk)|>\s*\/dev\/(sd|hd|vd|nvme|disk|rdisk|mmcblk)\w*|\bshred\b.*\/dev\//i.test(l) },
+    test: (l) => re(`\\bdd\\b.*\\bof=\\/dev\\/${DISKS}|>\\s*\\/dev\\/${DISKS}\\w*|\\bshred\\b.*\\/dev\\/`).test(l) },
   { what: "start a fork bomb, which freezes the computer until it's restarted",
     test: (l) => /:\s*\(\s*\)\s*\{[^}]*:\s*\|\s*:[^}]*&[^}]*\}\s*;\s*:/.test(l) },
   { what: "change the owner or permissions of every file on the drive",
-    test: (l) => /\b(chmod|chown|chgrp)\b\s+(-[a-z]*r[a-z]*\s+|--recursive\s+)[^;&|]*\s(\/|~|\$home)\/?(?=\s|$|[;&|])/i.test(l) },
+    // The -R can come before or after the mode ("chmod 777 -R /"); the target is the drive, home or a system folder.
+    test: (l) => re(`\\b(chmod|chown|chgrp)\\b(?=[^;&|]*\\s(-[a-z]*r[a-z]*|--recursive)(\\s|$))[^;&|]*\\s${RM_TARGETS}(?=\\s|$|[;&|])`).test(l) },
   { what: "move your home folder or the whole drive somewhere else",
     test: (l) => /\bmv\b(\s+-\S+)*\s+(\/|~|\$home)\/?\s/i.test(l) },
   { what: "break Windows startup or delete its backups and restore points",
-    test: (l) => /\bbcdedit\b.*\/(delete|deletevalue)\b|\bvssadmin\b.*delete\s+shadows|\bwmic\b.*shadowcopy\s+delete|\bcipher\b.*\/w:|\btakeown\b.*c:\/windows/i.test(l) },
-  { what: "delete system-wide registry settings",
-    test: (l) => /\breg(\.exe)?\s+delete\s+(hklm|hkey_local_machine)|\bremove-item\b.*\bhklm:/i.test(l) },
+    test: (l) => /\bbcdedit\b.*\/(delete|deletevalue)\b|\bvssadmin\b.*delete\s+shadows|\bwbadmin\b.*\bdelete\b|\bwmic\b.*shadowcopy\s+delete|\bcipher\b.*\/w:|\btakeown\b.*c:\/windows/i.test(l) },
+  { what: "delete registry settings, system-wide or your own",
+    test: (l) => /\breg(\.exe)?\s+delete\s+(hklm|hkey_local_machine|hkcu|hkey_current_user)|\bremove-item\b.*\b(hklm|hkcu):/i.test(l) },
   { what: "overwrite the shared main branch for everyone, losing their work",
-    test: (l) => /\bgit\s+push\b[^;&|]*(\s--force\b|\s-f\b)[^;&|]*\b(main|master)\b/i.test(l) || /\bgit\s+push\b[^;&|]*\s\+\S*\b(main|master)\b/i.test(l) },
+    test: (l) => /\bgit\s+push\b[^;&|]*(\s--force\b|\s-[a-z]*f[a-z]*\b)[^;&|]*\b(main|master)\b/i.test(l) || /\bgit\s+push\b[^;&|]*\s\+\S*\b(main|master)\b/i.test(l) },
   { what: "delete all your scheduled jobs",
     test: (l) => /\bcrontab\s+(-[a-z]*r)\b/i.test(l) },
 ];

@@ -314,3 +314,15 @@ test('$HOME paths and |& pipes are guarded like ~ paths and | pipes', async () =
   }
   for (const command of ['echo $HOME', 'ls $HOME/projects', 'cd $HOME && ls']) assert.equal(await h.call('bash', {command}), undefined, command);
 });
+
+// Audit batch 2: the last look's gaps and the "function" fork bomb.
+test('the last look and the dynamic check catch the audit\'s spelled-differently forms', async () => {
+  const h = harness({rules: [], otherCommands: 'allow', noOneToAsk: 'never'});
+  for (const command of ['function f { f|f&; }; f', 'git push -fu origin main', 'dd if=x of=/dev/loop0', 'find /root -delete',
+    'reg delete HKCU\\Software\\x', 'wbadmin delete backup', 'chmod 777 -R /etc', 'chown 0 -R /usr']) {
+    assert.equal((await h.call('bash', {command}))?.block, true, command);
+  }
+  for (const command of ['git push -u origin feature', 'git push --force-with-lease origin feature', 'dd if=a of=/dev/null', 'chmod -R 755 ./build']) {
+    assert.equal(await h.call('bash', {command}), undefined, command);
+  }
+});
