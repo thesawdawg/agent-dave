@@ -34,9 +34,11 @@ extend or override it; the more specific file wins on any conflict.
   record: plan, decisions, questions, verification evidence. Tiny fixes can skip it.
 - Maintain a prioritized master list and project-level tasks where supported
   by the existing system.
-- Resume-first: at session start, read `dave_task` status, note open questions and
-  decisions, and continue where work stopped. Only orient from scratch when no
-  active state exists.
+- Resume-first: the task board is already in your context at the start of every
+  turn, so note its open questions and decisions and continue where work stopped.
+  Call `dave_task` `status` only to refresh after something may have changed it.
+  Only orient from scratch when no active state exists.
+- When asked what to work on or what is next, load the `dave` skill first.
 - Update task state at meaningful checkpoints: starting work, completing
   a step, encountering a blocker, or switching projects.
 - Before switching away from unfinished work, record:
@@ -74,6 +76,7 @@ Until sign-off, the evidence summary is a handoff, not a finish line.
 - Clean and modular: DRY, small cohesive modules, no god-files. Prefer boring,
   well-known libraries over new dependencies.
 - Keep edits scoped to the requested work and preserve unrelated changes.
+- Search code with `git grep` (it skips `node_modules`) instead of `grep -r`.
 
 ## Testing
 
