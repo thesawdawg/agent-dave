@@ -44,14 +44,17 @@ export default function dave(pi: ExtensionAPI): void {
     } catch { integrations = {}; }
     const boardEntries = ctx.sessionManager.getBranch().filter(entry => entry.type === 'custom' && entry.customType === 'dave-board') as unknown as Array<{data: unknown; timestamp?: string}>;
     const records: unknown[] = boardEntries.map(entry => entry.data);
-    savedAt = boardEntries.at(-1)?.timestamp;
+    // The board remembers when it really last changed; an entry's own timestamp is only when it was copied into this session.
+    const lastEntry = boardEntries.at(-1);
+    const remembered = (lastEntry?.data as {savedAt?: unknown} | undefined)?.savedAt;
+    savedAt = typeof remembered === 'string' ? remembered : lastEntry?.timestamp;
     let source = 'DAVE resumed';
     if (!records.length && fromFile && ctx.cwd) {
       const saved = loadBoardFile(ctx.cwd);
       if (saved) { records.push(saved.state); savedAt = saved.savedAt; source = `DAVE resumed from ${BOARD_FILE}`; }
     }
     board.restore(records);
-    if (source.includes(BOARD_FILE) && board.state.task) pi.appendEntry('dave-board', structuredClone(board.state));
+    if (source.includes(BOARD_FILE) && board.state.task) pi.appendEntry('dave-board', {...structuredClone(board.state), savedAt});
     if (board.state.task) ctx.ui.notify(`${source}: ${board.state.task}. Revalidate files and checks.`, 'info');
   };
   pi.on('session_start', (_event, ctx) => restore(ctx, true));
@@ -72,9 +75,9 @@ export default function dave(pi: ExtensionAPI): void {
     const tree = TREE_ACTIONS.includes(action) ? await treeFingerprint(ctx.cwd ?? '') : '';
     const result = board.apply(action, value, {...options, tree});
     if (action !== 'status') {
-      pi.appendEntry('dave-board', structuredClone(board.state));
-      pi.appendEntry('pi-agent-hub-context', hubContext(board.state));
       savedAt = new Date().toISOString();
+      pi.appendEntry('dave-board', {...structuredClone(board.state), savedAt});
+      pi.appendEntry('pi-agent-hub-context', hubContext(board.state));
       persist(ctx);
     }
     return result;

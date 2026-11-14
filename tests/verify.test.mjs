@@ -89,6 +89,21 @@ test('a new session picks up the saved task; moving around the session tree does
   assert.equal(navigated.said.length, 0);
 });
 
+test('a task loaded from an old file keeps its real age in later sessions, so the prompt stays the same', async () => {
+  const cwd = repo();
+  const board = new TaskBoard();
+  board.apply('start', 'Fix parser');
+  saveBoardFile(cwd, board.state, new Date(Date.now() - 3 * 86400000));
+  const prompt = async (s) => (await s.handlers.before_agent_start({messageType: 'user', systemPrompt: ''}, s.ctx)).systemPrompt;
+  const first = session(cwd);
+  await first.handlers.session_start({}, first.ctx);
+  assert.match(await prompt(first), /last saved 3 days ago/);
+  // A later session resumes from the copy in the session itself, whose own timestamp is "now".
+  const later = session(cwd, first.entries.map(e => ({...e, timestamp: new Date().toISOString()})));
+  await later.handlers.session_start({}, later.ctx);
+  assert.match(await prompt(later), /last saved 3 days ago/);
+});
+
 test('dave_check records what it ran, blocks done while failing, and the stop gate speaks once', async () => {
   const cwd = repo();
   mkdirSync(path.join(cwd, '.pi'));
