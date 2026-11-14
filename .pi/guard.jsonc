@@ -87,6 +87,11 @@
   // When nobody can answer (print mode, crew workers), "ask" becomes this.
   "noOneToAsk": "never",
 
+  // The "Explain command" button on approval cards, and /guard explain for blocked calls, ask a
+  // model what a call will actually do. It sees only the call (a clean session, not DAVE's chat).
+  // Leave this out to use DAVE's current model, or name another one from /model:
+  // "explainer": "ollama/qwen3:8b",
+
   // The judge (advanced): a decision model checks what no rule expected. It has its own
   // connection, separate from the model DAVE chats with. Connect it in pi with
   //   /guard judge setup     asks for the address, an optional API key and the model, tests it,

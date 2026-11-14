@@ -14,6 +14,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { patternMatches, recommendPatterns, validPattern, type GuardPattern } from "../lib/guard-pattern.ts";
+import { askCard, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
+import { baseWord, commandParts, commandRuleHits, commandsIn, globRe, squash, uncoveredParts, type Span } from "../lib/guard-command.ts";
+import { arrayElementSource } from "../lib/jsonc-source.ts";
+import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
+import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
+import { activityBoard } from "../lib/activity.ts";
 import os from "node:os";
 import path from "node:path";
 
@@ -23,11 +29,14 @@ type JudgeRules = { policy: string[]; allowAt: number; timeoutMs: number; coldSt
 type Judge = JudgeLink & JudgeRules;
 type Dial = "ask-before-everything" | "ask-before-changes" | "ask-before-anything-leaves" | "just-do-it";
 type Rule = { pattern?: GuardPattern; command?: string[]; exact?: boolean; file?: string[]; tool?: string[]; access: "write" | "read" | "any"; mode: Mode; why: string; n: number };
-type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; source: string };
-type Decision = { mode: Mode; why: string; source: string; key: string; capped?: boolean };
+// explainer: "provider/model" for the Explain button; unset means DAVE's current model.
+type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
+// rule: the rule that decided, if one did. hits: the parts of the command (or path) that made it decide.
+type Decision = { mode: Mode; why: string; source: string; key: string; capped?: boolean; rule?: Rule; hits?: Span[] };
 
 const CONFIG = ".pi/guard.jsonc";
-const APPROVAL_CANCEL_HINT = "Esc closes this approval and blocks the pending call; it does not go back. No new rule is saved.";
+/** What Esc does on every approval card: it closes the approval and blocks the call, with no way back. */
+const ESC_BLOCKS = "block this call · no rule saved";
 // The judge's connection lives outside the repo, next to pi's own models.json, so a key never lands in git.
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 const JUDGE_FILE = path.join(AGENT_DIR, "guard-judge.json");
@@ -44,8 +53,6 @@ const WRITES = new Set(["write", "edit"]);
 const READS = new Set(["read", "grep", "find", "ls"]);
 // Tools that never change anything themselves. codemode only runs other tools, and each of those is checked too.
 const HARMLESS = new Set([...READS, "codemode", "tool_search", "ask_user_question"]);
-// Words that run the command after them: sudo rm, env X=1 rm, xargs rm, timeout 5 rm ...
-const WRAPPERS = new Set(["sudo", "doas", "env", "nohup", "time", "nice", "exec", "command", "xargs", "timeout", "watch", "builtin"]);
 
 // If guard.jsonc is missing or broken, the guard doesn't switch off. It asks before every change.
 const FALLBACK: Omit<Config, "source"> = {
@@ -134,6 +141,12 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
   });
   if (!Array.isArray(raw.rules)) problems.push(`"rules" should be a list in [ ... ]; no rules loaded`);
   const noOne = raw.noOneToAsk === "allow" ? "allow" : "never";
+  let explainer: string | undefined;
+  if (raw.explainer !== undefined) {
+    const e = String(raw.explainer).trim();
+    if (/^[^/\s]+\/\S+$/.test(e)) explainer = e;
+    else problems.push(`explainer: "${raw.explainer}" should look like "provider/model"; using DAVE's current model`);
+  }
   const j = raw.judge && typeof raw.judge === "object" ? raw.judge : {};
   const ifUnavailable = mode(j.ifUnavailable, "judge.ifUnavailable", "ask");
   if (j.maxVerdict !== undefined && j.maxVerdict !== "ask" && j.maxVerdict !== "never") {
@@ -160,79 +173,12 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
     outsideThisFolder: mode(raw.outsideThisFolder, "outsideThisFolder", "ask"),
     destructiveTools: mode(raw.destructiveTools, "destructiveTools", "ask"),
     noOneToAsk: noOne,
+    explainer,
   };
 }
 
 // ---------- matching ----------
-const globRe = (glob: string, flags = "i") =>
-  new RegExp("^" + glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*/g, "\0").replace(/\*/g, "[^/]*").replace(/\?/g, ".").replace(/\0/g, ".*") + "$", flags);
-const baseWord = (w: string) => w.split(/[\\/]/).pop()!.toLowerCase().replace(/\.(exe|cmd|bat|ps1)$/, "");
-
-// Every simple command in a command line, each as a list of words.
-// "cd x && sudo rm -rf y | tee z" → [cd x] [sudo rm -rf y] [rm -rf y] [tee z]
-// Quoted text is checked as a command too, so bash -c "rm x" doesn't slip past.
-// The simple commands in a command line, one entry per command, each listing the ways it can be
-// read (with and without sudo/env/xargs in front).
-// "cd x && sudo rm -rf y | tee z" → [[cd x]] [[sudo rm -rf y], [rm -rf y]] [[tee z]]
-function commandParts(line: string): { parts: string[][][]; quoted: string[] } {
-  const quoted: string[] = [];
-  const bare = line.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_m, a, b) => (quoted.push(a ?? b), " _ "));
-  const parts: string[][][] = [];
-  for (const piece of bare.split(/\|\||&&|[;|&\n()`]|\$\(/)) {
-    const all = piece.trim().split(/\s+/).filter(Boolean);
-    // find ... -exec rm {} runs a second command
-    const starts = [all, ...all.flatMap((w, i) => (/^-(exec|execdir|ok)$/.test(w) ? [all.slice(i + 1)] : []))];
-    for (let words of starts) {
-      const variants: string[][] = [];
-      while (words.length) {
-        variants.push(words);
-        if (/^[A-Za-z_]\w*=/.test(words[0])) { words = words.slice(1); continue; }
-        if (!WRAPPERS.has(baseWord(words[0]))) break;
-        words = words.slice(1);
-        while (words.length && /^(-|\d)/.test(words[0])) words = words.slice(1);
-      }
-      if (variants.length) parts.push(variants);
-    }
-  }
-  return { parts, quoted };
-}
-
-// Every reading of every command, including text in quotes, so bash -c "rm x" doesn't slip past.
-function commandsIn(line: string, depth = 0): string[][] {
-  const { parts, quoted } = commandParts(line);
-  const out = parts.flat();
-  if (depth < 3) for (const q of quoted) out.push(...commandsIn(q, depth + 1));
-  return out;
-}
-
-const squash = (s: string) => s.trim().replace(/\s+/g, " ");
-
-// Does a command rule match this command line?
-// - "exact": the whole line must equal one of the rule's commands.
-// - "allow": every command in the line must be one the rule allows, so "pip install x && rm -rf ~"
-//   isn't waved through by an allow rule for pip install.
-// - "ask", "never", "check": any one command matching is enough.
-function commandRuleMatches(r: Rule, line: string): boolean {
-  if (r.exact) return r.command!.some((p) => squash(p) === squash(line));
-  if (r.mode === "allow") {
-    const { parts } = commandParts(line);
-    return parts.length > 0 && parts.every((variants) => variants.some((words) => r.command!.some((p) => commandMatches(p, words))));
-  }
-  return commandsIn(line).some((words) => r.command!.some((p) => commandMatches(p, words)));
-}
-
-function commandMatches(pattern: string, words: string[]) {
-  const [first, ...rest] = pattern.trim().split(/\s+/);
-  if (!globRe(first.toLowerCase()).test(baseWord(words[0]))) return false;
-  let at = 1;
-  for (const want of rest) {
-    const re = globRe(want);
-    while (at < words.length && !re.test(words[at])) at++;
-    if (at++ >= words.length) return false;
-  }
-  return true;
-}
-
+// Command lines are split into simple commands and matched word by word in ../lib/guard-command.ts.
 function fileMatches(pattern: string, target: string, cwd: string) {
   const flags = process.platform === "win32" ? "i" : "";
   const slash = (s: string) => s.replaceAll("\\", "/").replace(/\/+$/, "");
@@ -457,6 +403,18 @@ function setOtherCommands(file: string, value: Mode | undefined) {
 }
 
 export default function (pi: ExtensionAPI) {
+  // Every automatic block leaves a read-only card in the transcript, so the user sees it too.
+  const appendCard = blockedCards(pi, "guard-blocked");
+  // A spinner above the editor while the guard waits on a model, so a pause never looks like a hang.
+  const activity = activityBoard("guard-activity");
+  /** A command, shortened for a one-line spinner label. */
+  const brief = (text: string) => { const line = squash(text); return line.length > 48 ? `${line.slice(0, 47)}…` : line; };
+  // The last blocked call, for /guard explain.
+  let lastBlocked: { toolName: string; input: Record<string, unknown> } | undefined;
+  const showBlocked = (ctx: any, toolName: string, input: Record<string, unknown>, card: BlockedCard) => {
+    lastBlocked = { toolName, input };
+    appendCard(ctx, { ...card, details: [...(card.details ?? []), ["explain", "/guard explain: what this call actually does, from a clean session"]] });
+  };
 
   // /guard off skips rules and the judge until /guard on or a new session; the last look still runs.
   let on = true;
@@ -497,31 +455,44 @@ export default function (pi: ExtensionAPI) {
 
   // Which rule or setting decides this tool call.
   function decide(config: Config, toolName: string, input: Record<string, unknown>, cwd: string): Decision {
-    const rule = (r: Rule): Decision => ({ mode: r.mode, why: r.why, source: r.n === 0 ? "session pattern" : `rule ${r.n} in ${config.source}`, key: `rule:${r.n}:${r.why}` });
+    const rule = (r: Rule, hits: Span[]): Decision => ({ mode: r.mode, why: r.why, source: r.n === 0 ? "session pattern" : `rule ${r.n} in ${config.source}`, key: `rule:${r.n}:${r.why}`, rule: r, hits });
     const target = typeof input.path === "string" ? path.resolve(cwd, input.path) : undefined;
     const command = SHELLS.has(toolName) ? String(input.command ?? "") : undefined;
     const commands = command !== undefined ? commandsIn(command) : [];
 
     // Every word in the command that could be a path, so a file rule also catches "cat .env".
-    const pathWords = commands.flat().flatMap((w) => w.split(/[<>=]/)).filter((w) => w && !w.startsWith("-") && w !== "_");
+    // "a=b>c" is split into a, b and c, each keeping its place in the line for highlighting.
+    const pathWords = commands.flat().flatMap((w) => {
+      let at = w.start;
+      return w.text.split(/[<>=]/).map((text) => ({ text, start: at, end: (at += text.length + 1) - 1 }));
+    }).filter((w) => w.text && !w.text.startsWith("-") && w.text !== "_");
     const asPath = (w: string) => path.resolve(cwd, w.replace(/^~(?=[\\/]|$)/, os.homedir()));
+    // The subject in the approval card is the command or the path; a match on it highlights all of it.
+    const whole = (): Span[] => [{ start: 0, end: (command ?? (typeof input.path === "string" ? input.path : "")).length }];
 
-    const matches = (r: Rule) => {
-      if (r.pattern) return patternMatches(r.pattern, toolName, input, cwd);
-      if (r.command && command !== undefined && commandRuleMatches(r, command)) return true;
-      if (r.file && command !== undefined && r.access !== "write" && pathWords.some((w) => r.file!.some((p) => fileMatches(p, asPath(w), cwd)))) return true;
+    /** The spans this rule matched (empty if there's nothing to point at), or undefined if it doesn't match. */
+    const matches = (r: Rule): Span[] | undefined => {
+      if (r.pattern) return patternMatches(r.pattern, toolName, input, cwd) ? whole() : undefined;
+      const hits = r.command && command !== undefined ? commandRuleHits({ command: r.command, exact: r.exact, mode: r.mode }, command) : undefined;
+      if (hits) return hits;
+      if (r.file && command !== undefined && r.access !== "write") {
+        const files = pathWords.filter((w) => r.file!.some((p) => fileMatches(p, asPath(w.text), cwd)));
+        if (files.length) return files;
+      }
       if (r.file && target) {
         const covers = r.access === "any" || (r.access === "write" ? WRITES.has(toolName) : READS.has(toolName));
-        if (covers && r.file.some((p) => fileMatches(p, target, cwd))) return true;
+        if (covers && r.file.some((p) => fileMatches(p, target, cwd))) return whole();
       }
-      return !!(r.tool && r.tool.some((p) => toolMatches(p, toolName)));
+      return r.tool && r.tool.some((p) => toolMatches(p, toolName)) ? [] : undefined;
     };
     // "never" rules always win, wherever they sit. Otherwise the first rule that matches decides.
     const rules = [...sessionPatterns.filter(p => p.cwd === cwd).map(p => p.rule), ...config.rules];
-    for (const r of rules) if (r.mode === "never" && matches(r)) return rule(r);
-    for (const r of rules) if (matches(r)) return rule(r);
+    for (const r of rules) { const hits = r.mode === "never" ? matches(r) : undefined; if (hits) return rule(r, hits); }
+    for (const r of rules) { const hits = matches(r); if (hits) return rule(r, hits); }
     if (command !== undefined && config.otherCommands) {
-      return { mode: config.otherCommands, why: "run this command", source: `otherCommands in ${config.source}`, key: `cmd:${command}` };
+      // Highlight the parts no allow rule covers: those are what made this command unknown.
+      const known = rules.filter((r) => r.mode === "allow" && r.command && !r.exact).flatMap((r) => r.command!);
+      return { mode: config.otherCommands, why: "run this command", source: `otherCommands in ${config.source}`, key: `cmd:${command}`, hits: uncoveredParts(command, known) };
     }
     if (target && WRITES.has(toolName)) {
       const rel = path.relative(cwd, target);
@@ -538,14 +509,16 @@ export default function (pi: ExtensionAPI) {
   }
 
   // Turn a "check" decision into allow, ask or never by asking the judge.
-  async function resolve(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string): Promise<Decision> {
+  async function resolve(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Decision> {
     if (d.mode !== "check") return d;
     if (!config.judge) return { ...d, mode: "ask", source: `${d.source}; no judge connected (/guard judge setup)` };
     const call = SHELLS.has(toolName) ? { tool: toolName, command: String(input.command ?? ""), folder: cwd } : { tool: toolName, input, folder: cwd };
     const cacheKey = JSON.stringify(call);
     let v: Verdict | undefined = verdicts.get(cacheKey);
     if (!v) {
-      v = await askJudge(config.judge, call);
+      const judge = config.judge;
+      const what = SHELLS.has(toolName) ? `"${brief(String(input.command ?? ""))}"` : toolName;
+      v = await activity.run(ctx, `judge ${judge.model} · checking ${what}`, () => askJudge(judge, call), judgeTimeout(judge).ms);
       if (!("error" in v)) verdicts.set(cacheKey, v);
     }
     if ("error" in v) return { ...d, mode: config.judge.ifUnavailable, source: `${d.source}; ${v.error}, so judge.ifUnavailable decides` };
@@ -557,41 +530,113 @@ export default function (pi: ExtensionAPI) {
     return { ...d, mode: v.mode, source: `${d.source}; judge says ${v.mode.toUpperCase()} · ${v.detail}` };
   }
 
-  const describe = (toolName: string, input: Record<string, unknown>) =>
-    SHELLS.has(toolName) ? String(input.command ?? "") : typeof input.path === "string" ? `${toolName} ${input.path}` : `${toolName} ${JSON.stringify(input)}`.slice(0, 300);
+  /** What a call acts on, for the card's code box: the command, the path, or the raw input. */
+  const subject = (toolName: string, input: Record<string, unknown>) => ({
+    label: toolName,
+    text: SHELLS.has(toolName) ? String(input.command ?? "") : typeof input.path === "string" ? input.path : JSON.stringify(input).slice(0, 300),
+  });
+  /**
+   * The Explain button for a call: a clean-session explanation from guard.jsonc's "explainer" model,
+   * or DAVE's current one. The answer is kept, so every card for the same call reuses it.
+   */
+  function explainButton(ctx: any, config: Config, toolName: string, input: Record<string, unknown>): ExplainButton | undefined {
+    const registry = ctx.modelRegistry;
+    const [provider = "", ...id] = (config.explainer ?? "").split("/");
+    const model = config.explainer ? registry?.find(provider, id.join("/")) : ctx.model;
+    if (!registry || (!model && !config.explainer)) return undefined;
+    const by = config.explainer ?? `${model.provider}/${model.id}`;
+    const text = SHELLS.has(toolName) ? String(input.command ?? "") : JSON.stringify(input, null, 2).slice(0, 4000);
+    let answer: Promise<string> | undefined;
+    const ask = async () => {
+      if (!model) throw new Error(`"explainer": "${by}" isn't one of pi's models (see /model)`);
+      return explainCall(registry, model, { tool: toolName, text, folder: ctx.cwd });
+    };
+    return {
+      label: SHELLS.has(toolName) ? "Explain command" : "Explain this call",
+      by,
+      run: () => (answer ??= ask().catch((error: unknown) => { answer = undefined; throw error; })),
+    };
+  }
+
+  /** An approval card with the shared title and Esc behaviour. */
+  const approval = (card: Omit<QuestionCard, "title" | "escHint" | "tone"> & { tone?: QuestionCard["tone"] }): QuestionCard =>
+    ({ title: "guard · approval needed", tone: "ask", escHint: ESC_BLOCKS, ...card });
+  const CANCEL: CardOption = { label: "Cancel", kind: "no" };
+
+  /** A decision as card content: the call with what matched highlighted, the deciding rule, and why. */
+  function explainDecision(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string) {
+    const blocks: CodeBlock[] = [{ ...subject(toolName, input), highlights: d.hits }];
+    const details: Array<[string, string]> = [["why", d.source]];
+    if (d.rule) blocks.push(ruleBlock(config, d.rule, cwd));
+    if (d.hits?.length) {
+      details.push(d.rule ? ["match", `highlighted: what ${d.rule.n === 0 ? "the session pattern" : `rule ${d.rule.n}`} matched`] : ["unknown", "highlighted: the parts no allow rule covers"]);
+    }
+    return { blocks, details };
+  }
+
+  /** The rule that decided, as written in guard.jsonc (comments and line number included), for the approval card. */
+  function ruleBlock(config: Config, r: Rule, cwd: string): CodeBlock {
+    if (r.n > 0 && config.source === CONFIG) {
+      try {
+        const found = arrayElementSource(readFileSync(path.join(cwd, CONFIG), "utf8"), "rules", r.n - 1);
+        if (found) return { label: `rule ${r.n} · ${CONFIG}:${found.line}`, text: found.text };
+      } catch { /* unreadable now: show the rule as the guard loaded it */ }
+    }
+    const { pattern, command, exact, file, tool, mode, why } = r;
+    const def = Object.fromEntries(Object.entries({ pattern, command, exact: exact || undefined, file, tool, mode, why }).filter(([, v]) => v !== undefined));
+    return { label: r.n === 0 ? "session pattern" : `rule ${r.n} · ${config.source}`, text: JSON.stringify(def) };
+  }
 
   pi.on("session_start", async (_event, ctx) => {
     on = true;
+    lastBlocked = undefined;
     allowed.clear();
     sessionPatterns.length = 0;
     verdicts.clear();
     const { config } = load(ctx.cwd, ctx);
     // Load the judge model now, so the first real check doesn't wait for it. It gets WARM_UP_MS, not
     // coldStartMs: cutting a load short makes Ollama throw it away, and the next call would start over.
-    if (config.judge) void askJudge(config.judge, { tool: "bash", command: "ls", folder: ctx.cwd }, WARM_UP_MS);
+    if (config.judge) {
+      // Nothing waits on the warm-up, so it gets a quiet footer note rather than a spinner.
+      const status = (text: string | undefined) => { if (ctx.hasUI) ctx.ui.setStatus?.("guard-judge", text); };
+      status(`judge ${config.judge.model}: loading…`);
+      void askJudge(config.judge, { tool: "bash", command: "ls", folder: ctx.cwd }, WARM_UP_MS).finally(() => status(undefined));
+    }
   });
 
   /** Create a user-edited, tool-specific pattern after previewing its scope. */
-  async function promptPattern(ctx: any, tool: string, input: Record<string, unknown>, mode: "allow" | "never"): Promise<Mode | undefined> {
+  async function promptPattern(ctx: any, tool: string, input: Record<string, unknown>, mode: "allow" | "never", explain?: ExplainButton): Promise<Mode | undefined> {
     const initial = tool === "bash" ? String(input.command ?? "") : String(input.path ?? "");
     const suggestions = recommendPatterns(tool, input, ctx.cwd);
     const labels = suggestions.map(suggestion => `${suggestion.label}: ${suggestion.glob}`);
-    const selected = await ctx.ui.select(`Choose a starting pattern for ${tool}. You can edit it next.\n\n${APPROVAL_CANCEL_HINT}`, [
-      ...labels, "Edit the current command/path…", "Cancel",
-    ]);
+    const selected = await askCard(ctx, approval({
+      lead: `Choose a starting pattern for ${tool}. You can edit it next.`,
+      blocks: [{ label: tool, text: initial }],
+      options: [...labels.map(label => ({ label, kind: "more" as const })), { label: "Edit the current command/path…", kind: "more" }, CANCEL],
+    }), { explain });
     if (!selected || selected === "Cancel") return undefined;
     const index = labels.indexOf(selected);
     const prefill = index >= 0 ? suggestions[index].glob : initial;
-    const glob = await ctx.ui.editor(`Edit the ${tool} pattern — * stays in one directory; ** includes subdirectories\n\n${APPROVAL_CANCEL_HINT}`, prefill);
+    const glob = await ctx.ui.editor(`Edit the ${tool} pattern — * stays in one directory; ** includes subdirectories\n\nEsc: ${ESC_BLOCKS}.`, prefill);
     if (!glob) return undefined;
     const pattern = { tool, glob: glob.trim() };
     if (!validPattern(pattern) || !patternMatches(pattern, tool, input, ctx.cwd)) {
       ctx.ui.notify("Pattern must match this call. Shell patterns require a simple command, fixed program and flags, and the same number of arguments. Shell expansions and symlink paths are not covered.", "warning");
       return undefined;
     }
-    const scope = await ctx.ui.select(`Keep this pattern for how long?\n\n${APPROVAL_CANCEL_HINT}`, ["This session", "This project", "Cancel"]);
+    const scope = await askCard(ctx, approval({
+      lead: "Keep this pattern for how long?",
+      blocks: [{ label: `${tool} pattern`, text: pattern.glob }],
+      options: [{ label: "This session", kind: "yes" }, { label: "This project", kind: "always" }, CANCEL],
+    }), { explain });
     if (!scope || scope === "Cancel") return undefined;
-    const confirm = await ctx.ui.select(`${mode === "allow" ? "Allow" : "Deny"} ${tool} matching:\n  ${pattern.glob}\nFolder: ${ctx.cwd}\nScope: ${scope}\nOther tools are unaffected. Explicit deny rules still win.\n\n${APPROVAL_CANCEL_HINT}`, ["Save pattern", "Cancel"]);
+    const confirm = await askCard(ctx, approval({
+      lead: `${mode === "allow" ? "Allow" : "Deny"} ${tool} calls matching this pattern?`,
+      blocks: [{ label: `${tool} pattern`, text: pattern.glob }],
+      details: [["folder", ctx.cwd], ["scope", scope]],
+      note: "Other tools are unaffected. Explicit deny rules still win.",
+      options: [{ label: "Save pattern", kind: "yes" }, CANCEL],
+    }), { explain });
     if (confirm !== "Save pattern") return undefined;
     const rule: Rule = { pattern, mode, access: "any", n: 0, why: `use ${tool} matching ${pattern.glob} (${scope.toLowerCase()} pattern)` };
     if (scope === "This session") sessionPatterns.unshift({ cwd: ctx.cwd, rule });
@@ -620,7 +665,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   // "Always allow" / "Always block": save a rule at the top of guard.jsonc, so the answer sticks.
-  async function saveRuleFromPrompt(ctx: any, command: string, mode: "allow" | "never", d: Decision): Promise<Mode | undefined> {
+  async function saveRuleFromPrompt(ctx: any, command: string, mode: "allow" | "never", d: Decision, explain?: ExplainButton): Promise<Mode | undefined> {
     const file = path.join(ctx.cwd, CONFIG);
     if (mtimeOf(file) < 0) { ctx.ui.notify(`guard: ${CONFIG} not found, so nothing was saved.`, "warning"); return undefined; }
     const line = squash(command);
@@ -628,13 +673,17 @@ export default function (pi: ExtensionAPI) {
     // "pip install requests" → "pip install"; a lone flag or path after the program isn't part of it.
     const first = parts.length === 1 ? parts[0][parts[0].length - 1] : [];
     const prefix = first.length ? [baseWord(first[0]), ...(first[1] && /^[a-z][\w-]*$/i.test(first[1]) ? [first[1]] : [])].join(" ") : "";
-    const scopes = [`Only this exact command`];
+    const scopes: CardOption[] = [{ label: "Only this exact command", kind: "yes" }];
     // Saved at the top, a broad allow rule wins over the rule that asked (only "never" rules beat it). Say so.
     const overrides = mode === "allow" && d.source.startsWith("rule ") ? ` (wins over ${d.source.split(" in ")[0]}: ${d.why})` : "";
-    if (prefix && prefix !== line) scopes.push(`Any command starting "${prefix}"${overrides}`);
-    scopes.push("Cancel");
+    if (prefix && prefix !== line) scopes.push({ label: `Any command starting "${prefix}"${overrides}`, kind: "always" });
+    scopes.push(CANCEL);
     const verb = mode === "allow" ? "Always allow" : "Always block";
-    const scope = await ctx.ui.select(`${verb}: which commands should the new rule cover?\n\n  ${line.slice(0, 200)}\n\n${APPROVAL_CANCEL_HINT}`, scopes);
+    const scope = await askCard(ctx, approval({
+      lead: `${verb}: which commands should the new rule cover?`,
+      blocks: [{ label: "bash", text: line.slice(0, 200) }],
+      options: scopes,
+    }), { explain });
     if (!scope || scope === "Cancel") return undefined;
     const exact = scope.startsWith("Only");
     const by = mode === "allow" ? "allowed by you" : "blocked by you";
@@ -663,11 +712,21 @@ export default function (pi: ExtensionAPI) {
     const what = catastropheIn(event.toolName, input, ctx.cwd);
     if (!what) return undefined;
     const reason = `guard: this would ${what}. It's on the guard's catastrophic list, so it doesn't run without the user typing RUN. Don't try another way; explain to the user what you were trying to do.`;
-    if (!ctx.hasUI) return { block: true, reason };
-    const choice = await ctx.ui.select(
-      `guard · STOP. This could ${what}.\n\n  ${describe(event.toolName, input)}\n\nIt was allowed, but it's on the guard's list of catastrophic commands. Are you sure?\n\nEsc closes this approval and blocks the pending call; it does not go back.`,
-      ["No, block it", "I understand the risk, let me confirm"],
-    );
+    if (!ctx.hasUI) {
+      showBlocked(ctx, event.toolName, input, {
+        title: "guard · blocked", lead: `This could ${what}. The guard blocked it.`,
+        blocks: [subject(event.toolName, input)],
+        details: [["because", "it's on the guard's catastrophic list and no one was here to type RUN"], ["told DAVE", reason]],
+      });
+      return { block: true, reason };
+    }
+    const choice = await askCard(ctx, {
+      title: "guard · STOP", tone: "danger", escHint: "block this call",
+      lead: `This could ${what}.`,
+      blocks: [subject(event.toolName, input)],
+      note: "It was allowed, but it's on the guard's list of catastrophic commands. Are you sure?",
+      options: [{ label: "No, block it", kind: "no" }, { label: "I understand the risk, let me confirm", kind: "more" }],
+    }, { explain: explainButton(ctx, load(ctx.cwd).config, event.toolName, input) });
     if (choice !== "I understand the risk, let me confirm") return { block: true, reason };
     const typed = await ctx.ui.input("Type RUN to run it. Anything else, including Esc, closes this approval and blocks the call; it does not go back.", "");
     if ((typed || "").trim() !== "RUN") return { block: true, reason };
@@ -677,7 +736,7 @@ export default function (pi: ExtensionAPI) {
   async function gate(event: any, ctx: any) {
     const { config } = load(ctx.cwd, ctx);
     const input = (event.input ?? {}) as Record<string, unknown>;
-    const d = await resolve(config, decide(config, event.toolName, input, ctx.cwd), event.toolName, input, ctx.cwd);
+    const d = await resolve(config, decide(config, event.toolName, input, ctx.cwd), event.toolName, input, ctx.cwd, ctx);
     const approvalKey = JSON.stringify([ctx.cwd, event.toolName, input]);
     let mode = d.mode;
     // DAVE never turns an approval requirement into implicit permission.
@@ -685,23 +744,31 @@ export default function (pi: ExtensionAPI) {
     if (mode === "ask" && !ctx.hasUI) mode = "never";
     if (mode === "allow") return undefined;
     if (mode === "never") {
-      return { block: true, reason: `guard: DAVE may not ${d.why} (${d.source}). Don't try another way; tell the user what you wanted to do so they can decide.` };
+      const reason = `guard: DAVE may not ${d.why} (${d.source}). Don't try another way; tell the user what you wanted to do so they can decide.`;
+      const { blocks, details } = explainDecision(config, d, event.toolName, input, ctx.cwd);
+      if (d.mode === "ask") details.push(["because", "it needed your approval and no one was here to ask"]);
+      details.push(["told DAVE", reason]);
+      showBlocked(ctx, event.toolName, input, { title: "guard · blocked", lead: `DAVE tried to ${d.why}. The guard blocked it.`, blocks, details });
+      return { block: true, reason };
     }
     const isShell = SHELLS.has(event.toolName);
-    const choices = ["Yes, once", "Yes, for the rest of this session", "No"];
+    const choices: CardOption[] = [{ label: "Yes, once", kind: "yes" }, { label: "Yes, for the rest of this session", kind: "yes" }, { label: "No", kind: "no" }];
+    const alwaysAllow: CardOption = { label: ALWAYS_ALLOW, kind: "always" }, alwaysBlock: CardOption = { label: ALWAYS_BLOCK, kind: "always" };
     // A call the judge flagged as dangerous can be allowed once or for the session, but not saved as "always".
-    if (isShell) choices.push(...(d.capped ? [ALWAYS_BLOCK] : [ALWAYS_ALLOW, ALWAYS_BLOCK]));
+    if (isShell) choices.push(...(d.capped ? [alwaysBlock] : [alwaysAllow, alwaysBlock]));
     if (event.toolName === "bash" || ["read", "edit", "write"].includes(event.toolName)) {
-      choices.push(...(d.capped ? ["Deny a pattern…"] : ["Allow a pattern…", "Deny a pattern…"]));
+      choices.push(...(d.capped ? ["Deny a pattern…"] : ["Allow a pattern…", "Deny a pattern…"]).map(label => ({ label, kind: "more" as const })));
     }
-    const choice = await ctx.ui.select(`guard · DAVE wants to ${d.why}:\n\n  ${describe(event.toolName, input)}\n\n  (${d.source})\n\nAllow it?\n\n${APPROVAL_CANCEL_HINT}`, choices);
+    const { blocks, details } = explainDecision(config, d, event.toolName, input, ctx.cwd);
+    const button = explainButton(ctx, config, event.toolName, input);
+    const choice = await askCard(ctx, approval({ tone: d.capped ? "danger" : "ask", lead: `DAVE wants to ${d.why}. Allow it?`, blocks, details, options: choices }), { explain: button });
     if (choice === "Allow a pattern…" || choice === "Deny a pattern…") {
-      const saved = await promptPattern(ctx, event.toolName, input, choice === "Allow a pattern…" ? "allow" : "never");
+      const saved = await promptPattern(ctx, event.toolName, input, choice === "Allow a pattern…" ? "allow" : "never", button);
       if (saved === "allow") return undefined;
       return { block: true, reason: saved === "never" ? "guard: the user denied this pattern. Ask the user what to do instead." : "guard: no pattern was saved; this call was not approved." };
     }
     if (choice === ALWAYS_ALLOW || choice === ALWAYS_BLOCK) {
-      const saved = await saveRuleFromPrompt(ctx, String(input.command ?? ""), choice === ALWAYS_ALLOW ? "allow" : "never", d);
+      const saved = await saveRuleFromPrompt(ctx, String(input.command ?? ""), choice === ALWAYS_ALLOW ? "allow" : "never", d, button);
       if (saved === "allow") return undefined;
       if (saved === "never") return { block: true, reason: `guard: the user blocked this for good. Don't try another way; ask the user what to do instead.` };
       // cancelled: fall through to a plain "No"
@@ -718,7 +785,8 @@ export default function (pi: ExtensionAPI) {
     const sample = { tool: "bash", command: "ls -la", folder: ctx.cwd };
     const probe = async (link: JudgeLink) => {
       const started = Date.now();
-      const v = await askJudge({ ...JUDGE_DEFAULTS, ...link }, sample);
+      const judge = { ...JUDGE_DEFAULTS, ...link };
+      const v = await activity.run(ctx, `judge ${link.model} · testing ${link.url}`, () => askJudge(judge, sample), judgeTimeout(judge).ms);
       return "error" in v ? `✗ ${v.error}` : `✓ answered in ${Date.now() - started} ms (ls -la → ${v.mode}; ${v.detail})`;
     };
 
@@ -797,13 +865,31 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("guard", {
-    description: "Safety interlock: show rules, /guard clear-patterns, /guard test <cmd>, /guard judge [setup|off], /guard off|on",
+    description: "Safety interlock: show rules, /guard explain [cmd], /guard clear-patterns, /guard test <cmd>, /guard judge [setup|off], /guard off|on",
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
       const rest = (args || "").trim().slice(sub.length).trim();
       const { config, problems } = load(ctx.cwd);
       const say = (s: string, level: "info" | "warning" = "info") => ctx.ui.notify(s, level);
 
+      if (sub === "explain") {
+        // /guard explain <command> explains any command; bare, the last call the guard blocked.
+        const target = rest ? { toolName: "bash", input: { command: rest } as Record<string, unknown> } : lastBlocked;
+        if (!target) return say("guard: nothing has been blocked this session. /guard explain <command> explains any command.");
+        const button = explainButton(ctx, config, target.toolName, target.input);
+        if (!button) return say('guard: no model to explain with. Pick one with /model, or set "explainer" in .pi/guard.jsonc.', "warning");
+        let text: string;
+        try {
+          text = await activity.run(ctx, `explaining with ${button.by}`, button.run, EXPLAIN_TIMEOUT_MS);
+        } catch (error) {
+          return say(`guard: couldn't explain: ${error instanceof Error ? error.message : String(error)}`, "warning");
+        }
+        appendCard(ctx, {
+          tone: "info", title: "guard · explanation", lead: rest ? "What this command does:" : "What the last blocked call does:",
+          blocks: [subject(target.toolName, target.input), { label: `explained by ${button.by} · AI-written, can be wrong`, text, prose: true }],
+        });
+        return;
+      }
       if (sub === "clear-patterns") {
         sessionPatterns.length = 0;
         return say("guard: session patterns cleared. Project patterns remain in .pi/guard.jsonc.");
@@ -822,7 +908,7 @@ export default function (pi: ExtensionAPI) {
       if (sub === "judge") return judgeCommand(restWords[0] || "", ctx);
       if ((sub === "test" || sub === "test-file") && restWords.length) {
         const [toolName, input] = sub === "test" ? ["bash", { command: rest }] : ["write", { path: rest }];
-        const d = await resolve(config, decide(config, toolName, input, ctx.cwd), toolName, input, ctx.cwd);
+        const d = await resolve(config, decide(config, toolName, input, ctx.cwd), toolName, input, ctx.cwd, ctx);
         const mode = d.mode === "ask" && config.dial === "just-do-it" ? "allow (just-do-it)" : d.mode;
         const last = catastropheIn(toolName, input, ctx.cwd);
         return say(`${sub === "test" ? rest : "write " + rest}\n  → ${mode.toUpperCase()}: ${d.why}\n  decided by ${d.source}` +

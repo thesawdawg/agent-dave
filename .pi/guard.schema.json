@@ -162,6 +162,11 @@
       ],
       "description": "What \"ask\" becomes when nobody can answer: print mode, or a crew worker."
     },
+    "explainer": {
+      "type": "string",
+      "pattern": "^[^/\\s]+/\\S+$",
+      "description": "The model behind \"Explain command\" and /guard explain, as \"provider/model\" from /model. It sees only the call, in a clean session. Leave out to use DAVE's current model."
+    },
     "otherCommands": {
       "$ref": "#/definitions/mode",
       "description": "Shell commands no rule matched. Leave out to let the dial decide; \"check\" sends them to the judge."

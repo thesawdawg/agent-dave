@@ -26,6 +26,7 @@ import {
   type Config,
 } from "../lib/android-guard.ts";
 import { permissionsReport } from "../lib/android-permissions.ts";
+import { blockedCards } from "../lib/blocked-card.ts";
 import { registerAndroidTools } from "../lib/android-tools.ts";
 
 /** Pi's built-in tools that take a `path` (optional for ls, grep and find, which then use the working folder). */
@@ -69,6 +70,9 @@ export default function android(pi: ExtensionAPI): void {
   const places = defaultPlaces();
   let config: Config = { ...DEFAULT_CONFIG };
   registerAndroidTools(pi, places, () => config);
+  // Every reach block leaves a read-only card in the transcript, so the user sees it too.
+  const showBlocked = blockedCards(pi, "android-blocked");
+  const BLOCKED = { title: "android · blocked", lead: "DAVE tried to reach outside what it may reach on Android. It was blocked." };
 
   const hardware = path.join(places.state, "hardware.json");
   const url = modelUrl(hardware);
@@ -116,12 +120,19 @@ export default function android(pi: ExtensionAPI): void {
       try {
         await guard(places, config, target, ctx.cwd, access);
       } catch (e) {
-        return { block: true, reason: (e as Error).message };
+        const reason = (e as Error).message;
+        showBlocked(ctx, { ...BLOCKED, blocks: [{ label: event.toolName, text: target, highlights: [{ start: 0, end: target.length }] }], details: [["told DAVE", reason]] });
+        return { block: true, reason };
       }
     }
     if (event.toolName === "bash" && typeof input.command === "string") {
       const ref = await blockedShellRef(places, config, input.command);
-      if (ref) return { block: true, reason: `bash touches ${ref}, outside what DAVE may reach on Android` };
+      if (ref) {
+        const reason = `bash touches ${ref}, outside what DAVE may reach on Android`;
+        const at = input.command.indexOf(ref);
+        showBlocked(ctx, { ...BLOCKED, blocks: [{ label: "bash", text: input.command, highlights: at < 0 ? [] : [{ start: at, end: at + ref.length }] }], details: [["told DAVE", reason]] });
+        return { block: true, reason };
+      }
     }
     return undefined;
   });
