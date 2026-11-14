@@ -69,7 +69,7 @@ Some protection is built in and can't be switched off from `.pi/guard.jsonc`. It
 - **The guard's own files** (`.pi/guard.jsonc`, `.pi/extensions`, `.pi/lib`, `.pi/mcp.json`, `.pi/settings.json`, `~/.pi/agent`) and shell startup files such as `~/.bashrc` change only after the red card, when you type `RUN`. With nobody there, they're blocked.
 - **AGENTS.md, CLAUDE.md, `.vscode` and CI workflows** always ask before they change.
 
-`/guard` lists these lists too. Reading files outside the project folder asks first; set `"readOutsideThisFolder": "allow"` to stop that.
+DAVE can look the rules up itself with the read-only `guard_rules` tool (allowed by default): `command` shows what the guard would do with a shell command, `search` finds rules by word, and with neither it lists the whole rulebook. It's built from the parsed rules, so it never shows the judge's key, and it can't change anything. A blocked call's message points DAVE at it, which helps smaller models that don't understand why a call stopped. `/guard` lists these lists too. Reading files outside the project folder asks first; set `"readOutsideThisFolder": "allow"` to stop that.
 
 In pi, `/guard` lists the rules as the guard understands them, `/guard test rm notes.md` shows which rule decides a command, `/guard test-read ~/notes.txt` and `/guard test-file .env` do the same for reading and changing a file, `/guard off` pauses the rules and the judge for the rest of the session, and `/guard on` turns your existing rules back on (a new session also starts with the guard on). The built-in protection and the catastrophic-command last look below keep running even while the guard is off. If the file has a mistake, the guard says which line and asks before every change until it's fixed.
 

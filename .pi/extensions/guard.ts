@@ -20,6 +20,7 @@ import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
 import { CHECK_TIMEOUT_MS, checkCall } from "../lib/model-check.ts";
+import type { TSchema } from "typebox";
 import { activityBoard } from "../lib/activity.ts";
 import { PROTECTION_SUMMARY, globMayHitSecret, insideProtection, protection, realish } from "../lib/guard-protect.ts";
 import { cdTarget, expandHome, shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
@@ -68,7 +69,7 @@ const SHELLS = new Set(["bash", "powershell"]);
 const WRITES = new Set(["write", "edit"]);
 const READS = new Set(["read", "grep", "find", "ls"]);
 // Tools that never change anything themselves. codemode only runs other tools, and each of those is checked too.
-const HARMLESS = new Set([...READS, "codemode", "tool_search", "ask_user_question"]);
+const HARMLESS = new Set([...READS, "codemode", "tool_search", "ask_user_question", "guard_rules"]);
 
 // If guard.jsonc is missing or broken, the guard doesn't switch off. It asks before every change.
 const FALLBACK: Omit<Config, "source"> = {
@@ -666,7 +667,7 @@ export default function (pi: ExtensionAPI) {
       if (hints?.destructiveHint === true) return { mode: config.destructiveTools, why: `use ${toolName}`, source: `destructiveTools in ${config.source}`, key: `tool:${toolName}` };
 
       const dial = (mode: Mode, why: string): Decision => ({ mode, why, source: `dial "${config.dial}"`, key: `dial:${toolName}` });
-      if (config.dial === "ask-before-everything" && toolName !== "codemode") return dial("ask", `use ${toolName}`);
+      if (config.dial === "ask-before-everything" && toolName !== "codemode" && toolName !== "guard_rules") return dial("ask", `use ${toolName}`);
       if (config.dial === "ask-before-changes" && !HARMLESS.has(toolName) && hints?.readOnlyHint !== true) return dial("ask", `use ${toolName}`);
       if (!HARMLESS.has(toolName) && !WRITES.has(toolName) && !READS.has(toolName)) return dial("check", shell ? "run this command" : `use unknown tool ${toolName}`);
       return dial("allow", "do this");
@@ -829,6 +830,41 @@ export default function (pi: ExtensionAPI) {
     const def = Object.fromEntries(Object.entries({ pattern, command, exact: exact || undefined, file, tool, mode, why }).filter(([, v]) => v !== undefined));
     return { label: r.n === 0 ? "session pattern" : `rule ${r.n} · ${config.source}`, text: JSON.stringify(def) };
   }
+
+  // The rulebook, for the model: why something was blocked or asked, in plain words. It's built from the
+  // parsed rules, never the raw file, so the judge's key can't leak through it, and it can't change anything.
+  pi.registerTool({
+    name: "guard_rules",
+    label: "Guard rulebook",
+    description: "Look up the safety guard's rules. Use it when a tool call was blocked or needed approval and you want to know why or what is allowed. Pass `command` to see what the guard would do with a shell command, `search` to find rules by word (a program, a file name, a reason), or nothing for the whole rulebook. Read-only: it can't change a rule.",
+    parameters: { type: "object", properties: { command: { type: "string", description: "A shell command to check, such as \"git push origin main\"" }, search: { type: "string", description: "Words to find in the rules, such as \"push\" or \".env\"" } }, additionalProperties: false } as TSchema,
+    async execute(_id: string, params: unknown, _signal: unknown, _update: unknown, ctx: any) {
+      const { command, search } = (params ?? {}) as { command?: string; search?: string };
+      const { config } = load(ctx.cwd);
+      const out: string[] = [];
+      const MEANING: Record<Mode, string> = { allow: "it runs", ask: "the user is asked first, or it's blocked if nobody is there", never: "it is blocked", check: "a decision model or the user decides" };
+      out.push(`The guard is ${on ? "on" : "OFF for this session"}. Dial: ${config.dial}. Rules are checked top to bottom and a "never" rule always wins. You can't change the rules; if something is blocked, tell the user what you needed and why.`);
+      if (command?.trim()) {
+        const input = { command };
+        const hits = protectedTouches("bash", input, ctx.cwd);
+        for (const h of hits) out.push(h.level === "secret" ? `BLOCKED by built-in protection: ${h.text} is ${h.what}; it is never read or changed.` : h.level === "guard" && h.access === "write" ? `Needs the user to type RUN: changing ${h.text} (${h.what}).` : h.level === "sensitive" && h.access === "write" ? `Always asks: changing ${h.text} (${h.what}).` : "");
+        const d = decide(config, "bash", input, ctx.cwd);
+        out.push(`Rules: ${d.mode.toUpperCase()}: ${MEANING[d.mode]}. It would ${d.why}. Decided by ${d.source}.`);
+        if (d.rule) { const b = ruleBlock(config, d.rule, ctx.cwd); out.push(`${b.label}: ${b.text}`); }
+        const bad = catastropheIn("bash", input, ctx.cwd);
+        if (bad) out.push(`Last look: this could ${bad}, so it needs the user to type RUN even if allowed.`);
+      }
+      const words = (search ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+      const listed = config.rules.filter((r) => !words.length || words.some((w) => `${ruleBlock(config, r, ctx.cwd).text} ${r.mode}`.toLowerCase().includes(w)));
+      if (!command?.trim() || words.length) {
+        out.push(words.length ? `Rules matching "${search}": ${listed.length || "none"}` : `All ${config.rules.length} rules:`);
+        for (const r of listed.slice(0, 40)) { const b = ruleBlock(config, r, ctx.cwd); out.push(`- ${r.mode.toUpperCase()} · ${b.label}: ${b.text}`); }
+        if (listed.length > 40) out.push(`… ${listed.length - 40} more; narrow it with \`search\`.`);
+      }
+      if (!command?.trim() && !words.length) out.push(`Built in, whatever the rules say: secrets are never read or changed (${PROTECTION_SUMMARY.secret.join(", ")}); the guard's own files (${PROTECTION_SUMMARY.guard.join(", ")}) change only when the user types RUN; ${PROTECTION_SUMMARY.sensitive.join(", ")} always ask.`);
+      return { content: [{ type: "text", text: out.filter(Boolean).join("\n") }], details: {} };
+    },
+  });
 
   pi.on("session_start", async (_event, ctx) => {
     on = true;
@@ -1116,7 +1152,7 @@ export default function (pi: ExtensionAPI) {
     if (mode === "ask" && !ctx.hasUI) mode = "never";
     if (mode === "allow") return undefined;
     if (mode === "never") {
-      const reason = `guard: DAVE may not ${d.why} (${d.source}). Don't try another way; tell the user what you wanted to do so they can decide.`;
+      const reason = `guard: DAVE may not ${d.why} (${d.source}). Don't try another way; tell the user what you wanted to do so they can decide. The guard_rules tool shows which rule applies and why.`;
       const { blocks, details } = explainDecision(config, d, event.toolName, input, ctx.cwd);
       if (d.mode === "ask") details.push(["because", "it needed your approval and no one was here to ask"]);
       details.push(["told DAVE", reason]);

@@ -9,12 +9,12 @@ function harness(config, hasUI = false) {
   const cwd = mkdtempSync(path.join(tmpdir(), 'dave-guard-'));
   mkdirSync(path.join(cwd, '.pi'));
   writeFileSync(path.join(cwd, '.pi/guard.jsonc'), JSON.stringify(config));
-  const hooks = {}, commands = {}, entries = [];
+  const hooks = {}, commands = {}, entries = [], tools = {};
   let prompts = 0;
   guard({on: (name, fn) => {hooks[name] = fn;}, registerCommand: (name, cmd) => {commands[name] = cmd;}, getAllTools: () => [],
-    registerEntryRenderer() {}, appendEntry: (customType, data) => entries.push({customType, data})});
+    registerEntryRenderer() {}, registerTool: (tool) => {tools[tool.name] = tool;}, appendEntry: (customType, data) => entries.push({customType, data})});
   const ctx = {cwd, hasUI, ui: {notify() {}, select: async () => {prompts++; return 'Yes, for the rest of this session';}}};
-  return {hooks, commands, ctx, entries, prompts: () => prompts,
+  return {hooks, commands, tools, ctx, entries, prompts: () => prompts,
     call: (toolName, input) => hooks.tool_call({toolName, input}, ctx)};
 }
 const config = {rules: [{command: 'git push', mode: 'never'}, {command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'allow'};
@@ -389,4 +389,16 @@ test('Turn the dial changes the dial for the session and decides the pending cal
   await h.commands.guard.handler('dial ask-before-everything save', h.ctx);
   assert.match(readFileSync(path.join(h.ctx.cwd, '.pi/guard.jsonc'), 'utf8'), /"dial": "ask-before-everything"/, 'saved in guard.jsonc');
   assert.match(said.at(-1), /saved/);
+});
+
+test('guard_rules lets the model look up why a call is blocked, without leaking the judge key', async () => {
+  const h = harness({...config, judge: {url: 'http://localhost:1', model: 'm', apiKey: 'sekret-key'}});
+  const run = async (params) => (await h.tools.guard_rules.execute('id', params, undefined, undefined, h.ctx)).content[0].text;
+  assert.equal(await h.call('guard_rules', {}), undefined, 'the tool itself is allowed by default');
+  const git = await run({command: 'git push origin main'});
+  assert.match(git, /NEVER/);
+  assert.match(git, /git push/);
+  assert.match(await run({search: 'rm'}), /ASK/);
+  assert.match(await run({command: 'cat .env'}), /built-in protection/);
+  assert.doesNotMatch(await run({}), /sekret-key/);
 });
