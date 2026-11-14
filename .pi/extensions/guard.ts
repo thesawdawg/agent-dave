@@ -21,7 +21,7 @@ import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
 import { activityBoard } from "../lib/activity.ts";
 import { PROTECTION_SUMMARY, globMayHitSecret, insideProtection, protection, realish } from "../lib/guard-protect.ts";
-import { cdTarget, shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
+import { cdTarget, expandHome, shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
 import os from "node:os";
 import path from "node:path";
 
@@ -133,6 +133,8 @@ function saveJudgeFile(link: { url: string; model: string; apiKey: string } | un
   if (process.platform !== "win32") chmodSync(JUDGE_FILE, 0o600);
 }
 const mtimeOf = (f: string) => { try { return statSync(f).mtimeMs; } catch { return -1; } };
+/** Changes whenever a file does: file times are coarse, so two quick writes can share one; the size tells them apart. */
+const stampOf = (f: string) => { try { const s = statSync(f); return `${s.mtimeMs}:${s.size}`; } catch { return ""; } };
 
 function validate(raw: any, problems: string[]): Omit<Config, "source"> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("the file should hold one { ... } block");
@@ -379,7 +381,9 @@ function stepsAsRun(line: string, cwd: string): string[] {
   let dir: string | undefined = cwd;
   for (const step of shellSteps(line)) {
     const words = step.variants[0].map((w) => {
-      let t = w.text.replace(/^\$\{?HOME\}?(?=\/|$)/i, "~");
+      // $HOME anywhere in a word is the home folder; "/./", "/../" and "//" are folded away ("rm -rf /etc/." is "rm -rf /etc").
+      let t = expandHome(w.text);
+      if (t.startsWith("/")) t = path.posix.normalize(t);
       t = ({ "--recursive": "-r", "--force": "-f" } as Record<string, string>)[t] ?? t;
       if (dir && /^(\.|\*|\.\/.*|\.\*)$/.test(t)) t = path.join(dir, t);
       return tilde(t);
@@ -479,16 +483,16 @@ export default function (pi: ExtensionAPI) {
   const sessionPatterns: { cwd: string; rule: Rule }[] = [];
   const allowed = new Set<string>(); // "Yes, for the rest of this session" answers
   const verdicts = new Map<string, { mode: Mode; detail: string }>(); // judge answers, per command, this session
-  let cache: { file: string; mtime: number; judgeMtime: number; config: Config; problems: string[]; told: boolean } | undefined;
+  let cache: { file: string; mtime: string; judgeMtime: string; config: Config; problems: string[]; told: boolean } | undefined;
 
   function load(cwd: string, ctx?: any): { config: Config; problems: string[] } {
     const file = path.join(cwd, CONFIG);
-    const mtime = mtimeOf(file);
-    const judgeMtime = mtimeOf(JUDGE_FILE);
+    const mtime = stampOf(file);
+    const judgeMtime = stampOf(JUDGE_FILE);
     if (!cache || cache.file !== file || cache.mtime !== mtime || cache.judgeMtime !== judgeMtime) {
       const problems: string[] = [];
       let config: Config;
-      if (mtime < 0) {
+      if (!mtime) {
         config = { ...FALLBACK, source: "built-in fallback" };
         problems.push(`${CONFIG} not found, so the guard asks before every change`);
       } else {
@@ -882,6 +886,7 @@ export default function (pi: ExtensionAPI) {
     const indent = at[1] + "  ";
     const insert = `${indent}${note}\n${indent}{ ${Object.entries(rule).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(", ")} },\n`;
     writeFileSync(file, text.slice(0, at.index + at[0].length) + insert + text.slice(at.index + at[0].length));
+    cache = undefined;
     ctx.ui.notify(`guard: saved rule 1 in ${CONFIG}: ${mode} ${offer.what}. Edit or delete it there any time.`, "info");
     return mode;
   }

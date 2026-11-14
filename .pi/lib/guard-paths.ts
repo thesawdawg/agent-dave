@@ -28,7 +28,11 @@ export const WRITE_TOOLS = new Set(["write", "edit"]);
 const PATH_FIELDS = ["path", "file", "file_path", "filePath", "filename", "target", "destination", "dest", "source", "src", "dir", "directory", "cwd"];
 const PATH_LISTS = ["paths", "files", "sources"];
 
-export const expandHome = (p: string) => p.replace(/^~(?=[\\/]|$)/, os.homedir());
+/**
+ * A leading ~, and $HOME or ${HOME} anywhere in the word, as the home folder: the shell expands all
+ * of them before the program runs, so "cat $HOME/.aws/credentials" names the same file as "~/.aws/…".
+ */
+export const expandHome = (p: string) => p.replace(/^~(?=[\\/]|$)/, os.homedir()).replace(/\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})/gi, () => os.homedir());
 const isGlob = (p: string) => /[*?[{]/.test(p);
 
 /** The paths a non-shell tool names in its input. */
@@ -40,7 +44,7 @@ export function toolPaths(toolName: string, input: Record<string, unknown>, cwd:
   // grep's file filter can name files too: grep {glob: ".env*"}.
   if (toolName === "grep" && typeof input.glob === "string") found.push(path.join(typeof input.path === "string" ? input.path : ".", input.glob));
   if (!found.length && READ_TOOLS.has(toolName)) found.push(".");
-  return found.map(text => ({ text, start: 0, end: text.length, abs: path.resolve(cwd, expandHome(text)), access, glob: isGlob(text), nameOnly: false, readsAll: toolName === "grep" }));
+  return found.map(text => ({ text, start: 0, end: text.length, abs: path.resolve(cwd, expandHome(text)), access, glob: isGlob(expandHome(text)), nameOnly: false, readsAll: toolName === "grep" }));
 }
 
 /**
@@ -73,7 +77,7 @@ export function shellPaths(line: string, cwd: string): TouchedPath[] {
         const expanded = expandHome(text);
         const abs = path.isAbsolute(expanded) ? expanded : path.resolve(base ?? cwd, expanded);
         const access = writes.has(`${w.start}:${w.text}`) || !readOnly ? "write" : "read";
-        out.push({ text, start, end, abs, access, glob: isGlob(text), nameOnly: !base && !path.isAbsolute(expanded), readsAll });
+        out.push({ text, start, end, abs, access, glob: isGlob(expanded), nameOnly: !base && !path.isAbsolute(expanded), readsAll });
       }
     }
     if (!step.nested && step.program === "cd") dir = cdTarget(step, dir);
@@ -85,7 +89,7 @@ export function shellPaths(line: string, cwd: string): TouchedPath[] {
 export function cdTarget(step: Step, from: string | undefined): string | undefined {
   const arg = step.variants.at(-1)!.slice(1).find(w => !w.text.startsWith("-"));
   if (!arg) return os.homedir();
-  if (arg.text === "-" || /[$`*?[]/.test(arg.text)) return undefined;
   const target = expandHome(arg.text);
+  if (arg.text === "-" || /[$`*?[]/.test(target)) return undefined;
   return path.isAbsolute(target) ? target : from && path.resolve(from, target);
 }

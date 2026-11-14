@@ -304,3 +304,13 @@ test('/guard test agrees with the real check, and the documented settings do wha
   headless.ctx.hasUI = false;
   assert.equal((await headless.call('bash', {command: 'rm x'}))?.block, true, 'with nobody there, an ask is blocked, whatever noOneToAsk says');
 });
+
+// Audit batch 1: spellings the shell treats like the ones already guarded.
+test('$HOME paths and |& pipes are guarded like ~ paths and | pipes', async () => {
+  const h = harness({rules: [], otherCommands: 'allow', noOneToAsk: 'never'});
+  for (const command of ['cat $HOME/.aws/credentials', 'cat ${HOME}/.netrc', 'echo x > $HOME/.bashrc', 'cd $HOME && cat .aws/credentials',
+    "echo 'git push' |& sh", 'rm -rf /$HOME', 'rm -rf /etc/.']) {
+    assert.equal((await h.call('bash', {command}))?.block, true, command);
+  }
+  for (const command of ['echo $HOME', 'ls $HOME/projects', 'cd $HOME && ls']) assert.equal(await h.call('bash', {command}), undefined, command);
+});

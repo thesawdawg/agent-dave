@@ -37,7 +37,8 @@ export const WRAPPERS = new Set([
   "setsid", "stdbuf", "strace", "ltrace", "ionice", "chrt", "taskset", "flock", "unbuffer", "chroot", "coproc", "nocorrect",
 ]);
 // "&" and "|" separate commands, except in redirections like &>, 2>&1 and >|.
-const SEPARATORS = /\|\||&&|[;\n()`]|(?<!>)\||(?<![>&])&(?![>&])|\$\(/g;
+// "|&" pipes stdout and stderr: it separates like "|" and is read as one.
+const SEPARATORS = /\|&|\|\||&&|[;\n()`]|(?<!>)\||(?<![>&])&(?![>&])|\$\(/g;
 /** Shell syntax that can come before a command: "if git push", "then rm x", "! cmd", "{ cmd". Skipped. */
 const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "done", "esac"]);
 /** Shell syntax whose words aren't a command at all: "for f in a b", "case $x in". The part is skipped. */
@@ -53,8 +54,8 @@ const INLINE_CODE: Record<string, RegExp> = {
 };
 /** Programs that print their arguments instead of running them: quoted text after them is only text. */
 const PRINTERS = new Set(["echo", "printf"]);
-/** Programs that only read the files they're given (find and git only for their read-only forms). */
-const READ_ONLY = new Set(["cat", "head", "tail", "less", "more", "wc", "ls", "stat", "file", "grep", "egrep", "fgrep", "rg",
+/** Programs that only read the files they're given (find and git only for their read-only forms). echo and printf only print their words and cd only moves, so a path among them is read at most. */
+const READ_ONLY = new Set(["echo", "printf", "cd", "pushd", "popd", "cat", "head", "tail", "less", "more", "wc", "ls", "stat", "file", "grep", "egrep", "fgrep", "rg",
   "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "sha512sum", "du", "tree", "realpath", "readlink", "basename", "dirname", "jq", "yq", "nl", "od", "xxd", "hexdump", "strings"]);
 // git commands that don't change the files they name (add and commit change git's records, not the files).
 const GIT_READ_ONLY = new Set(["status", "diff", "log", "show", "ls-files", "blame", "grep", "rev-parse", "describe", "branch", "remote", "add", "commit"]);
@@ -187,7 +188,7 @@ export function commandWords(line: string, base = 0): { parts: Array<{ variants:
     pieces.push({ start: pieceStart, end: m.index, after, afterOutput: false });
     if (m[0] === "`") backticks++;
     // A piece right after a closing ")" or "`" continues a command that began with that output.
-    after = m[0] === "`" ? (backticks % 2 ? "`open" : "`close") : m[0];
+    after = m[0] === "`" ? (backticks % 2 ? "`open" : "`close") : m[0] === "|&" ? "|" : m[0];
     pieceStart = m.index + m[0].length;
   }
   pieces.push({ start: pieceStart, end: bare.length, after, afterOutput: false });
