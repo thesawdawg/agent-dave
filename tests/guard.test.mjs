@@ -326,3 +326,17 @@ test('the last look and the dynamic check catch the audit\'s spelled-differently
     assert.equal(await h.call('bash', {command}), undefined, command);
   }
 });
+
+// Audit batch 3: wrapper flags, shell writes into system folders, deleting a folder that holds logins.
+test('wrapper flags that take a value keep the real program visible; system folders are off limits to shell writes', async () => {
+  const h = harness({rules: [], otherCommands: 'allow', noOneToAsk: 'never'});
+  for (const command of ['env -u X grep -r x ~/.config', 'sudo -u root grep -r x ~/.config', 'timeout -s KILL 5 grep -r x ~/.config',
+    'echo x > /etc/hostname', 'echo x | sudo tee /etc/hosts', 'cp a /usr/bin/a', 'rm -rf ~/.config']) {
+    assert.equal((await h.call('bash', {command}))?.block, true, command);
+  }
+  const system = await h.call('bash', {command: 'echo x > /etc/hostname'});
+  assert.match(system.reason, /inside the working directory \(\/tmp is fine/);
+  for (const command of ['env -u X ls', 'cat /etc/hosts', 'cmd > /dev/null 2>&1', 'echo x > /tmp/a', 'touch /var/tmp/a', '/usr/bin/python3 x.py', 'mkdir -p ~/.config/foo']) {
+    assert.equal(await h.call('bash', {command}), undefined, command);
+  }
+});

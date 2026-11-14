@@ -369,8 +369,12 @@ function isTopOrHome(cwd: string) {
   return c === "/" || /^[a-z]:$/.test(c) || c === home;
 }
 
-// System folders a write or edit should never land in.
-const SYSTEM_DIRS = /^(\/(etc|boot|bin|sbin|usr|lib|lib64|system|dev|proc|sys)(\/|$)|[a-z]:\/windows(\/|$)|[a-z]:\/program files)/i;
+const SYSTEM_WRITE = "change a file inside the operating system's own folders";
+/** Told to DAVE when SYSTEM_WRITE stops it: where files belong while testing. */
+const KEEP_FILES_HERE = " Put files you create or test with inside the working directory (/tmp is fine for scratch files), not in system folders.";
+
+// System folders a write or edit should never land in (the /tmp folders aren't among them).
+const SYSTEM_DIRS = /^(\/(etc|boot|bin|sbin|usr|lib|lib64|system|dev|proc|sys|opt)(\/|$)|\/var(\/(?!tmp(\/|$))|$)|[a-z]:\/windows(\/|$)|[a-z]:\/program files)/i;
 
 /**
  * Each step of a command as the shell will run it, for the last look: quotes undone, $HOME and
@@ -405,10 +409,15 @@ function catastropheIn(toolName: string, input: Record<string, unknown>, cwd: st
     const pieces = [line, ...[...line.matchAll(/'([^']*)'|"((?:\/.|[^"])*)"/g)].map((m) => m[1] ?? m[2]), ...stepsAsRun(String(input.command ?? ""), cwd)];
     for (const c of CATASTROPHES) if (pieces.some((p) => c.test(p, cwd))) return c.what;
   }
+  if (SHELLS.has(toolName)) {
+    // A redirect or rm/mv/tee/touch/cp… that lands in a system folder. /dev is left to the disk patterns (> /dev/null is everywhere).
+    const hit = shellPaths(String(input.command ?? ""), cwd).find((t) => t.changes && !t.glob && !/^\/dev(\/|$)/.test(t.abs) && SYSTEM_DIRS.test(t.abs.replaceAll("\\", "/")));
+    if (hit) return SYSTEM_WRITE;
+  }
   if (WRITES.has(toolName) && typeof input.path === "string") {
     const given = input.path.replaceAll("\\", "/");
     const target = path.resolve(cwd, input.path).replaceAll("\\", "/");
-    if (SYSTEM_DIRS.test(given) || SYSTEM_DIRS.test(target)) return "change a file inside the operating system's own folders";
+    if (SYSTEM_DIRS.test(given) || SYSTEM_DIRS.test(target)) return SYSTEM_WRITE;
   }
   return undefined;
 }
@@ -973,7 +982,7 @@ export default function (pi: ExtensionAPI) {
     const input = (event.input ?? {}) as Record<string, unknown>;
     const what = catastropheIn(event.toolName, input, ctx.cwd);
     if (!what) return undefined;
-    const reason = `guard: this would ${what}. It's on the guard's catastrophic list, so it doesn't run without the user typing RUN. Don't try another way; explain to the user what you were trying to do.`;
+    const reason = `guard: this would ${what}. It's on the guard's catastrophic list, so it doesn't run without the user typing RUN. Don't try another way; explain to the user what you were trying to do.${what === SYSTEM_WRITE ? KEEP_FILES_HERE : ""}`;
     if (!ctx.hasUI) {
       showBlocked(ctx, event.toolName, input, {
         title: "guard · blocked", lead: `This could ${what}. The guard blocked it.`,

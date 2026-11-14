@@ -90,6 +90,8 @@ export function insideProtection(abs: string, cwd: string, access: { write: bool
   const holds = (place: string) => dirs.some(d => d !== place && inside(place, d));
   if (access.readsAll && SECRET_PLACES.some(([place]) => holds(path.join(home, place)))) return { level: "secret", what: "a folder that holds secrets" };
   if (access.write && [...GUARD_PROJECT.map(g => path.join(cwd, g)), path.join(home, ".pi/agent")].some(holds)) return { level: "guard", what: "a folder that holds the guard's own files" };
+  // Deleting or moving a folder that holds a login (rm -rf ~/.config) destroys it without reading it.
+  if (access.write && SECRET_PLACES.some(([place]) => holds(path.join(home, place)))) return { level: "guard", what: "a folder that holds logins or keys" };
   return undefined;
 }
 

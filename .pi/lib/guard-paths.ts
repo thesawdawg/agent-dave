@@ -15,7 +15,13 @@ export type TouchedPath = Span & {
   nameOnly: boolean;
   /** The call reads everything under this path, if it's a folder (grep -r, tar, cp -r, the grep tool). */
   readsAll: boolean;
+  /** The call really changes this path: a redirect target, or what rm, mv, tee, touch… (or the destination of cp) name. */
+  changes: boolean;
 };
+
+/** Programs that change every path they're given, and ones that change only the last (the destination). */
+const CHANGES_ALL = new Set(["rm", "rmdir", "mv", "touch", "mkdir", "chmod", "chown", "chgrp", "truncate", "shred", "tee", "unlink"]);
+const CHANGES_LAST = new Set(["cp", "install", "ln"]);
 
 /** Programs that read every file under a folder they're given, always or with -r/-R/-a. */
 const READS_ALL = new Set(["rg", "ag", "ack", "tar", "zip", "7z", "rsync", "scp", "du"]);
@@ -44,7 +50,7 @@ export function toolPaths(toolName: string, input: Record<string, unknown>, cwd:
   // grep's file filter can name files too: grep {glob: ".env*"}.
   if (toolName === "grep" && typeof input.glob === "string") found.push(path.join(typeof input.path === "string" ? input.path : ".", input.glob));
   if (!found.length && READ_TOOLS.has(toolName)) found.push(".");
-  return found.map(text => ({ text, start: 0, end: text.length, abs: path.resolve(cwd, expandHome(text)), access, glob: isGlob(expandHome(text)), nameOnly: false, readsAll: toolName === "grep" }));
+  return found.map(text => ({ text, start: 0, end: text.length, abs: path.resolve(cwd, expandHome(text)), access, glob: isGlob(expandHome(text)), nameOnly: false, readsAll: toolName === "grep", changes: access === "write" }));
 }
 
 /**
@@ -61,6 +67,9 @@ export function shellPaths(line: string, cwd: string): TouchedPath[] {
     const writes = new Set(writeTargets(step).map(w => `${w.start}:${w.text}`));
     const readOnly = readOnlyStep(step);
     const flags = step.variants.at(-1)!.map(w => w.text);
+    // The words after the program that aren't flags: what rm, tee, cp… act on.
+    const args = step.variants.at(-1)!.slice(1).filter(w => !w.text.startsWith("-"));
+    const changed = new Set((CHANGES_ALL.has(step.program) || (step.program === "sed" && flags.some(f => /^-\w*i/.test(f))) ? args : CHANGES_LAST.has(step.program) ? args.slice(-1) : []).map(w => w.start));
     const readsAll = READS_ALL.has(step.program) || (READS_ALL_WITH_FLAG.has(step.program) && flags.some(f => /^-\w*[rRa]\w*$|^--recursive$/.test(f)) && step.program !== "ls");
     for (const w of [...step.readings.flat(), ...writeTargets(step)]) {
       // "a=b>c" names a, b and c; a leading @ (curl -d @.env, -F f=@.env) sends that file.
@@ -77,7 +86,8 @@ export function shellPaths(line: string, cwd: string): TouchedPath[] {
         const expanded = expandHome(text);
         const abs = path.isAbsolute(expanded) ? expanded : path.resolve(base ?? cwd, expanded);
         const access = writes.has(`${w.start}:${w.text}`) || !readOnly ? "write" : "read";
-        out.push({ text, start, end, abs, access, glob: isGlob(expanded), nameOnly: !base && !path.isAbsolute(expanded), readsAll });
+        const changes = writes.has(`${w.start}:${w.text}`) || changed.has(w.start);
+        out.push({ text, start, end, abs, access, glob: isGlob(expanded), nameOnly: !base && !path.isAbsolute(expanded), readsAll, changes });
       }
     }
     if (!step.nested && step.program === "cd") dir = cdTarget(step, dir);

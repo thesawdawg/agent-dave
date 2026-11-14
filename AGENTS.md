@@ -81,6 +81,8 @@ Until sign-off, the evidence summary is a handoff, not a finish line.
   functionality before implementing. Do not over-create tests.
 - Give Sawyer an opportunity to test and review the core behavior before
   adding broader test coverage. Expand testing only when Sawyer asks or agrees.
+- Create test and scratch files inside the working directory (or `/tmp`), never in
+  system folders such as `/etc`, `/usr` or `/var`; the guard blocks those writes.
 
 ## Git and accounts
 

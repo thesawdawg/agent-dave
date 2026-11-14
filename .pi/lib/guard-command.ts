@@ -35,7 +35,17 @@ export type Step = Span & {
 export const WRAPPERS = new Set([
   "sudo", "doas", "env", "nohup", "time", "nice", "exec", "command", "xargs", "timeout", "watch", "builtin", "eval",
   "setsid", "stdbuf", "strace", "ltrace", "ionice", "chrt", "taskset", "flock", "unbuffer", "chroot", "coproc", "nocorrect",
+  "busybox", "pkexec", "runuser", "setpriv", "unshare", "nsenter", "systemd-run", "firejail", "bwrap",
 ]);
+/** Wrapper flags that take the next word as their value ("env -u X cmd": X isn't the command). */
+const WRAPPER_VALUE_FLAGS: Record<string, RegExp> = {
+  env: /^(-u|--unset|-C|--chdir)$/, sudo: /^(-u|-g|-C|-D|-h|-p|-r|-t|-T|-U|-R)$/, doas: /^(-u|-C)$/, pkexec: /^--user$/,
+  timeout: /^(-s|-k|--signal|--kill-after)$/, time: /^(-o|-f|--output|--format)$/, stdbuf: /^(-i|-o|-e)$/, exec: /^-a$/,
+  strace: /^(-o|-e|-p|-u|-s|-E|-O|-S|-a|-I|-b|-P|-X)$/, ltrace: /^(-o|-e|-p|-u|-s|-a|-l|-n)$/,
+  runuser: /^(-u|-g|-G|-c)$/, nsenter: /^(-t|-S|-G|-F|-w|-W)$/, "systemd-run": /^(-p|-u|-E|-G|--unit|--property)$/,
+};
+/** Wrappers whose first word after the flags isn't the command: "flock FILE cmd", "chroot DIR cmd". */
+const WRAPPER_OPERANDS: Record<string, number> = { flock: 1, chroot: 1 };
 // "&" and "|" separate commands, except in redirections like &>, 2>&1 and >|.
 // "|&" pipes stdout and stderr: it separates like "|" and is read as one.
 const SEPARATORS = /\|&|\|\||&&|[;\n()`]|(?<!>)\||(?<![>&])&(?![>&])|\$\(/g;
@@ -214,8 +224,10 @@ export function commandWords(line: string, base = 0): { parts: Array<{ variants:
         variants.push(words);
         if (/^[A-Za-z_]\w*=/.test(words[0].text)) { words = words.slice(1); continue; }
         if (!WRAPPERS.has(baseWord(words[0].text))) break;
+        const wrapper = baseWord(words[0].text);
         words = words.slice(1);
-        while (words.length && /^(-|\d)/.test(words[0].text)) words = words.slice(1);
+        while (words.length && /^(-|\d)/.test(words[0].text)) words = words.slice(WRAPPER_VALUE_FLAGS[wrapper]?.test(words[0].text) ? 2 : 1);
+        words = words.slice(WRAPPER_OPERANDS[wrapper] ?? 0);
       }
       if (variants.length) parts.push({ variants, piece });
     }
