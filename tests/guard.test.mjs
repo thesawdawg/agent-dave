@@ -262,3 +262,16 @@ test('Always allow never offers "any python3/bash/node command", only the script
   assert.ok((await offers('python3 tools/report.py --week')).includes('Any command starting "python3 tools/report.py"'));
   assert.ok((await offers('pip install requests')).includes('Any command starting "pip install"'));
 });
+test('the last look reads commands as the shell will run them', async () => {
+  const h = scripted({rules: [], otherCommands: 'allow'}, []);
+  const said = [];
+  h.ctx.ui.notify = (s) => said.push(s);
+  const home = homedir();
+  for (const command of ['rm -rf "$HOME"', 'rm -rf ${HOME}', `rm -rf ${home}`, `rm -rf ${home}/`, 'rm --recursive --force ~', 'cd ~ && rm -rf *',
+    'cd / && rm -rf *', `find ${home} -delete`, 'chmod -R 000 ~', 'git push origin +main', 'mv ~ /tmp/x', "r''m -rf ~"]) {
+    await h.commands.guard.handler(`test ${command}`, h.ctx);
+    assert.match(said.at(-1), /LAST LOOK stops it/, command);
+  }
+  await h.commands.guard.handler('test rm -rf ~/project/build', h.ctx);
+  assert.doesNotMatch(said.at(-1), /LAST LOOK/, 'an ordinary folder under home is fine');
+});

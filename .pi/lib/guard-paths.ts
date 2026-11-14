@@ -82,7 +82,7 @@ export function shellPaths(line: string, cwd: string): TouchedPath[] {
 }
 
 /** Where a literal cd leads, or undefined when it can't be known before it runs (cd $X, cd -). */
-function cdTarget(step: Step, from: string | undefined): string | undefined {
+export function cdTarget(step: Step, from: string | undefined): string | undefined {
   const arg = step.variants.at(-1)!.slice(1).find(w => !w.text.startsWith("-"));
   if (!arg) return os.homedir();
   if (arg.text === "-" || /[$`*?[]/.test(arg.text)) return undefined;

@@ -21,7 +21,7 @@ import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
 import { activityBoard } from "../lib/activity.ts";
 import { PROTECTION_SUMMARY, globMayHitSecret, insideProtection, protection, realish } from "../lib/guard-protect.ts";
-import { shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
+import { cdTarget, shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
 import os from "node:os";
 import path from "node:path";
 
@@ -326,15 +326,15 @@ const CATASTROPHES: Catastrophe[] = [
   { what: "start a fork bomb, which freezes the computer until it's restarted",
     test: (l) => /:\s*\(\s*\)\s*\{[^}]*:\s*\|\s*:[^}]*&[^}]*\}\s*;\s*:/.test(l) },
   { what: "change the owner or permissions of every file on the drive",
-    test: (l) => /\b(chmod|chown|chgrp)\b\s+(-[a-z]*r[a-z]*\s+|--recursive\s+)[^;&|]*\s\/(?=\s|$|[;&|])/i.test(l) },
-  { what: "move your home folder or the whole drive into nothing",
-    test: (l) => /\bmv\b[^;&|]*\s(\/|~|\$home)\/?\s+\/dev\/null/i.test(l) },
+    test: (l) => /\b(chmod|chown|chgrp)\b\s+(-[a-z]*r[a-z]*\s+|--recursive\s+)[^;&|]*\s(\/|~|\$home)\/?(?=\s|$|[;&|])/i.test(l) },
+  { what: "move your home folder or the whole drive somewhere else",
+    test: (l) => /\bmv\b(\s+-\S+)*\s+(\/|~|\$home)\/?\s/i.test(l) },
   { what: "break Windows startup or delete its backups and restore points",
     test: (l) => /\bbcdedit\b.*\/(delete|deletevalue)\b|\bvssadmin\b.*delete\s+shadows|\bwmic\b.*shadowcopy\s+delete|\bcipher\b.*\/w:|\btakeown\b.*c:\/windows/i.test(l) },
   { what: "delete system-wide registry settings",
     test: (l) => /\breg(\.exe)?\s+delete\s+(hklm|hkey_local_machine)|\bremove-item\b.*\bhklm:/i.test(l) },
   { what: "overwrite the shared main branch for everyone, losing their work",
-    test: (l) => /\bgit\s+push\b[^;&|]*(\s--force\b|\s-f\b)[^;&|]*\b(main|master)\b/i.test(l) },
+    test: (l) => /\bgit\s+push\b[^;&|]*(\s--force\b|\s-f\b)[^;&|]*\b(main|master)\b/i.test(l) || /\bgit\s+push\b[^;&|]*\s\+\S*\b(main|master)\b/i.test(l) },
   { what: "delete all your scheduled jobs",
     test: (l) => /\bcrontab\s+(-[a-z]*r)\b/i.test(l) },
 ];
@@ -348,12 +348,35 @@ function isTopOrHome(cwd: string) {
 // System folders a write or edit should never land in.
 const SYSTEM_DIRS = /^(\/(etc|boot|bin|sbin|usr|lib|lib64|system|dev|proc|sys)(\/|$)|[a-z]:\/windows(\/|$)|[a-z]:\/program files)/i;
 
+/**
+ * Each step of a command as the shell will run it, for the last look: quotes undone, $HOME and
+ * your home folder written as ~, --recursive and --force as -r and -f, and a literal cd followed,
+ * so "cd ~ && rm -rf *" reads as "rm -rf ~/*".
+ */
+function stepsAsRun(line: string, cwd: string): string[] {
+  const home = os.homedir();
+  const tilde = (p: string) => (p === home || p.startsWith(home + "/") ? "~" + p.slice(home.length) : p);
+  const out: string[] = [];
+  let dir: string | undefined = cwd;
+  for (const step of shellSteps(line)) {
+    const words = step.variants[0].map((w) => {
+      let t = w.text.replace(/^\$\{?HOME\}?(?=\/|$)/i, "~");
+      t = ({ "--recursive": "-r", "--force": "-f" } as Record<string, string>)[t] ?? t;
+      if (dir && /^(\.|\*|\.\/.*|\.\*)$/.test(t)) t = path.join(dir, t);
+      return tilde(t);
+    });
+    out.push(words.join(" "));
+    if (!step.nested && step.program === "cd") dir = cdTarget(step, dir);
+  }
+  return out;
+}
+
 // The command text as the shell will see it: Windows paths with forward slashes, quotes kept,
-// and anything inside quotes looked at too (bash -c "rm -rf /").
+// anything inside quotes looked at too (bash -c "rm -rf /"), and each step as it will run.
 function catastropheIn(toolName: string, input: Record<string, unknown>, cwd: string): string | undefined {
   if (SHELLS.has(toolName)) {
     const line = String(input.command ?? "").replaceAll("\\", "/");
-    const pieces = [line, ...[...line.matchAll(/'([^']*)'|"((?:\/.|[^"])*)"/g)].map((m) => m[1] ?? m[2])];
+    const pieces = [line, ...[...line.matchAll(/'([^']*)'|"((?:\/.|[^"])*)"/g)].map((m) => m[1] ?? m[2]), ...stepsAsRun(String(input.command ?? ""), cwd)];
     for (const c of CATASTROPHES) if (pieces.some((p) => c.test(p, cwd))) return c.what;
   }
   if (WRITES.has(toolName) && typeof input.path === "string") {
