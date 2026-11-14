@@ -402,3 +402,9 @@ test('guard_rules lets the model look up why a call is blocked, without leaking 
   assert.match(await run({command: 'cat .env'}), /built-in protection/);
   assert.doesNotMatch(await run({}), /sekret-key/);
 });
+
+test('every automatic block points the model at guard_rules', async () => {
+  const h = harness(config);
+  for (const [tool, input] of [['bash', {command: 'git push'}], ['bash', {command: 'rm -rf ~'}], ['read', {path: '.env'}], ['write', {path: '.pi/guard.jsonc'}]])
+    assert.match((await h.call(tool, input)).reason, /guard_rules/, `${tool} ${JSON.stringify(input)}`);
+});

@@ -65,6 +65,8 @@ const DIAL_HELP: Record<Dial, string> = {
   "just-do-it": "same as ask-before-anything-leaves (legacy)",
   "trust-the-model": "a model checks each call that would ask, and can allow it",
 };
+/** Added to what the guard tells the model when it stops a call, so a small model knows where to read why. */
+const RULES_HINT = " The guard_rules tool explains the guard's rules and which one applies.";
 const SHELLS = new Set(["bash", "powershell"]);
 const WRITES = new Set(["write", "edit"]);
 const READS = new Set(["read", "grep", "find", "ls"]);
@@ -1038,7 +1040,7 @@ export default function (pi: ExtensionAPI) {
     const secrets = hits.filter((h) => h.level === "secret");
     if (secrets.length) {
       const [first] = secrets;
-      const reason = `guard: ${first.text} is ${first.what}, which DAVE may never read or change (built-in protection). Don't try another way; tell the user what you needed it for.`;
+      const reason = `guard: ${first.text} is ${first.what}, which DAVE may never read or change (built-in protection). Don't try another way; tell the user what you needed it for.${RULES_HINT}`;
       showBlocked(ctx, event.toolName, input, {
         title: "guard · protected", lead: `DAVE tried to use ${first.what}: ${first.text}. That's always blocked.`, blocks: marked(secrets),
         details: [["protected", `${first.what}, on the guard's built-in list; guard.jsonc can't change that`], ...warned, ["told DAVE", reason]],
@@ -1050,7 +1052,7 @@ export default function (pi: ExtensionAPI) {
     if (guarded.length && on && decide(load(ctx.cwd).config, event.toolName, input, ctx.cwd).mode === "never") return undefined;
     if (guarded.length) {
       const [first] = guarded;
-      const reason = `guard: changing ${first.text} (${first.what}) needs the user to type RUN, and they didn't. Don't try another way; tell the user what you wanted to change and why.`;
+      const reason = `guard: changing ${first.text} (${first.what}) needs the user to type RUN, and they didn't. Don't try another way; tell the user what you wanted to change and why.${RULES_HINT}`;
       if (!ctx.hasUI) {
         showBlocked(ctx, event.toolName, input, {
           title: "guard · blocked", lead: `DAVE tried to change ${first.what}: ${first.text}. The guard blocked it.`, blocks: marked(guarded),
@@ -1084,7 +1086,7 @@ export default function (pi: ExtensionAPI) {
     const input = (event.input ?? {}) as Record<string, unknown>;
     const what = catastropheIn(event.toolName, input, ctx.cwd);
     if (!what) return undefined;
-    const reason = `guard: this would ${what}. It's on the guard's catastrophic list, so it doesn't run without the user typing RUN. Don't try another way; explain to the user what you were trying to do.${what === SYSTEM_WRITE ? KEEP_FILES_HERE : ""}`;
+    const reason = `guard: this would ${what}. It's on the guard's catastrophic list, so it doesn't run without the user typing RUN. Don't try another way; explain to the user what you were trying to do.${what === SYSTEM_WRITE ? KEEP_FILES_HERE : ""}${RULES_HINT}`;
     if (!ctx.hasUI) {
       showBlocked(ctx, event.toolName, input, {
         title: "guard · blocked", lead: `This could ${what}. The guard blocked it.`,
@@ -1152,7 +1154,7 @@ export default function (pi: ExtensionAPI) {
     if (mode === "ask" && !ctx.hasUI) mode = "never";
     if (mode === "allow") return undefined;
     if (mode === "never") {
-      const reason = `guard: DAVE may not ${d.why} (${d.source}). Don't try another way; tell the user what you wanted to do so they can decide. The guard_rules tool shows which rule applies and why.`;
+      const reason = `guard: DAVE may not ${d.why} (${d.source}). Don't try another way; tell the user what you wanted to do so they can decide.${RULES_HINT}`;
       const { blocks, details } = explainDecision(config, d, event.toolName, input, ctx.cwd);
       if (d.mode === "ask") details.push(["because", "it needed your approval and no one was here to ask"]);
       details.push(["told DAVE", reason]);
