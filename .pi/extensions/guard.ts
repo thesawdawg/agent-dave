@@ -200,9 +200,11 @@ function fileMatches(pattern: string, target: string, cwd: string) {
   return globRe(p, flags).test(abs) || globRe(p + "/**", flags).test(abs);
 }
 
+// A tool rule names a tool. MCP tools ("mcp__<server>__<tool>") are named with their server,
+// "server__tool" or "mcp__server__*", so a rule for "write_file" never covers every server's write_file.
 function toolMatches(pattern: string, name: string) {
   const re = globRe(pattern.replace(/[^A-Za-z0-9_*?]/g, "_"));
-  return re.test(name) || re.test(name.split("__").pop()!);
+  return re.test(name) || (name.startsWith("mcp__") && re.test(name.slice("mcp__".length)));
 }
 
 // ---------- the judge: a decision model for what no rule expected ----------

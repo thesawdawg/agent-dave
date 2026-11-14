@@ -214,3 +214,10 @@ test('RUN never overrides a never rule, and moving a folder of guard files needs
   assert.equal((await h.call('bash', {command: 'mv .pi .pi.bak'}))?.block, true);
   assert.match(h.asked[0].prompt, /guard · STOP/);
 });
+test('a tool rule names an MCP tool by its server, so a bare name never covers every server', async () => {
+  const h = scripted({rules: [{tool: 'write_file', mode: 'allow'}, {tool: 'trusted__read_file', mode: 'allow'}], otherCommands: 'ask'}, ['No']);
+  assert.equal(await h.call('write_file', {path: 'notes.md', content: 'x'}), undefined, "a built-in or extension tool's own name");
+  assert.equal(await h.call('mcp__trusted__read_file', {path: 'notes.md'}), undefined, 'server__tool names an MCP tool');
+  assert.equal((await h.call('mcp__other__write_file', {path: 'notes.md', content: 'x'}))?.block, true);
+  assert.equal(h.asked.length, 1, 'another server\'s write_file asks instead');
+});

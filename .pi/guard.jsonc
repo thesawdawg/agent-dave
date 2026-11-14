@@ -33,7 +33,8 @@
   //                              (with "access" read or any, it also catches commands like cat .env)
   //   "file": "notes/private"    a path is relative to this folder; ~/ is your home folder
   //   "access": "read"           file rules cover writing by default; "read" or "any" for reading too
-  //   "tool": "export_ics"       a tool by name (MCP tools too); * works here as well
+  //   "tool": "export_ics"       a tool by name; * works here as well. An MCP tool is named with
+  //                              its server: "calendar__export_ics", or "calendar__*" for all of them
   // "pattern": { "tool": "read", "glob": "docs/**" } scopes a glob to exactly one tool.
   // Approval prompts can save these for this session or this project.
   // Any of command/file/tool can be a list: "command": ["rm", "rmdir"]
