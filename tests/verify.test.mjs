@@ -5,9 +5,10 @@ import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {treeFingerprint} from '../.pi/lib/tree-fingerprint.ts';
-import {loadProfile} from '../.pi/lib/checks.ts';
+import {evidenceLine, loadProfile, runCheck} from '../.pi/lib/checks.ts';
 import {loadBoardFile, saveBoardFile} from '../.pi/lib/board-store.ts';
 import {TaskBoard} from '../.pi/lib/board.ts';
+import {boardNote} from '../.pi/lib/board-summary.ts';
 import dave from '../.pi/extensions/dave.ts';
 
 /** A throwaway git repository with one commit. */
@@ -46,13 +47,19 @@ test('the tree fingerprint follows file changes but not DAVE\'s own .dave notes'
   assert.equal(await treeFingerprint(mkdtempSync(path.join(tmpdir(), 'dave-nogit-'))), '');
 });
 
-test('a bad check profile is reported, a good one loads', () => {
+test('a bad check profile is reported, a good one loads', async () => {
   const cwd = mkdtempSync(path.join(tmpdir(), 'dave-profile-'));
   mkdirSync(path.join(cwd, '.pi'));
   writeFileSync(path.join(cwd, '.pi/checks.json'), JSON.stringify({verify: [{name: 'x', argv: 'python3 -m unittest'}]}));
   assert.match(loadProfile(cwd).problem, /argv/);
   writeFileSync(path.join(cwd, '.pi/checks.json'), JSON.stringify({verify: [{name: 'x', argv: ['node', '-e', '0']}]}));
   assert.equal(loadProfile(cwd).profile.verify[0].argv[0], 'node');
+  writeFileSync(path.join(cwd, '.pi/checks.json'), JSON.stringify({verify: [{name: 'x', argv: ['node', '-e', '0'], summary: '('}]}));
+  assert.match(loadProfile(cwd).problem, /summary/);
+  // A summary pattern picks the useful lines instead of the last line of output.
+  const check = {name: 'x', argv: ['node', '-e', "console.log('ℹ tests 3'); console.log('ℹ pass 3'); console.log('ℹ duration_ms 12.5')"], summary: '^ℹ (tests|pass) '};
+  const result = await runCheck(cwd, check, 10000);
+  assert.match(evidenceLine(result), /exit 0 in [\d.]+s; ℹ tests 3; ℹ pass 3$/);
 });
 
 /** dave.ts on a mock pi, with the handlers the tests need. */
@@ -73,7 +80,7 @@ test('a new session picks up the saved task; moving around the session tree does
   const board = new TaskBoard();
   board.apply('start', 'Fix parser');
   saveBoardFile(cwd, board.state);
-  assert.equal(loadBoardFile(cwd).task, 'Fix parser');
+  assert.equal(loadBoardFile(cwd).state.task, 'Fix parser');
   const fresh = session(cwd);
   await fresh.handlers.session_start({}, fresh.ctx);
   assert.match(fresh.said.at(-1), /resumed from \.dave\/task\.json: Fix parser/);
@@ -88,21 +95,46 @@ test('dave_check records what it ran, blocks done while failing, and the stop ga
   const profile = (code) => writeFileSync(path.join(cwd, '.pi/checks.json'), JSON.stringify({verify: [{name: 'tests', argv: ['node', '-e', `console.log('ran'); process.exit(${code})`]}]}));
   const s = session(cwd);
   await s.run('start Fix parser');
+  const prompt = () => s.handlers.before_agent_start({messageType: 'user', systemPrompt: ''}, s.ctx);
+  await prompt();
   writeFileSync(path.join(cwd, 'a.txt'), 'changed\n');
 
-  // Changed files and no evidence: the stop gate asks for a check, once per prompt.
+  // Files changed in this prompt and no evidence: the stop gate asks for a check, once per prompt.
   const first = await s.handlers.agent_before_settle({entries: []}, s.ctx);
   assert.equal(first.continue, true);
+  assert.match(first.entries[0].content, /one line/);
   assert.equal(await s.handlers.agent_before_settle({entries: []}, s.ctx), undefined);
+
+  // A later prompt that changes nothing is not nagged about the old change, and neither is a rule the guard saves.
+  await prompt();
+  assert.equal(await s.handlers.agent_before_settle({entries: []}, s.ctx), undefined);
+  writeFileSync(path.join(cwd, '.pi/guard.jsonc'), '{ "rules": [] }');
+  assert.equal(await s.handlers.agent_before_settle({entries: []}, s.ctx), undefined);
+  writeFileSync(path.join(cwd, 'a.txt'), 'changed again\n');
+  assert.equal((await s.handlers.agent_before_settle({entries: []}, s.ctx)).continue, true);
 
   profile(1);
   const failing = await s.tools.dave_check.execute('1', {}, undefined, undefined, s.ctx);
   assert.match(failing.content[0].text, /FAIL .*exit 1/s);
+  assert.match(failing.content[0].text, /Board now: The last dave_check failed/);
   await s.run('done');
   assert.match(s.said.at(-1), /last check failed/);
 
   profile(0);
-  await s.tools.dave_check.execute('2', {}, undefined, undefined, s.ctx);
+  const passing = await s.tools.dave_check.execute('2', {}, undefined, undefined, s.ctx);
+  assert.match(passing.content[0].text, /Board now: Evidence is recorded and fresh/);
   await s.run('done');
   assert.equal(s.entries.filter(e => e.customType === 'dave-board').at(-1).data.task, '');
+});
+
+test('the board note tells the model what the state means, how old it is, and not to read needsReview as a code review', () => {
+  const board = new TaskBoard();
+  board.apply('start', 'testing');
+  board.apply('queue', 'Rename the android extension');
+  board.restore([structuredClone(board.state)]); // a resume sets needsReview
+  const note = boardNote(board.state, '2026-11-14T10:00:00Z', Date.parse('2026-11-14T13:00:00Z'));
+  assert.match(note, /Active task: "testing" \(last saved 3 h ago\)/);
+  assert.match(note, /Evidence is stale: the session was resumed.*not a request for a code review/);
+  assert.match(note, /Queue \(1\): "Rename the android extension"/);
+  assert.match(note, /Raw state: \{"task":"testing"/);
 });

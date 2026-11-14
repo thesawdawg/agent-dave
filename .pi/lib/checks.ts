@@ -2,8 +2,12 @@
  * The project's check profile: which commands prove a change works, in `.pi/checks.json`.
  *
  *   { "afterEdit": [ {"name": "syntax", "argv": ["python3", "-m", "compileall", "-q", "pkg"]} ],
- *     "verify":    [ {"name": "unit tests", "argv": ["python3", "-m", "unittest", "discover", "-s", "tests"]} ],
+ *     "verify":    [ {"name": "unit tests", "argv": ["python3", "-m", "unittest", "discover", "-s", "tests"],
+ *                     "summary": "^(Ran |OK|FAILED)"} ],
  *     "timeoutSeconds": 120, "stopGate": true }
+ *
+ * "summary" is an optional regular expression: the output lines it matches become the end of the evidence line
+ * ("Ran 4 tests in 0.001s; OK"), instead of whatever the last line of output happens to be.
  *
  * Commands are argv arrays run directly, with no shell, so nothing in them can chain or redirect.
  * The file is on the guard's protected list: changing it needs the user to type RUN, so the model can
@@ -15,10 +19,10 @@ import path from 'node:path';
 
 export const PROFILE_FILE = '.pi/checks.json';
 
-export type Check = {name: string; argv: string[]};
+export type Check = {name: string; argv: string[]; summary?: string};
 export type Profile = {afterEdit: Check[]; verify: Check[]; timeoutMs: number; stopGate: boolean};
 export type ProfileResult = {profile?: Profile; problem?: string};
-export type CheckResult = {name: string; command: string; code: number | null; timedOut: boolean; seconds: number; output: string};
+export type CheckResult = {name: string; command: string; code: number | null; timedOut: boolean; seconds: number; output: string; summary: string};
 
 const MAX_CHECKS = 10;
 const MAX_ARGV = 50;
@@ -32,13 +36,17 @@ function parseChecks(raw: unknown, where: string): Check[] {
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > MAX_CHECKS) throw new Error(`"${where}" should be a list of at most ${MAX_CHECKS} checks`);
   return raw.map((item: unknown, i: number) => {
-    const entry = item as {name?: unknown; argv?: unknown} | null;
+    const entry = item as {name?: unknown; argv?: unknown; summary?: unknown} | null;
     const argv = entry?.argv;
     if (typeof entry?.name !== 'string' || !entry.name.trim()) throw new Error(`"${where}" item ${i + 1} needs a "name"`);
     if (!Array.isArray(argv) || !argv.length || argv.length > MAX_ARGV || !argv.every(a => typeof a === 'string' && a.length > 0)) {
       throw new Error(`"${where}" item ${i + 1} ("${entry.name}") needs "argv" as a list of non-empty strings`);
     }
-    return {name: entry.name.trim(), argv: argv as string[]};
+    if (entry.summary !== undefined) {
+      try { new RegExp(String(entry.summary)); } catch { throw new Error(`"${where}" item ${i + 1} ("${entry.name}") has a "summary" that is not a valid regular expression`); }
+      if (typeof entry.summary !== 'string') throw new Error(`"${where}" item ${i + 1} ("${entry.name}") needs "summary" as a string`);
+    }
+    return {name: entry.name.trim(), argv: argv as string[], ...(entry.summary ? {summary: entry.summary} : {})};
   });
 }
 
@@ -76,6 +84,7 @@ export function runCheck(cwd: string, check: Check, timeoutMs: number, signal?: 
       const done = (code: number | null, timedOut: boolean, text: string): void => resolve({
         name: check.name, command, code, timedOut, seconds: (Date.now() - started) / 1000,
         output: text.length > OUTPUT_KEEP ? `...${text.slice(-OUTPUT_KEEP)}` : text,
+        summary: summaryOf(text, check.summary),
       });
       if (!failure) return done(0, false, output);
       if (failure.code === 'ENOENT') return done(null, false, `Command not found: ${check.argv[0]}`);
@@ -85,11 +94,18 @@ export function runCheck(cwd: string, check: Check, timeoutMs: number, signal?: 
   });
 }
 
-/** One line for the board: what ran, how it ended, and the last line of its output. */
+/** The output lines a check's "summary" pattern matches, joined; '' when it has no pattern or nothing matches. */
+function summaryOf(text: string, pattern: string | undefined): string {
+  if (!pattern) return '';
+  const wanted = new RegExp(pattern);
+  return text.split('\n').map(l => l.trim()).filter(l => l && wanted.test(l)).join('; ').slice(0, 200);
+}
+
+/** One line for the board: what ran, how it ended, and the summary lines (or, without any, the last line of output). */
 export function evidenceLine(result: CheckResult): string {
   const how = result.timedOut ? 'timed out' : result.code === null ? 'did not run' : `exit ${result.code}`;
-  const last = result.output.split('\n').map(l => l.trim()).filter(Boolean).at(-1) ?? '';
-  return `${result.command} -> ${how} in ${result.seconds.toFixed(1)}s${last ? `; ${last.slice(0, 160)}` : ''}`;
+  const last = result.summary || (result.output.split('\n').map(l => l.trim()).filter(Boolean).at(-1) ?? '').slice(0, 160);
+  return `${result.command} -> ${how} in ${result.seconds.toFixed(1)}s${last ? `; ${last}` : ''}`;
 }
 
 /** True when the check ran and exited zero. */

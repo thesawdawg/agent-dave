@@ -1,6 +1,6 @@
 {
   "verify": [
-    { "name": "node tests", "argv": ["node", "--test", "tests/*.test.mjs"] }
+    { "name": "node tests", "argv": ["node", "--test", "tests/*.test.mjs"], "summary": "^ℹ (tests|pass|fail) " }
   ],
   "timeoutSeconds": 120,
   "stopGate": true

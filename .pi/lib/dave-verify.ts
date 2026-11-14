@@ -5,13 +5,15 @@
  *    result as board evidence, stamped with the working-tree fingerprint. DAVE ran it; the model did not just say so.
  *  - After an edit or write, the profile's "afterEdit" commands run, and a failure is appended to the tool
  *    result so the model sees it at once. A pass adds nothing, to keep the context small.
- *  - Stop gate: when the model is about to stop with a task active, files changed since the task began, and the
- *    evidence is missing, stale or failing, it is told once per prompt and gets one more turn.
+ *  - Stop gate: when the model is about to stop with a task active, files changed *during this prompt*, and the
+ *    evidence is missing, stale or failing, it is told once per prompt and gets one more turn. A prompt that
+ *    changed nothing (a question about an old task) is never nagged.
  */
 import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-agent';
 import type {TSchema} from 'typebox';
 import type {TaskBoard} from './board.ts';
 import {evidenceLine, loadProfile, passed, runCheck, type CheckResult, type Profile} from './checks.ts';
+import {evidenceStatus} from './board-summary.ts';
 import {treeFingerprint} from './tree-fingerprint.ts';
 
 /** Tools whose successful result means files may have changed. */
@@ -23,8 +25,8 @@ export type RecordAction = (action: string, value: string, ctx: ExtensionContext
 export type Verification = {
   /** Run the verify checks and record evidence. Throws a plain sentence when it cannot. */
   runVerify: (ctx: ExtensionContext, signal?: AbortSignal) => Promise<string>;
-  /** Call at the start of every user prompt so the stop gate can speak once for it. */
-  newPrompt: () => void;
+  /** Call at the start of every user prompt: remembers the files as they are, so the stop gate judges this prompt only. */
+  newPrompt: (ctx: ExtensionContext) => Promise<void>;
 };
 
 /** A check result as the model should read it: the line, plus output when it did not pass. */
@@ -43,6 +45,8 @@ function requireProfile(ctx: ExtensionContext): Profile {
 
 export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record: RecordAction): Verification {
   let nudged = false;
+  /** Fingerprint of the files when the current prompt began ('' = unknown or no task then). */
+  let runStartTree = '';
   let queue: Promise<unknown> = Promise.resolve();
 
   const runVerify = async (ctx: ExtensionContext, signal?: AbortSignal): Promise<string> => {
@@ -59,6 +63,8 @@ export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record:
       lines.push(describe(result));
     }
     lines.push(failures ? `${failures} of ${profile.verify.length} checks failed. Fix the problem, then run dave_check again.` : `All ${profile.verify.length} checks passed. Evidence recorded.`);
+    // The prompt's copy of the board is from the start of this prompt; say what it is now.
+    lines.push(`Board now: ${evidenceStatus(board.state)}`);
     return lines.join('\n\n');
   };
 
@@ -95,15 +101,19 @@ export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record:
     const {profile} = loadProfile(ctx.cwd);
     if (profile && !profile.stopGate) return undefined;
     const tree = await treeFingerprint(ctx.cwd);
-    if (!tree || tree === s.startTree) return undefined; // unknown, or nothing changed since the task began
-    const stale = tree !== s.evidenceTree || s.needsReview;
+    // Judge this prompt only. A task started inside it has no earlier baseline, so use the task's own.
+    if (!tree || tree === (runStartTree || s.startTree)) return undefined;
+    const stale = tree !== s.evidenceTree;
     if (!stale && !s.checksFailing) return undefined;
     nudged = true;
     const content = s.checksFailing && !stale
       ? 'DAVE stop gate: the last check failed. Fix it and run dave_check again before you report this task as done.'
-      : 'DAVE stop gate: files changed since the last recorded evidence (or none is recorded). Run dave_check, or the relevant checks, and record the result with dave_task evidence before you report this task as done. If nothing needs checking, say why.';
+      : 'DAVE stop gate: files changed since the last recorded evidence (or none is recorded). Run dave_check, or the relevant checks, and record the result with dave_task evidence before you report this task as done. If nothing needs checking, say why. Reply in one line; do not repeat your earlier answer.';
     return {entries: [...(event.entries ?? []), {type: 'custom_message' as const, customType: 'dave-stop-gate', content, display: true}], continue: true};
   });
 
-  return {runVerify, newPrompt: () => { nudged = false; }};
+  return {runVerify, newPrompt: async (ctx) => {
+    nudged = false;
+    runStartTree = board.state.task && ctx.cwd ? await treeFingerprint(ctx.cwd) : '';
+  }};
 }

@@ -25,14 +25,15 @@ export function saveBoardFile(cwd: string, state: BoardState, now: Date = new Da
   renameSync(temp, file);
 }
 
-/** The saved state, or undefined when there is no usable file. Never throws. */
-export function loadBoardFile(cwd: string): unknown {
+/** The saved state and when it was saved, or undefined when there is no usable file. Never throws. */
+export function loadBoardFile(cwd: string): {state: unknown; savedAt: string} | undefined {
   try {
     const file = path.join(cwd, BOARD_FILE);
     if (statSync(file).size > MAX_BYTES) return undefined;
     const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
     if (!parsed || typeof parsed !== 'object' || (parsed as {version?: unknown}).version !== 1) return undefined;
-    return (parsed as {state?: unknown}).state;
+    const {state, savedAt} = parsed as {state?: unknown; savedAt?: unknown};
+    return state === undefined ? undefined : {state, savedAt: typeof savedAt === 'string' ? savedAt : ''};
   } catch {
     return undefined;
   }

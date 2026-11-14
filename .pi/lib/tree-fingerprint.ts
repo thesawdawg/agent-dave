@@ -4,8 +4,9 @@
  *
  * It is git's own tree hash of the folder's contents: tracked files as they are on disk now, plus untracked
  * files that are not git-ignored. Because it hashes content, not "changes since HEAD", committing the same
- * files does not change it. `.dave/` is left out: DAVE writes its own notes and board there, and those
- * must not invalidate a test run.
+ * files does not change it. `.dave/` and `.pi/guard.jsonc` are left out:
+ * DAVE writes its notes and board there, and every "Always allow" answer adds a rule to the second, so
+ * neither says anything about whether the code still passes its checks.
  *
  * It is built in a temporary index and a temporary object store (the real objects are only read, through
  * git's alternates), so computing it writes nothing into the repository's `.git`.
@@ -19,7 +20,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 
 const GIT_TIMEOUT_MS = 30000;
-const EXCLUDE_DAVE = ':(exclude).dave';
+/** Files DAVE's own tooling writes while it works; they never make evidence stale. */
+const OWN_FILES = ['.dave', '.pi/guard.jsonc'];
 
 /** Run git with extra environment and return trimmed stdout, or undefined when it fails for any reason. */
 function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}): Promise<string | undefined> {
@@ -47,8 +49,8 @@ export async function treeFingerprint(cwd: string): Promise<string> {
     mkdirSync(env.GIT_OBJECT_DIRECTORY); // git refuses to find the repository if this folder is missing
     // Start from the real index so unchanged files are recognized by their stat data and not re-read.
     try { copyFileSync(path.resolve(cwd, indexPath), env.GIT_INDEX_FILE); } catch { /* no index yet: start empty */ }
-    await git(cwd, ['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--', '.dave'], env);
-    if ((await git(cwd, ['add', '-A', '--', '.', EXCLUDE_DAVE], env)) === undefined) return '';
+    await git(cwd, ['rm', '-r', '--cached', '-q', '--ignore-unmatch', '--', ...OWN_FILES], env);
+    if ((await git(cwd, ['add', '-A', '--', '.', ...OWN_FILES.map(f => `:(exclude)${f}`)], env)) === undefined) return '';
     const tree = await git(cwd, ['write-tree'], env);
     return tree && /^[0-9a-f]{40,64}$/.test(tree) ? tree.slice(0, 12) : '';
   } finally {
