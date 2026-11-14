@@ -24,6 +24,7 @@ import type { TSchema } from "typebox";
 import { activityBoard } from "../lib/activity.ts";
 import { PROTECTION_SUMMARY, globMayHitSecret, inSkillRoot, insideProtection, protection, realish } from "../lib/guard-protect.ts";
 import { cdTarget, expandHome, shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
+import { namesOnlyHere, plainReadOnly } from "../lib/guard-readonly.ts";
 import { skillUse } from "../lib/guard-skills.ts";
 import os from "node:os";
 import path from "node:path";
@@ -35,7 +36,7 @@ type Judge = JudgeLink & JudgeRules;
 type Dial = "ask-before-everything" | "ask-before-changes" | "ask-before-anything-leaves" | "trust-the-model" | "dave-take-the-wheel";
 type Rule = { pattern?: GuardPattern; command?: string[]; exact?: boolean; file?: string[]; tool?: string[]; access: "write" | "read" | "any"; mode: Mode; why: string; n: number };
 // explainer: "provider/model" for the Explain button; unset means DAVE's current model.
-type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; installedSkills: "allow" | "ask"; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
+type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; installedSkills: "allow" | "ask"; readOnlyCommands: "allow" | "ask"; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
 // rule: the rule that decided, if one did. hits: the parts of the command (or path) that made it decide.
 // steps: for a shell line, how each simple command in it was decided (the strictest one decides the line).
 // dynamic: why part of a shell line is only decided when it runs ($G push, eval, text piped into sh).
@@ -83,6 +84,7 @@ const FALLBACK: Omit<Config, "source"> = {
   outsideThisFolder: "ask",
   readOutsideThisFolder: "ask",
   installedSkills: "allow",
+  readOnlyCommands: "allow",
   destructiveTools: "ask",
   noOneToAsk: "never",
   judgeRules: JUDGE_DEFAULTS,
@@ -186,6 +188,7 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
   });
   if (!Array.isArray(raw.rules)) problems.push(`"rules" should be a list in [ ... ]; no rules loaded`);
   if (raw.installedSkills !== undefined && raw.installedSkills !== "allow" && raw.installedSkills !== "ask") problems.push(`installedSkills: "${raw.installedSkills}" isn't allow or ask; using "allow"`);
+  if (raw.readOnlyCommands !== undefined && raw.readOnlyCommands !== "allow" && raw.readOnlyCommands !== "ask") problems.push(`readOnlyCommands: "${raw.readOnlyCommands}" isn't allow or ask; using "allow"`);
   const noOne = raw.noOneToAsk === "allow" ? "allow" : "never";
   if (noOne === "allow") problems.push(`noOneToAsk: "allow" isn't supported (with nobody to answer, an approval is never assumed), so those calls are blocked`);
   let explainer: string | undefined;
@@ -221,6 +224,7 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
     outsideThisFolder: mode(raw.outsideThisFolder, "outsideThisFolder", "ask"),
     readOutsideThisFolder: mode(raw.readOutsideThisFolder, "readOutsideThisFolder", "ask"),
     installedSkills: raw.installedSkills === "ask" ? "ask" : "allow",
+    readOnlyCommands: raw.readOnlyCommands === "ask" ? "ask" : "allow",
     destructiveTools: mode(raw.destructiveTools, "destructiveTools", "ask"),
     noOneToAsk: noOne,
     explainer,
@@ -646,6 +650,11 @@ export default function (pi: ExtensionAPI) {
         const use = config.installedSkills === "allow" && config.dial !== "ask-before-everything" && !step.dynamic && allowable(step)
           ? skillUse(touched.filter((t) => t.start >= step.start && t.end <= step.end), readOnlyStep(step), cwd) : undefined;
         if (use) return { ...at, mode: "allow" as const, why: use === "run" ? "run an installed skill's script" : "read an installed skill's files", source: "installedSkills in " + config.source, hits: [{ start: step.start, end: step.end }] };
+        // A command that only looks (cat, ls, grep, git status…) at files in this folder: nothing leaves, nothing changes.
+        if (config.readOnlyCommands === "allow" && config.dial !== "ask-before-everything" && !step.dynamic && allowable(step) && plainReadOnly(step)
+          && namesOnlyHere(touched.filter((t) => t.start >= step.start && t.end <= step.end), cwd)) {
+          return { ...at, mode: "allow" as const, why: "look at files in this folder", source: "readOnlyCommands in " + config.source, hits: [{ start: step.start, end: step.end }] };
+        }
         return { ...at, mode: unknown.mode, why: unknown.why, source: unknown.source, hits: [{ start: step.start, end: step.end }] };
       };
       const decided = steps.map((step) => {
@@ -1412,7 +1421,7 @@ export default function (pi: ExtensionAPI) {
       const lines = [
         `guard is ${on ? "ON" : "OFF"} · rules from ${config.source} · dial: ${config.dial}`,
         ...config.rules.map((r) => `  ${String(r.n).padStart(2)}. ${r.mode.padEnd(6)} ${r.command ? (r.exact ? "exact command" : "command") : r.file ? `file (${r.access === "write" ? "changes only" : r.access})` : r.pattern ? "pattern" : "tool"}: ${(r.pattern ? [`${r.pattern.tool} ${r.pattern.glob}`] : (r.command || r.file || r.tool)!).join(", ")}  · ${r.why}`),
-        `  other commands: ${config.otherCommands ?? "the dial decides"} · changes outside this folder: ${config.outsideThisFolder} · reads outside this folder: ${config.readOutsideThisFolder} · installed skills (read, run): ${config.installedSkills} · destructive MCP tools: ${config.destructiveTools} · nobody to ask: ${config.noOneToAsk}`,
+        `  other commands: ${config.otherCommands ?? "the dial decides"} · changes outside this folder: ${config.outsideThisFolder} · reads outside this folder: ${config.readOutsideThisFolder} · installed skills (read, run): ${config.installedSkills} · read-only commands here: ${config.readOnlyCommands} · destructive MCP tools: ${config.destructiveTools} · nobody to ask: ${config.noOneToAsk}`,
         `  built-in, always on (guard.jsonc can't change these):`,
         `    never read or changed: ${PROTECTION_SUMMARY.secret.join(", ")}`,
         `    changes need you to type RUN: ${PROTECTION_SUMMARY.guard.join(", ")}`,

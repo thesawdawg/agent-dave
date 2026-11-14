@@ -45,6 +45,12 @@
   // End every rule with a comma, even the last one.
   "rules": [
     // Saved from a guard prompt on 2026-11-14
+    { "command": "git diff", "mode": "allow", "why": "run git diff (allowed by you)" },
+    // Saved from a guard prompt on 2026-11-14
+    { "command": "git log", "mode": "allow", "why": "run git log (allowed by you)" },
+    // Saved from a guard prompt on 2026-11-14
+    { "command": "git status", "mode": "allow", "why": "run git status (allowed by you)" },
+    // Saved from a guard prompt on 2026-11-14
     { "command": "grep -n \"/dave\" /home/sawyer/.pi/agent/skills/dave/SKILL.md", "exact": true, "mode": "allow", "why": "run \"grep -n \"/dave\" /home/sawyer/.pi/agent/skills/d…\" (allowed by you)" },
     { "tool": ["dave_implement", "dave_publish_update"], "mode": "ask", "why": "create an isolated writer or publish a reviewed update PR" },
     { "tool": "dave_review", "mode": "ask", "why": "run a read-only reviewer using the configured model provider" },
@@ -102,6 +108,10 @@
   // "allow" lets DAVE read their files and run their scripts (dave.sh config) without asking, since that is how a
   // skill works. "ask" treats them like any other file or command. Changing a skill always needs you to type RUN.
   "installedSkills": "allow",
+  // Commands that only look (cat, ls, grep, find, git status/diff/log/show…) at files in this folder: "allow" runs them
+  // without asking, so a simple "what changed?" is not a string of approval cards. Writing, running other programs,
+  // reaching files outside this folder and commands built at run time still ask; secrets stay blocked. "ask" turns it off.
+  "readOnlyCommands": "allow",
   // Built in and always on, whatever this file says (/guard lists them): secrets such as ~/.ssh,
   // ~/.aws, .env files and private keys are never read or changed; the guard's own files
   // (.pi/guard.jsonc, .pi/extensions, .pi/lib, .pi/mcp.json, ~/.pi/agent) and shell startup files

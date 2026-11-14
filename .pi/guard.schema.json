@@ -166,6 +166,15 @@
       "default": "allow",
       "description": "Your installed skills (~/.pi/agent/skills and ~/.agents/skills): \"allow\" lets DAVE read their files and run their scripts without asking; \"ask\" treats them like any other file or command. Changing a skill always needs you to type RUN, whatever this says."
     },
+    "readOnlyCommands": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "ask"
+      ],
+      "default": "allow",
+      "description": "Commands that only look (cat, ls, grep, find, git status/diff/log/show\u2026) at files in this folder: \"allow\" runs them without asking, \"ask\" treats them like any other command. Anything that names a real file outside this folder, any flag that writes or runs a program, and commands built at run time still ask. Secrets stay blocked either way."
+    },
     "destructiveTools": {
       "$ref": "#/definitions/mode",
       "description": "MCP tools whose server marks them as destructive."

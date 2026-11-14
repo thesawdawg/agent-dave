@@ -53,6 +53,8 @@
   // Installed skills (~/.pi/agent/skills, ~/.agents/skills): read them and run their scripts without asking.
   // Changing one always needs RUN. "ask" turns this off.
   "installedSkills": "allow",
+  // Commands that only look at files in this folder (cat, ls, grep, git status/diff/log…) run without asking. "ask" turns it off.
+  "readOnlyCommands": "allow",
   "destructiveTools": "ask",
   "noOneToAsk": "never",
 
