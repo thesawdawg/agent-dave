@@ -28,7 +28,7 @@ const SECRET_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
 /** Example files that are meant to be read and shared. */
 const NOT_SECRET = /^\.env\.(example|sample|template|defaults|dist)$/;
 /** The guard's own files and the agent's config, in the project. */
-const GUARD_PROJECT = [".pi/guard.jsonc", ".pi/guard.schema.json", ".pi/extensions", ".pi/lib", ".pi/mcp.json", ".pi/settings.json", ".pi/agents"];
+const GUARD_PROJECT = [".pi/guard.jsonc", ".pi/guard.schema.json", ".pi/extensions", ".pi/lib", ".pi/mcp.json", ".pi/settings.json", ".pi/agents", ".pi/checks.json"];
 /** pi's own settings and extensions, and shell startup files, which run code in every new shell. */
 const GUARD_HOME = [".pi/agent", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".config/fish/config.fish"];
 /** Files that steer agents or run code for you. */

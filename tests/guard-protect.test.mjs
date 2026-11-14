@@ -17,7 +17,7 @@ test('secrets are protected wherever they are, by name or by place', () => {
 });
 
 test("the guard's own files and agent config need RUN; instructions and CI ask", () => {
-  for (const p of ['.pi/guard.jsonc', '.pi/guard.schema.json', '.pi/extensions/guard.ts', '.pi/lib/x.ts', '.pi/mcp.json', '.pi/settings.json', '~/.pi/agent/settings.json', '~/.bashrc'])
+  for (const p of ['.pi/guard.jsonc', '.pi/guard.schema.json', '.pi/extensions/guard.ts', '.pi/lib/x.ts', '.pi/mcp.json', '.pi/settings.json', '.pi/checks.json', '~/.pi/agent/settings.json', '~/.bashrc'])
     assert.equal(level(p), 'guard', p);
   for (const p of ['AGENTS.md', '.vscode/tasks.json', '.envrc', '.github/workflows/ci.yml']) assert.equal(level(p), 'sensitive', p);
 });

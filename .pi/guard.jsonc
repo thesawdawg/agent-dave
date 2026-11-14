@@ -47,6 +47,9 @@
     { "tool": ["dave_implement", "dave_publish_update"], "mode": "ask", "why": "create an isolated writer or publish a reviewed update PR" },
     { "tool": "dave_review", "mode": "ask", "why": "run a read-only reviewer using the configured model provider" },
     { "tool": "dave_task", "mode": "allow", "why": "maintain local task records" },
+    // The commands in .pi/checks.json only. That file is protected (changing it needs RUN), so DAVE can run the checks you
+    // reviewed but cannot change what they are.
+    { "tool": "dave_check", "mode": "allow", "why": "run the project's reviewed checks from .pi/checks.json" },
     // DAVE's Android file tools (.pi/extensions/android.ts) check their own reach: Termux home plus
     // the folder you mounted, never .env, .git, .ssh or DAVE's own settings. So only delete asks.
     { "tool": ["list_dir", "read_file", "search_files", "file_info", "write_file", "edit_file", "move_path"], "mode": "allow", "why": "use DAVE's Android file tools in Termux home or the mounted folder" },
