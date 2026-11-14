@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, mkdirSync, symlinkSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import path from 'node:path';
 import guard from '../.pi/extensions/guard.ts';
@@ -371,4 +371,22 @@ test('trust-the-model: the model answers where the guard would ask, and never ov
   answer = 'allow';
   assert.equal((await h.call('bash', {command: 'rm -rf ~'})).block, true, 'the last look still stops a catastrophe the model allowed');
   assert.equal((await h.call('read', {path: '.env'})).block, true, 'built-in protection still blocks secrets');
+});
+
+test('Turn the dial changes the dial for the session and decides the pending call again', async () => {
+  const cfg = {dial: 'ask-before-anything-leaves', rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'never'};
+  const h = scripted(cfg, ['Turn the dial…', 'trust-the-model', 'This session']);
+  h.ctx.model = {provider: 'fake', id: 'm'};
+  h.ctx.modelRegistry = {find: () => undefined, complete: async () => ({stopReason: 'stop', content: [{type: 'text', text: 'VERDICT: allow\nWHY: fine'}]})};
+  assert.ok(h.asked.length === 0);
+  assert.equal(await h.call('bash', {command: 'rm a.md'}), undefined, 'the new dial answers the call that was waiting');
+  assert.equal(h.asked.length, 3, 'approval, pick a dial, pick how long');
+  assert.ok(h.asked[0].labels.includes('Turn the dial…'));
+  assert.equal(await h.call('bash', {command: 'rm b.md'}), undefined, 'and later calls');
+  assert.equal(h.asked.length, 3, 'no more questions');
+  const said = [];
+  h.ctx.ui.notify = (s) => said.push(s);
+  await h.commands.guard.handler('dial ask-before-everything save', h.ctx);
+  assert.match(readFileSync(path.join(h.ctx.cwd, '.pi/guard.jsonc'), 'utf8'), /"dial": "ask-before-everything"/, 'saved in guard.jsonc');
+  assert.match(said.at(-1), /saved/);
 });

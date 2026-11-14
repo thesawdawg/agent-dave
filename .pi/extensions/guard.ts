@@ -56,6 +56,14 @@ const KEEP_ALIVE_MIN = 30;
 const WARM_UP_MS = 5 * 60_000;
 const MODES = ["allow", "ask", "never", "check"];
 const DIALS = ["ask-before-everything", "ask-before-changes", "ask-before-anything-leaves", "just-do-it", "trust-the-model"];
+/** What each dial does, in a few words, for the "Turn the dial" card. */
+const DIAL_HELP: Record<Dial, string> = {
+  "ask-before-everything": "ask before every tool call, even reading a file",
+  "ask-before-changes": "ask before commands, file edits and MCP tools that aren't read-only",
+  "ask-before-anything-leaves": "only your rules and settings decide (recommended)",
+  "just-do-it": "same as ask-before-anything-leaves (legacy)",
+  "trust-the-model": "a model checks each call that would ask, and can allow it",
+};
 const SHELLS = new Set(["bash", "powershell"]);
 const WRITES = new Set(["write", "edit"]);
 const READS = new Set(["read", "grep", "find", "ls"]);
@@ -468,6 +476,15 @@ async function decisionModels(url: string, apiKey: string): Promise<string[]> {
 }
 
 // Switch "otherCommands" in guard.jsonc, keeping its comments.
+// Switch "dial" in guard.jsonc, keeping its comments.
+function setDial(file: string, dial: Dial) {
+  let text = readFileSync(file, "utf8");
+  const line = /^([ \t]*)"dial"[ \t]*:[ \t]*"[a-z-]*"/m;
+  if (line.test(text)) text = text.replace(line, (_m, indent) => `${indent}"dial": "${dial}"`);
+  else text = text.replace(/\{/, `{\n  "dial": "${dial}",`);
+  writeFileSync(file, text);
+}
+
 function setOtherCommands(file: string, value: Mode | undefined) {
   let text = readFileSync(file, "utf8");
   const line = /^([ \t]*)(\/\/[ \t]*)?"otherCommands"[ \t]*:[ \t]*"[a-z]*"[ \t]*,?/m;
@@ -497,6 +514,8 @@ export default function (pi: ExtensionAPI) {
   const allowed = new Set<string>(); // "Yes, for the rest of this session" answers
   const verdicts = new Map<string, { mode: Mode; detail: string }>(); // judge answers, per command, this session
   let cache: { file: string; mtime: string; judgeMtime: string; config: Config; problems: string[]; told: boolean } | undefined;
+  // "Turn the dial" for this session only: it wins over guard.jsonc until the next session. Ignored while the file is broken.
+  let dialOverride: Dial | undefined;
 
   function load(cwd: string, ctx?: any): { config: Config; problems: string[] } {
     const file = path.join(cwd, CONFIG);
@@ -525,7 +544,7 @@ export default function (pi: ExtensionAPI) {
       cache.told = true;
       ctx.ui.notify("guard: " + cache.problems.join("\n  "), "warning");
     }
-    return cache;
+    return dialOverride && cache.config.source === CONFIG ? { config: { ...cache.config, dial: dialOverride }, problems: cache.problems } : cache;
   }
 
   // Which rule or setting decides this tool call.
@@ -813,6 +832,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", async (_event, ctx) => {
     on = true;
+    dialOverride = undefined;
     lastBlocked = undefined;
     allowed.clear();
     sessionPatterns.length = 0;
@@ -1044,6 +1064,44 @@ export default function (pi: ExtensionAPI) {
     return ok ? undefined : { block: true, reason };
   }
 
+  const TURN_DIAL = "Turn the dial…";
+  /**
+   * The "Turn the dial" follow-up: pick a setting, then keep it for this session or save it in guard.jsonc.
+   * Says plainly when the dial won't change this particular question (a rule or setting asked it).
+   * @returns "changed" once it applies, "back" to return to the approval, undefined when Esc closed it.
+   */
+  async function turnDial(ctx: any, config: Config, d: Decision, explain?: ExplainButton): Promise<"changed" | "back" | undefined> {
+    const byDial = d.source.startsWith("dial ");
+    const others = DIALS.filter((x) => x !== config.dial) as Dial[];
+    const picked = await askCard(ctx, approval({
+      lead: `Turn the dial. It's on ${config.dial} now.`,
+      blocks: [],
+      details: [["this question", `asked by ${d.source.split(";")[0]}`], ...others.map((x): [string, string] => [x, DIAL_HELP[x]])],
+      note: byDial
+        ? "A looser dial asks less. Your never rules, the built-in protection and the last look don't change."
+        : "A rule or setting asked this one, so only trust-the-model changes it; the other dials only change calls no rule covers. Your never rules, the built-in protection and the last look don't change.",
+      options: [...others.map((x) => ({ label: x, kind: "more" as const })), BACK],
+    }), { explain });
+    if (!picked) return undefined;
+    if (picked === "Back") return "back";
+    const dial = picked as Dial;
+    const scope = await askCard(ctx, approval({
+      lead: `Set the dial to ${dial}?`,
+      blocks: [],
+      details: [["effect", DIAL_HELP[dial]]],
+      options: [{ label: "This session", kind: "yes" }, { label: "Save in guard.jsonc", kind: "always" }, BACK],
+    }), { explain });
+    if (!scope) return undefined;
+    if (scope === "Back") return "back";
+    if (scope === "Save in guard.jsonc") {
+      try { setDial(path.join(ctx.cwd, CONFIG), dial); dialOverride = undefined; cache = undefined; }
+      catch (err) { ctx.ui.notify(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}); using it for this session only.`, "warning"); dialOverride = dial; }
+    } else dialOverride = dial;
+    verdicts.clear();
+    ctx.ui.notify(`guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${CONFIG})`}.`, "info");
+    return "changed";
+  }
+
   // `sensitive` names a built-in "always ask" file the call changes (AGENTS.md, CI): it can't be allowed silently.
   async function gate(event: any, ctx: any, sensitive?: string) {
     const { config } = load(ctx.cwd, ctx);
@@ -1070,6 +1128,7 @@ export default function (pi: ExtensionAPI) {
     const alwaysAllow: CardOption = { label: ALWAYS_ALLOW, kind: "always" }, alwaysBlock: CardOption = { label: ALWAYS_BLOCK, kind: "always" };
     // A call the judge flagged as dangerous can be allowed once or for the session, but not saved as "always".
     if (isShell) choices.push(...(d.capped ? [alwaysBlock] : [alwaysAllow, alwaysBlock]));
+    choices.push({ label: TURN_DIAL, kind: "more" });
     // A pattern covers one simple command: for a shell line, the first risky step that is one.
     // Compound shell syntax can't be a pattern, so the option only shows when there's such a step.
     const command = String(input.command ?? "");
@@ -1084,6 +1143,13 @@ export default function (pi: ExtensionAPI) {
     // Back in a follow-up card (or a pattern that can't be saved) returns here; Esc anywhere blocks.
     for (;;) {
       const choice = await askCard(ctx, approval({ tone: d.capped ? "danger" : "ask", lead: `DAVE wants to ${d.why}. Allow it?`, blocks, details, options: choices }), { explain: button });
+      if (choice === TURN_DIAL) {
+        const turned = await turnDial(ctx, config, d, button);
+        if (turned === "back") continue;
+        // The call is decided again under the new dial, so the new setting answers this question too.
+        if (turned === "changed") return gate(event, ctx, sensitive);
+        return { block: true, reason: `guard: the user closed the approval; this call was not approved. ${said}` };
+      }
       if (choice === "Allow a pattern…" || choice === "Deny a pattern…") {
         const saved = await promptPattern(ctx, event.toolName, patternInput, choice === "Allow a pattern…" ? "allow" : "never", button);
         if (saved === "back") continue;
@@ -1190,7 +1256,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("guard", {
-    description: "Safety interlock: show rules, /guard explain [cmd], /guard clear-patterns, /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard off|on",
+    description: "Safety interlock: show rules, /guard explain [cmd], /guard clear-patterns, /guard dial [setting [save]], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard off|on",
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
       const rest = (args || "").trim().slice(sub.length).trim();
@@ -1214,6 +1280,19 @@ export default function (pi: ExtensionAPI) {
           blocks: [subject(target.toolName, target.input), { label: `explained by ${button.by} · AI-written, can be wrong`, text, prose: true }],
         });
         return;
+      }
+      if (sub === "dial") {
+        const want = restWords[0];
+        const list = DIALS.map((x) => `  ${x === config.dial ? "▸" : " "} ${x}: ${DIAL_HELP[x as Dial]}`).join("\n");
+        if (!want) return say(`guard: dial is ${config.dial}${dialOverride ? " (this session only)" : ""}. /guard dial <setting> [save]:\n${list}`);
+        if (!DIALS.includes(want)) return say(`guard: "${want}" isn't a dial setting:\n${list}`, "warning");
+        if (restWords[1] === "save") {
+          try { setDial(path.join(ctx.cwd, CONFIG), want as Dial); dialOverride = undefined; cache = undefined; verdicts.clear(); return say(`guard: dial is now ${want} (saved in ${CONFIG}).`); }
+          catch (err) { return say(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}).`, "warning"); }
+        }
+        dialOverride = want as Dial;
+        verdicts.clear();
+        return say(`guard: dial is now ${want} for this session. Add "save" to keep it in ${CONFIG}.`);
       }
       if (sub === "clear-patterns") {
         sessionPatterns.length = 0;
