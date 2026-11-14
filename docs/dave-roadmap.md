@@ -19,7 +19,7 @@ tests only after Sawyer has tried the behavior and agrees.
 
 ## Tier 1: close gaps between `AGENTS.md` and the code
 
-Status of #1 to #3, 2026-11-14: **implemented, automated tests pass (87), not yet hand-tested in a live pi
+Status of #1 to #3, 2026-11-14: **implemented, automated tests pass (90), not yet hand-tested in a live pi
 session.** They stay `[~]` until Sawyer has run [acceptance-checklist.md](acceptance-checklist.md) section J.
 
 - [~] **#4 Hand acceptance pass.** Checklist: [acceptance-checklist.md](acceptance-checklist.md).
@@ -60,6 +60,38 @@ session.** They stay `[~]` until Sawyer has run [acceptance-checklist.md](accept
 - [ ] **#10 Cap the board injection** in `before_agent_start` (latest N entries plus a count).
 - [ ] **#11 Try pi `codemode`** for exploration and large outputs; check how Guard sees calls made inside it first.
 - [ ] **#12 Per-role models** (reviewer, judge, explainer) in `dave.json`.
+
+## Tier 5: from the first live session (analysis of pi-session 2026-11-14)
+
+Measured in that session (238 s, one prompt): 55% waiting on approvals for read-only commands, 44% model generation,
+0.6% tools; first call ingested 13.2k tokens (skills 73% of the system prompt); the stop gate fired with no edits;
+the model misread `needsReview` and kept a stale board after `dave_check`.
+
+- [~] **#18 Read-only commands in this folder run without asking.** `readOnlyCommands` (default `allow`) in `guard.jsonc`:
+  a short allowlist of programs and git subcommands that only look, naming no real file outside the project or the skill
+  folders, with no flag that writes or runs a program. Rules still win; secrets stay blocked. The three batches that cost
+  132 s in the session now run silently (checked through the real guard). Hand test: checklist L1 to L3.
+- [~] **#19 Stop gate: judge this run only.** Baseline taken at the start of each prompt; `.pi/guard.jsonc` is left out of the
+  fingerprint (approvals rewrite it); nudge text asks for a one-line reply. Hand test: L4, L5.
+- [~] **#20 A board the model reads correctly.**
+  - [x] Plain-language summary in the prompt (evidence stale / failing / fresh, "not a code-review request", how long ago it was saved)
+  - [x] `dave_check` result ends with the board's current state, so it is not stale within a run
+  - [-] Rename `needsReview`: skipped; the summary line fixes the misreading without touching every doc and test
+  - [-] Move the board from the system prompt to a `context` message (cache-friendly): deferred until it can be tested live with the local model
+  - [ ] Hand test: L6, L7
+- [~] **#21 Useful `dave_check` evidence.** Optional `"summary"` regex per check in `.pi/checks.json`; both shipped profiles use it. Hand test: L8.
+- [~] **#22 Fewer skills in the prompt.**
+  - [x] AWS skills (14, about a third of the prompt) moved to [skill-packs/aws/](../skill-packs/README.md), off by default; the README says how to turn them on
+  - [ ] Sawyer's call, not done here: hide unused tools from user-level packages (web search/fetch tools, `egm_subagent`: ~6.3k characters of schema)
+  - [ ] Hand test: L9, L10
+- [ ] **#23 `AGENTS.md` wording (needs Sawyer's approval; not edited).** Proposed text is below.
+- [x] **#24 Housekeeping.** `pi-session-*.html` exports are git-ignored. The three "Always allow" rules in `.pi/guard.jsonc` are now redundant; left for Sawyer to keep or drop.
+
+Proposed `AGENTS.md` changes for #23, for Sawyer to approve:
+1. Resume-first: replace "read `dave_task` status" with "the task board is already in your context at the start of every
+   turn; call `dave_task` `status` only to refresh after something may have changed it".
+2. Add: "When asked what to work on or what is next, load the `dave` skill first."
+3. Add: "Search with `git grep` (it skips `node_modules`) instead of `grep -r`."
 
 ## Tier 4: structural
 

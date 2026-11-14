@@ -14,3 +14,6 @@ Thumbs.db
 .dave/worktrees/
 .dave/tools/
 .dave/task.json
+
+# Session exports from pi's /export
+pi-session-*.html

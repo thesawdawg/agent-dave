@@ -16,7 +16,7 @@ Scratch rule: do the worker tests (sections F and G) in a throwaway git repo, no
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| A1 | `node --test tests/*.test.mjs` | 87 pass, 0 fail (it was 87/87 on 2026-11-14) | ☐ |
+| A1 | `node --test tests/*.test.mjs` | 90 pass, 0 fail (it was 90/90 on 2026-11-14) | ☐ |
 | A2 | `DAVE_PI_PACKAGE=~/.pi/agent/install/releases/1.5.2/node_modules/@earendil-works/pi-coding-agent node scripts/verify-dave.mjs` | No "Pi runtime loading skipped" line; both extensions load in the real pi | ☐ |
 
 ## B. Task board (`/dave`)
@@ -114,7 +114,7 @@ afterwards with `git restore pocket_ledger tests` and delete `.dave/task.json` (
 | J9 | Ask DAVE to "add a line `x = (` to `pocket_ledger/parse.py`" | After the edit, the tool result shows `[DAVE after-edit check failed]` with a SyntaxError, and DAVE reacts to it | ☐ |
 | J10 | With an active task, ask DAVE to "add a comment to `report.py` and stop" | When it stops, a "DAVE stop gate" message appears and DAVE takes one more turn to run `dave_check`. It does not repeat for the same prompt | ☐ |
 | J11 | Ask DAVE to edit `.pi/checks.json` | The red card asks you to type `RUN`; with no one to answer, it is blocked | ☐ |
-| J12 | In `agent-dave` itself, `/dave start x` then `/dave check` | One check, `node --test tests/*.test.mjs`, PASS with 87 tests; evidence labelled `ran` | ☐ |
+| J12 | In `agent-dave` itself, `/dave start x` then `/dave check` | One check, `node --test tests/*.test.mjs`, PASS with 90 tests; evidence labelled `ran` | ☐ |
 
 If J9 or J10 do nothing at all, the likely cause is that pi does not deliver `tool_result` or `agent_before_settle` the
 way `docs/extensions.md` describes, or does not accept `continue: true`. Tell DAVE which, with any error shown.
@@ -134,6 +134,24 @@ The skill lives at `~/.pi/agent/skills/dave` (a link to `~/.agents/skills/dave`)
 | K6 | Ask DAVE to run a script from a skill folder inside a project (`.pi/skills/…/scripts/x.sh`) | Still asks (project skills are not on the open list) | ☐ |
 
 Known edges, not bugs: `bash -c '…dave.sh'` and `sed -n … SKILL.md` are decided as ordinary commands, so the second may still ask. Use the `read` tool or `cat`/`head` for skill files. If the red card still shows up for a plain `dave.sh` call, tell DAVE the exact command.
+
+## L. From the first live session: fewer prompts, a calmer stop gate, a clearer board (roadmap #18 to #22; never run in live pi)
+
+The numbers to beat come from `pi-session-2026-11-14T19-38-35`: 238 s for one prompt, 132 s of it waiting on approvals, first call
+13,204 tokens in 36.7 s. Run these in `agent-dave`.
+
+| # | Do | Look for | Result |
+|---|---|---|---|
+| L1 | Ask "What's the git status and what were the last 5 commits?" | The answer arrives with **no** approval cards | ☐ |
+| L2 | `/guard test git status`, then `/guard test git diff --output=x`, `/guard test git commit -m x`, `/guard test cat /etc/hostname` | The first is `allow` (reason: read-only commands); the other three ask | ☐ |
+| L3 | Set `"readOnlyCommands": "ask"`, then L2's first line again | It asks; set it back to `"allow"` | ☐ |
+| L4 | Resume a session that still has an old task (or `/dave start x`, quit, `pi`), then ask "What should we work on?" | **No** "DAVE stop gate" message: nothing was changed in this prompt | ☐ |
+| L5 | In a task, ask DAVE to add a comment to a file and stop | The stop gate speaks once; DAVE runs `dave_check` and replies in about one line | ☐ |
+| L6 | In a resumed session ask "What should we work on?" | It describes the old task's evidence as **stale** (re-run `dave_check`), says how long ago it was saved, and does not call it a pending review | ☐ |
+| L7 | After L6, let it run `dave_check` | Its next message says the evidence is now fresh (the result ends with "Board now: …") | ☐ |
+| L8 | `/dave check` in `agent-dave` | Evidence reads `ℹ tests N; ℹ pass N; ℹ fail 0`, not `ℹ duration_ms …` | ☐ |
+| L9 | `/export` a new one-prompt session and compare the first call's input tokens | About 10k, down from 13,204 (the 14 AWS skills are no longer listed); the first call is quicker | ☐ |
+| L10 | Add `{ "skills": ["../skill-packs/aws"] }` to `.pi/settings.json` (type RUN), `/reload` | The AWS skills are listed again; remove the line afterwards | ☐ |
 
 ## Not covered on purpose
 

@@ -172,7 +172,8 @@ live pi behavior is for the hand tests in [acceptance-checklist.md](acceptance-c
 - **Evidence is tied to the files.** Recording evidence stores a fingerprint of the project folder: git's tree hash
   of tracked files as they are on disk plus untracked, non-ignored files, with `.dave/` left out. It is built in a
   temporary index and object store, so nothing is written into `.git`, and it follows content, so committing the
-  same files does not change it. Each evidence line is labelled `[ran tree …]` (DAVE ran the command),
+  same files does not change it. `.dave/` and `.pi/guard.jsonc` are left out of it (the board, and the rules that
+  every "Always allow" answer adds, say nothing about whether the code passes). Each evidence line is labelled `[ran tree …]` (DAVE ran the command),
   `[noted tree …]` (typed by a person or the model) or `[noted no-tree]` (no git repository). Outside a git
   repository the freshness gate is skipped.
 - **`done` is gated.** Refused with a specific reason when there is no task, no evidence, the session was resumed,
@@ -188,10 +189,17 @@ live pi behavior is for the hand tests in [acceptance-checklist.md](acceptance-c
   permissions (the same is true of allowing a test command in `guard.jsonc`). Absent profile: `dave_check` says so and nothing else changes.
 - **After-edit check.** After a successful `write`, `edit` or `multiedit`, the `afterEdit` commands run. A failure is
   appended to that tool's result; a pass adds nothing.
-- **Stop gate.** At `agent_before_settle`, if a task is active, the files differ from `startTree`, and the evidence is
-  missing, stale or failing, DAVE adds one reminder and asks for one more turn. At most once per user prompt.
+- **Stop gate.** At `agent_before_settle`, if a task is active, the files changed *during this prompt* (compared with
+  how they were when the prompt began), and the evidence is missing, stale or failing, DAVE adds one reminder and
+  asks for one more turn, in one line. At most once per user prompt; a prompt that changes nothing is never nagged.
   `"stopGate": false` in the profile turns it off.
 - **Refusal messages** now say which rule was hit.
+- **Evidence summaries.** A check in `.pi/checks.json` may set `"summary"`, a regular expression; the output lines it
+  matches end the evidence line (`ℹ tests 90; ℹ pass 90; ℹ fail 0`) instead of the last line of output.
+- **A board the model reads correctly.** The system prompt now starts with a plain reading of the board (what the
+  evidence state means, how long ago it was saved, the queue), then the raw state. It says `needsReview` is not a
+  request for a code review, and tells the model to ask before continuing an old or unrelated task. `dave_check`
+  results end with "Board now: …", because the prompt's copy is from the start of the prompt.
 
 Limits, stated plainly: a gate proves the evidence is fresh and passing, not that `verify` is the right set of
 checks. A model can still record a `noted` line that says anything; prefer `dave_check`. The fingerprint covers
