@@ -9,6 +9,10 @@ Every part of DAVE is a plain file in this repo. Open the folder in VS Code and 
 The coding iteration adds `/dave` task tracking, a coding-task skill, and stricter
 Guard defaults, using built-in Pi MCP. See [implementation and remaining checks](docs/dave-implementation.md).
 
+The task board is saved to `.dave/task.json`, so a task survives a new session. `dave_check` (and `/dave check`) runs the
+reviewed commands in `.pi/checks.json` and records the results as evidence tied to the files; `done` is refused while the last
+check failed or files changed after it. See [Verification and the saved board](docs/dave-implementation.md#verification-and-the-saved-board).
+
 ## The parts
 
 | Robot part | What it is | File |
@@ -73,7 +77,7 @@ It can't overrule your `never` rules, the built-in protection (secrets, the guar
 
 Some protection is built in and can't be switched off from `.pi/guard.jsonc`. It keeps working if the file is broken or rewritten, and even with the guard off:
 - **Secrets** are never read or changed, by any tool or command: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, pi's key files in `~/.pi/agent`, `.env` files (not `.env.example`) and private keys (`*.pem`, `*.key`, `id_rsa`). A path is judged by where it really leads, so a symlink can't hide one, and a glob such as `cat .e*` counts when it would match one.
-- **The guard's own files** (`.pi/guard.jsonc`, `.pi/extensions`, `.pi/lib`, `.pi/mcp.json`, `.pi/settings.json`, `~/.pi/agent`) and shell startup files such as `~/.bashrc` change only after the red card, when you type `RUN`. With nobody there, they're blocked.
+- **The guard's own files** (`.pi/guard.jsonc`, `.pi/extensions`, `.pi/lib`, `.pi/mcp.json`, `.pi/settings.json`, `.pi/checks.json`, `~/.pi/agent`) and shell startup files such as `~/.bashrc` change only after the red card, when you type `RUN`. With nobody there, they're blocked.
 - **AGENTS.md, CLAUDE.md, `.vscode` and CI workflows** always ask before they change.
 
 DAVE can look the rules up itself with the read-only `guard_rules` tool (allowed by default): `command` shows what the guard would do with a shell command, `search` finds rules by word, and with neither it lists the whole rulebook. It's built from the parsed rules, so it never shows the judge's key, and it can't change anything. A blocked call's message points DAVE at it, which helps smaller models that don't understand why a call stopped. `/guard` lists these lists too. Reading files outside the project folder asks first; set `"readOutsideThisFolder": "allow"` to stop that.

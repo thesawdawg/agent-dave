@@ -7,7 +7,9 @@ MCP remains the only transport; no MCP adapter is installed or required.
 
 - `/dave start TEXT`, `status`, `queue TEXT`, `decision TEXT`, `evidence TEXT`,
   `plan TEXT`, `question TEXT`, `next`, and `done`: one active task with a visible queue and session-persisted records.
-  The model uses the same transitions through `dave_task`. Completion requires fresh recorded evidence after resume; this is a human record, not a test runner.
+  The model uses the same transitions through `dave_task`. `done` is gated on fresh, passing evidence; see
+  [Verification and the saved board](#verification-and-the-saved-board). `dave_task` itself is still a record, not a test runner;
+  `dave_check` is what runs the project's checks.
   Resume and session-tree navigation restore the current branch records and invalidate old completion evidence. The active board is included in model context.
 - The `coding-task` skill supplies acceptance, implementation, verification,
   visible project memory and categorized improvement intake conventions.
@@ -156,3 +158,42 @@ issue; run one review and one isolated implementation; inspect their records and
 worktree after restarting; decline a publication request; then approve a small
 verified baseline update and invoke it twice to confirm matching-PR reuse.
 Do not activate an unreviewed Hub pin or treat this checklist as passed.
+
+## Verification and the saved board
+
+Added after the hand-acceptance checklist was written. Automated tests pass (see `tests/verify.test.mjs`); the
+live pi behavior is for the hand tests in [acceptance-checklist.md](acceptance-checklist.md), section J.
+
+- **The board is saved.** Every change is also written to `.dave/task.json` (git-ignored, written atomically).
+  A brand-new session in the same folder, with no board entries of its own, loads it and says
+  "DAVE resumed from .dave/task.json". Resuming a session restores from the session's own entries instead, and
+  moving around the session tree never reads the file. A loaded task starts with `needsReview` set. Two pi
+  sessions in one folder share the file; the later write wins.
+- **Evidence is tied to the files.** Recording evidence stores a fingerprint of the project folder: git's tree hash
+  of tracked files as they are on disk plus untracked, non-ignored files, with `.dave/` left out. It is built in a
+  temporary index and object store, so nothing is written into `.git`, and it follows content, so committing the
+  same files does not change it. Each evidence line is labelled `[ran tree …]` (DAVE ran the command),
+  `[noted tree …]` (typed by a person or the model) or `[noted no-tree]` (no git repository). Outside a git
+  repository the freshness gate is skipped.
+- **`done` is gated.** Refused with a specific reason when there is no task, no evidence, the session was resumed,
+  the last `dave_check` run had a failure, or the files changed after the last evidence. `/dave done force`
+  skips the last two, and `/dave drop` abandons the active task (a persisted task needs a way out); only the slash
+  commands can send them, the model's tool is refused.
+- **`.pi/checks.json` and `dave_check`.** The profile lists `verify` commands and cheap `afterEdit` commands as argv
+  lists, run without a shell. `dave_check` (and `/dave check`) runs `verify`, and records each result as `ran`
+  evidence. The file is on the guard's protected list, so changing it needs the user to type `RUN`; the root and example
+  `guard.jsonc` allow the `dave_check` tool, because it can only run what that file says. Because these commands run
+  from the extension and not through the bash tool, Guard's rules do not see them: review the profile as you would
+  a CI config. They also run the project's own code, including tests the model has just written, with your
+  permissions (the same is true of allowing a test command in `guard.jsonc`). Absent profile: `dave_check` says so and nothing else changes.
+- **After-edit check.** After a successful `write`, `edit` or `multiedit`, the `afterEdit` commands run. A failure is
+  appended to that tool's result; a pass adds nothing.
+- **Stop gate.** At `agent_before_settle`, if a task is active, the files differ from `startTree`, and the evidence is
+  missing, stale or failing, DAVE adds one reminder and asks for one more turn. At most once per user prompt.
+  `"stopGate": false` in the profile turns it off.
+- **Refusal messages** now say which rule was hit.
+
+Limits, stated plainly: a gate proves the evidence is fresh and passing, not that `verify` is the right set of
+checks. A model can still record a `noted` line that says anything; prefer `dave_check`. The fingerprint covers
+the folder pi was started in. The code type-checks only as far as Node's type stripping goes: there is no
+`tsc` in this repository yet.

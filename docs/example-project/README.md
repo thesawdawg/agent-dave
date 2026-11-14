@@ -17,6 +17,7 @@ fixes it step by step on the task board.
 | `AGENTS.md` | Project instructions that extend the global DAVE baseline | How to state commands, conventions and "do not" rules |
 | `.pi/settings.json` | Project settings for pi | Loading DAVE's extensions into a project outside the DAVE folder |
 | `.pi/guard.jsonc` | A complete, self-contained safety policy | Allow rules for the project's own checks, asks for commit, install, push, delete and send |
+| `.pi/checks.json` | The reviewed check profile that `dave_check` runs | Argv lists for `verify` and `afterEdit`; protected so the model cannot edit it |
 | `.pi/mcp.json` | MCP servers for this project | Just `fetch`; integrations such as Redmine are set up per user by `./setup.sh --integrations` |
 | `.pi/skills/ledger-checks/SKILL.md` | A project skill | Which `dave_task` call to make at each step, and this project's definition of done |
 | `.pi/prompts/fix-bug.md`, `handoff.md` | Prompt templates, run as `/fix-bug …` and `/handoff` | Turning a repeatable routine into a command |
@@ -36,6 +37,7 @@ every project would give you many versions of the guard to keep in sync.
 cd docs/example-project          # inside your agent-dave clone
 python3 -m unittest discover -s tests          # 3 tests, OK
 python3 -m pocket_ledger data/sample.csv       # fails: ValueError: not an amount: '$1,200.50'
+# in pi, /dave check shows the same two results (unit tests pass, sample file fails)
 pi                               # say yes when pi asks to trust the folder
 ```
 
@@ -52,14 +54,16 @@ back (once this folder is committed).
    ```json
    "extensions": ["~/agent-dave/.pi/extensions/guard.ts", "~/agent-dave/.pi/extensions/dave.ts"]
    ```
-3. In `.pi/guard.jsonc`, fix the `"$schema"` path (or delete that line) and replace the project-check rule
+3. Replace `.pi/checks.json` with your own `verify` commands (and `afterEdit` if you have a cheap one), as argv lists.
+   Add a `dave_check` allow rule to your `guard.jsonc` if you copy your own rather than this one.
+4. In `.pi/guard.jsonc`, fix the `"$schema"` path (or delete that line) and replace the project-check rule
    (`python3 -m unittest`, `python3 -m pocket_ledger`) with your own test command.
-4. Rewrite `AGENTS.md` and the `ledger-checks` skill for your stack. Keep the shape: commands, conventions,
+5. Rewrite `AGENTS.md` and the `ledger-checks` skill for your stack. Keep the shape: commands, conventions,
    a definition of done, and which `dave_task` call goes with which step.
-5. Create `.dave/memory/decisions.md` and `.dave/intake.md` empty, with their headers.
+6. Create `.dave/memory/decisions.md` and `.dave/intake.md` empty, with their headers.
 
 pi asks you to trust a folder before it loads anything from `.pi/`, and DAVE's built-in protection makes
-changes to the guard's own files (`.pi/guard.jsonc`, `.pi/settings.json`, `.pi/mcp.json`, `.pi/agents`) need you
+changes to the guard's own files (`.pi/guard.jsonc`, `.pi/settings.json`, `.pi/mcp.json`, `.pi/agents`, `.pi/checks.json`) need you
 to type `RUN`. So DAVE can read these files freely but cannot quietly rewrite its own rules.
 
 ## What has been checked, and what has not
@@ -72,10 +76,10 @@ Checked on 2026-11-14:
   with nobody to answer so that any "ask" shows as blocked.
 - The two extension paths in `.pi/settings.json` resolve from `.pi/` to real files and load with no errors in
   pi 1.5.2's own extension loader.
-- The `dave_task` calls in the walkthrough were replayed through the real `TaskBoard`; the fix and test
-  results were produced by running the project.
+- The whole walkthrough, including `dave_check`, the stale-evidence refusal and picking the task up from
+  `.dave/task.json` in a new session, was replayed through the real `dave.ts` extension on a scratch git copy.
 
-**Not checked:** a live pi session in this folder. That means skills, prompt templates and worker definitions
-loading, `/fix-bug` end to end, and the workers running under pi-subagents. Treat those files as a worked
-draft until you have tried them. Also, [the roadmap](../dave-roadmap.md) lists the board not yet being saved
-between sessions, so `.dave/` holds notes, not the board.
+**Not checked:** a live pi session in this folder. The replay drove the extension through a mock of pi's API, so
+these are untested: skills, prompt templates and worker definitions loading, `/fix-bug` end to end, the workers
+under pi-subagents, and pi actually delivering the after-edit and stop-gate events. Treat those as a worked draft
+until you have tried them.

@@ -12,6 +12,7 @@ project for DAVE's documentation, so keep it small.
 
 | What | Command |
 |---|---|
+| All checks | `dave_check` (tests plus a CLI run; defined in `.pi/checks.json`) |
 | Tests | `python3 -m unittest discover -s tests` |
 | Run | `python3 -m pocket_ledger data/sample.csv` |
 

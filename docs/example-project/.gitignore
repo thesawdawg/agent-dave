@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 .dave/worktrees/
 .env
+.dave/task.json

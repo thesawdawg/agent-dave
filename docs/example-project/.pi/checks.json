@@ -1,0 +1,11 @@
+{
+  "afterEdit": [
+    { "name": "compile", "argv": ["python3", "-m", "compileall", "-q", "pocket_ledger", "tests"] }
+  ],
+  "verify": [
+    { "name": "unit tests", "argv": ["python3", "-m", "unittest", "discover", "-s", "tests"] },
+    { "name": "sample file", "argv": ["python3", "-m", "pocket_ledger", "data/sample.csv"] }
+  ],
+  "timeoutSeconds": 60,
+  "stopGate": true
+}

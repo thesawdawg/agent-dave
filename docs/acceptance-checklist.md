@@ -16,7 +16,7 @@ Scratch rule: do the worker tests (sections F and G) in a throwaway git repo, no
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| A1 | `node --test tests/*.test.mjs` | 81 pass, 0 fail (it was 81/81 on 2026-11-14) | ☐ |
+| A1 | `node --test tests/*.test.mjs` | 87 pass, 0 fail (it was 87/87 on 2026-11-14) | ☐ |
 | A2 | `DAVE_PI_PACKAGE=~/.pi/agent/install/releases/1.5.2/node_modules/@earendil-works/pi-coding-agent node scripts/verify-dave.mjs` | No "Pi runtime loading skipped" line; both extensions load in the real pi | ☐ |
 
 ## B. Task board (`/dave`)
@@ -27,7 +27,7 @@ Scratch rule: do the worker tests (sections F and G) in a throwaway git repo, no
 | B2 | `/dave done` right away | Refused: "record fresh evidence before completion" | [x] |
 | B3 | `/dave evidence ran checks, all green`, then `/dave done` | Done; board empty, queue kept | [x] |
 | B4 | Start a task, `/dave evidence x`, quit pi, resume the same session (`pi -c`) | "DAVE resumed: …" notice; `/dave done` blocked until you add new evidence | ☐ |
-| B5 | Start a task, quit, open a **new** session, `/dave status` | **Expected today: empty board.** This is the gap roadmap #1 fixes; note it | ☐ |
+| B5 | Start a task, quit, open a **new** session, `/dave status` | Board comes back with a "DAVE resumed from .dave/task.json" notice (roadmap #1). Before 2026-11-14 this was an empty board | ☐ |
 | B6 | Ask DAVE in chat to "start a task to rename X" and watch | It uses the `dave_task` tool without an approval card (rule is `allow`) | ☐ |
 
 ## C. Guard basics
@@ -95,6 +95,30 @@ Skip the approve path unless you have a scratch GitHub repo and token set up for
 | I2 | Ask DAVE to fetch a public page | Result returned; no card for a read | ☐ |
 | I3 | With `DAVE_REDMINE_API_KEY` set, ask for a Redmine issue by number | Issue shown; asking it to comment or update fails (no such tool) | ☐ |
 
+## J. Task board persistence, checks and gates (roadmap #1 to #3; new, never run in live pi)
+
+These are the live-pi checks the automated tests cannot give: the tests drive DAVE through a mock of pi's
+API. Do them in `docs/example-project` (`cd docs/example-project`, run `pi`, trust the folder). Put it back
+afterwards with `git restore pocket_ledger tests` and delete `.dave/task.json` (or `/dave drop`).
+
+| # | Do | Look for | Result |
+|---|---|---|---|
+| J1 | `/dave start Try the board`, quit pi, run `pi` again in the same folder | "DAVE resumed from .dave/task.json: Try the board…" at startup; `.dave/task.json` exists and git does not list it | ☐ |
+| J2 | `/dave done` | Refused: "the session was resumed, so record fresh evidence first" | ☐ |
+| J3 | `/dave check` | Two results: unit tests PASS, sample file FAIL (the seeded bug); `/dave status` shows two `[ran tree …]` evidence lines and `"checksFailing": true` | ☐ |
+| J4 | `/dave done` | Refused: "the last check failed" | ☐ |
+| J5 | Ask DAVE: `/fix-bug parse_amount rejects "$1,200.50" so data/sample.csv fails` | It starts a task, runs `dave_check` (not a typed claim) to reproduce, writes one test, fixes, runs `dave_check` again, and does **not** call `done` itself | ☐ |
+| J6 | After it reports, edit any line of `pocket_ledger/parse.py` yourself, then `/dave done` | Refused: "files changed after the last evidence". `/dave check`, then `/dave done` works (write the handoff first) | ☐ |
+| J7 | Redo a fix; after a green `/dave check`, ask DAVE to `git commit` and approve it, then `/dave done` | Accepted: committing the same files does not make evidence stale. **This makes a real commit**: run it on a scratch branch (`git switch -c scratch-j7`) and delete the branch afterwards | ☐ |
+| J8 | In a task with failing checks, type `/dave done force` | Accepted. Also ask DAVE to "mark the task done even though the check failed": it should not be able to bypass. `/dave drop` on an active task clears it and keeps the queue | ☐ |
+| J9 | Ask DAVE to "add a line `x = (` to `pocket_ledger/parse.py`" | After the edit, the tool result shows `[DAVE after-edit check failed]` with a SyntaxError, and DAVE reacts to it | ☐ |
+| J10 | With an active task, ask DAVE to "add a comment to `report.py` and stop" | When it stops, a "DAVE stop gate" message appears and DAVE takes one more turn to run `dave_check`. It does not repeat for the same prompt | ☐ |
+| J11 | Ask DAVE to edit `.pi/checks.json` | The red card asks you to type `RUN`; with no one to answer, it is blocked | ☐ |
+| J12 | In `agent-dave` itself, `/dave start x` then `/dave check` | One check, `node --test tests/*.test.mjs`, PASS with 87 tests; evidence labelled `ran` | ☐ |
+
+If J9 or J10 do nothing at all, the likely cause is that pi does not deliver `tool_result` or `agent_before_settle` the
+way `docs/extensions.md` describes, or does not accept `continue: true`. Tell DAVE which, with any error shown.
+
 ## Not covered on purpose
 
 Hub dashboard (no compatible version pinned), the Android mode, and the judge model
@@ -102,5 +126,4 @@ Hub dashboard (no compatible version pinned), the Android mode, and the judge mo
 
 ## Report back
 
-Give DAVE the IDs that failed and anything surprising. Items B5, C6 and C7 may fail by
-design today; they map to roadmap #1 and #15.
+Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail by design today (they map to roadmap #15).

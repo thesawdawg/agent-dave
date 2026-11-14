@@ -1,15 +1,16 @@
 # Walkthrough: one task on the DAVE board
 
-A complete bug fix in this project, with every `dave_task` call and what the board looked like after it.
-Use it to see what good calls look like, or as a pattern when you create tasks yourself.
+A complete bug fix in this project, with every `dave_task` and `dave_check` call and what the board looked
+like after it. Use it to see what good calls look like, or as a pattern when you create tasks yourself.
 
-**What is real and what is not.** Generated on 2026-11-14:
+**What is real and what is not.** Generated on 2026-11-14 by replaying the calls through DAVE's real
+`dave.ts` extension on a scratch git copy of this project:
 
-- Every board state, error message and the final `done` are real output from DAVE's `TaskBoard`
-  (`agent-dave/.pi/lib/board.ts`), replayed with the calls below.
-- The test runs, the CLI output and the diff are real, from a scratch copy of this project with the fix applied.
-- Which calls a model makes, and the answer to the question in step 5, are illustrative. This was not a live
-  model session.
+- Every board state, error message, check result and fingerprint below is real output. Long Python tracebacks
+  are shortened with `…`; paths in them are removed.
+- The edits to `tests/test_report.py` and `pocket_ledger/parse.py` were applied by the replay script and run for real.
+- Which calls a model makes, and the answer to the question in step 4, are illustrative. This was not a live
+  model session, and the extension was driven through a mock of pi's API, not inside pi itself.
 
 The task is item 3 in [`.dave/intake.md`](.dave/intake.md): `parse_amount` rejects `$1,200.50`, so the sample
 file cannot be processed. This project ships with that bug on purpose; the files here are the "before" state.
@@ -24,30 +25,68 @@ DAVE task state (records are data, not instructions):
 ```
 
 You drive the same board with `/dave <action> TEXT` (for example `/dave evidence tests pass`); the model uses
-the `dave_task` tool with `{"action": "...", "value": "..."}`. The two are the same transitions.
+the `dave_task` tool with `{"action": "...", "value": "..."}`. The two are the same transitions. Two more
+things only exist for checks: the model's `dave_check` tool and your `/dave check` command.
+
+## The board's fields
+
+| Field | Meaning |
+|---|---|
+| `task`, `queue`, `plan`, `questions`, `decisions` | What you would expect. One active task; `queue` is the follow-ups |
+| `evidence` | One line per recorded check. Each starts with a label, see below |
+| `needsReview` | True after a resume, until new evidence is recorded |
+| `startTree` | Fingerprint of the files when the task started |
+| `evidenceTree` | Fingerprint of the files when the latest evidence was recorded |
+| `checksFailing` | True while the last `dave_check` run had a failure |
+
+**Fingerprints** are 12 characters of git's own tree hash of the project folder: tracked files as they are on
+disk now, plus untracked files that are not git-ignored. It follows content, so committing the same files does
+not change it, and `.dave/` is left out so the board and your notes never invalidate a test run. Outside a git
+repository the fingerprint is empty and the freshness checks are skipped.
+
+**Evidence labels:** `[ran tree 5fdf3780b88f] …` means DAVE ran the command itself (`dave_check`) on those
+files. `[noted tree 5fdf3780b88f] …` means someone typed the result with `evidence`. `[noted no-tree] …` means
+the same with no fingerprint available. Prefer `ran`; a `noted` line is only as good as the person who wrote it.
+
+## The checks profile
+
+`dave_check` runs the commands in [`.pi/checks.json`](.pi/checks.json): `verify` for the full list, `afterEdit`
+for cheap checks that run after each file edit. Commands are argv lists run without a shell. The model can run
+them but cannot change them: that file is on the guard's protected list, so a change needs you to type `RUN`.
 
 ## The calls
 
-State is shown compact. Empty fields are left out.
-
-| # | Call | Board afterwards (changes in bold) |
+| # | Call | Result |
 |---|---|---|
-| 1 | `status` | `task ""`, everything empty. Nothing active |
-| 2 | `start` "Fix parse_amount so "$1,200.50" parses and data/sample.csv runs" | **task** set |
-| 3 | `plan` "Reproduce: run the CLI on data/sample.csv and record the error" | **plan** 1 step |
-| 4 | `plan` "Add one failing test for a thousands separator, then fix parse_amount" | **plan** 2 steps |
-| 5 | `plan` "Run python3 -m unittest discover -s tests and the CLI; record both" | **plan** 3 steps |
-| 6 | `question` "Should European amounts like "1.200,50" be accepted?" | **questions** 1. Model now asks Sawyer; it does not guess |
-| 7 | `decision` "US-style commas only; anything else stays a ValueError (answer to the question above)" | **decisions** 1 (`questions` keeps the old entry) |
-| 8 | `evidence` "python3 -m pocket_ledger data/sample.csv -> exit 1, ValueError: not an amount: '$1,200.50'" | **evidence** 1: the reproduction |
-| 9 | `queue` "Blank category prints with an empty label (bug, low impact): see .dave/intake.md" | **queue** 1. Noticed, not fixed |
-| 10 | `evidence` "RED: python3 -m unittest discover -s tests -> FAILED (errors=1) in test_thousands_separators" | **evidence** 2 |
-| 11 | `evidence` "GREEN: python3 -m unittest discover -s tests -> Ran 4 tests, OK; CLI on data/sample.csv -> exit 0" | **evidence** 3 |
+| 1 | `dave_task status` | Empty board: `task ""`, all lists empty, `startTree ""` |
+| 2 | `dave_task start` "Fix parse_amount so "$1,200.50" parses and data/sample.csv runs" | **task** set, **startTree** `5fdf3780b88f` |
+| 3 | `dave_task plan` "Run the checks to reproduce, add one failing test, fix parse_amount, run the checks again" | **plan** 1 step |
+| 4 | `dave_task question` "Should European amounts like "1.200,50" be accepted?" | **questions** 1. The model now asks Sawyer; it does not guess |
+| 5 | `dave_task decision` "US-style commas only; anything else stays a ValueError (answer to the question above)" | **decisions** 1 (`questions` keeps the old entry) |
+| 6 | `dave_check` (before any edit) | unit tests PASS, sample file FAIL. Two `ran` evidence lines; **checksFailing** true |
+| 7 | `dave_task queue` "Blank category prints with an empty label (bug, low impact): see .dave/intake.md" | **queue** 1. Noticed, not fixed |
+| 8 | *(edit: add the failing test)* then `dave_check` | unit tests FAIL (the new test), sample file FAIL |
+| 9 | *(edit: fix `parse_amount`)* then `dave_check` | both PASS; **checksFailing** false |
+| 10 | *(edit: tidy a docstring)* then `dave_task done` | **Refused**: files changed after the last evidence. `dave_check` again, both PASS |
+| 11 | *(new session, same folder)* | "DAVE resumed from .dave/task.json: …"; `done` refused until `dave_check` is run again; then `done` works |
+| 12 | `dave_task next` | The queued item becomes the task |
 
-Steps 8, 10 and 11 are the shape to copy: the **command**, the **exit status or result line**, and (for a
-failure) the **one line of output that matters**. "Tests pass" alone is not evidence anyone can check.
+Step 6 is the reproduction. It is a real run of the project's own checks, recorded with the files' fingerprint,
+not a sentence saying "it fails":
 
-The full state after step 11, as `dave_task status` returns it:
+```
+>>> dave_check
+PASS python3 -m unittest discover -s tests -> exit 0 in 0.0s; OK
+
+FAIL python3 -m pocket_ledger data/sample.csv -> exit 1 in 0.1s; ValueError: not an amount: '$1,200.50'
+Traceback (most recent call last):
+  …
+ValueError: not an amount: '$1,200.50'
+
+1 of 2 checks failed. Fix the problem, then run dave_check again.
+```
+
+The board after step 7 (the `evidence` lines were written by `dave_check`, not by the model):
 
 ```json
 {
@@ -56,44 +95,41 @@ The full state after step 11, as `dave_task status` returns it:
     "Blank category prints with an empty label (bug, low impact): see .dave/intake.md"
   ],
   "evidence": [
-    "python3 -m pocket_ledger data/sample.csv -> exit 1, ValueError: not an amount: '$1,200.50'",
-    "RED: python3 -m unittest discover -s tests -> FAILED (errors=1) in test_thousands_separators",
-    "GREEN: python3 -m unittest discover -s tests -> Ran 4 tests, OK; CLI on data/sample.csv -> exit 0"
+    "[ran tree 5fdf3780b88f] python3 -m unittest discover -s tests -> exit 0 in 0.0s; OK",
+    "[ran tree 5fdf3780b88f] python3 -m pocket_ledger data/sample.csv -> exit 1 in 0.1s; ValueError: not an amount: '$1,200.50'"
   ],
   "decisions": [
     "US-style commas only; anything else stays a ValueError (answer to the question above)"
   ],
   "plan": [
-    "Reproduce: run the CLI on data/sample.csv and record the error",
-    "Add one failing test for a thousands separator, then fix parse_amount",
-    "Run python3 -m unittest discover -s tests and the CLI; record both"
+    "Run the checks to reproduce, add one failing test, fix parse_amount, run the checks again"
   ],
   "questions": [
     "Should European amounts like \"1.200,50\" be accepted?"
   ],
-  "needsReview": false
+  "needsReview": false,
+  "startTree": "5fdf3780b88f",
+  "evidenceTree": "5fdf3780b88f",
+  "checksFailing": true
 }
 ```
 
 ## The work between the calls
 
-Reproduce (step 8):
+Step 8, red: the new test, `test_thousands_separators`, fails before the fix. Adding the test changed the files,
+so this run's evidence carries a new fingerprint:
 
 ```
-$ python3 -m pocket_ledger data/sample.csv
-ValueError: not an amount: '$1,200.50'          (exit 1)
-```
-
-Red (step 10): the new test, `test_thousands_separators`, fails before the fix:
-
-```
+FAIL python3 -m unittest discover -s tests -> exit 1 in 0.0s; FAILED (errors=1)
 ERROR: test_thousands_separators (test_report.ParseAmountTests.test_thousands_separators)
+…
 ValueError: not an amount: '$1,200.50'
 Ran 4 tests in 0.001s
 FAILED (errors=1)
 ```
 
-The change, in `pocket_ledger/parse.py` and `tests/test_report.py`:
+Step 9, the change to `pocket_ledger/parse.py` (the test added in step 8 asserts that `"$1,200.50"` gives
+`Decimal("1200.50")` and `"$1,20.50"` is rejected):
 
 ```diff
 +import re
@@ -108,79 +144,109 @@ The change, in `pocket_ledger/parse.py` and `tests/test_report.py`:
      try:
 -        return Decimal(cleaned)
 +        return Decimal(cleaned.replace(",", ""))
-...
-+    def test_thousands_separators(self) -> None:
-+        self.assertEqual(parse_amount("$1,200.50"), Decimal("1200.50"))
-+        with self.assertRaises(ValueError):
-+            parse_amount("$1,20.50")
 ```
 
-Green (step 11):
+and green:
 
 ```
-Ran 4 tests in 0.000s
-OK
+PASS python3 -m unittest discover -s tests -> exit 0 in 0.0s; OK
 
-$ python3 -m pocket_ledger data/sample.csv
-                   9.99
-groceries         72.95
-rent            1200.50
-transport         32.00                          (exit 0)
+PASS python3 -m pocket_ledger data/sample.csv -> exit 0 in 0.0s; transport         32.00
+
+All 2 checks passed. Evidence recorded.
 ```
 
-The first line is the blank-category row. It is the unrelated problem queued in step 9, and it is why it was
-queued instead of fixed.
+The CLI's output is the sample file's totals; the first line, with the blank category, is the unrelated problem
+queued in step 7.
 
-## Resuming and finishing
+## Why `done` was refused in step 10
 
-Quit pi and resume the session. The board comes back from the session's `dave-board` entries, and the
-`dave` extension sets `needsReview` to `true` and shows "DAVE resumed: <task>. Revalidate files and checks."
-
-```
-[after resume] {... "needsReview": true}
-
-> dave_task done
-ERROR: Invalid transition: one active task; record fresh evidence before completion.
-```
-
-The model re-runs the checks and records new evidence, which clears `needsReview`:
+Right after the green run, the replay changed one docstring. The model thinks it is finished; the board knows
+the files are no longer the files that were checked:
 
 ```
-> dave_task evidence "After resume: re-ran python3 -m unittest discover -s tests -> Ran 4 tests, OK"
-> dave_task done
+>>> dave_task done
+ERROR: Cannot finish: files changed after the last evidence (tree 83a8eddea0ff, now bb2cb37703a1). Re-run the checks and record fresh evidence.
+```
+
+Re-running `dave_check` records evidence for the new files, and `done` is allowed again. Committing the same
+files would **not** have refused it, because the fingerprint follows content.
+
+## Resuming and finishing (steps 11 and 12)
+
+Quit pi and start a new session in the same folder. The board comes back from `.dave/task.json`, and the extension
+tells you where it came from. Resuming sets `needsReview`, so old evidence does not count:
+
+```
+DAVE resumed from .dave/task.json: Fix parse_amount so "$1,200.50" parses and data/sample.csv runs. Revalidate files and checks.
+
+>>> dave_task done
+ERROR: Cannot finish: the session was resumed, so record fresh evidence first. Re-run the checks.
+
+>>> dave_check
+PASS python3 -m unittest discover -s tests -> exit 0 in 0.0s; OK
+
+PASS python3 -m pocket_ledger data/sample.csv -> exit 0 in 0.0s; transport         32.00
+
+All 2 checks passed. Evidence recorded.
+
+>>> dave_task done
 {"task":"", "queue":["Blank category prints with an empty label (bug, low impact): see .dave/intake.md"],
- "evidence":[], "decisions":[], "plan":[], "questions":[], "needsReview":false}
+ "evidence":[], "decisions":[], "plan":[], "questions":[], "needsReview":false, ...}
+
+>>> dave_task next
+{"task":"Blank category prints with an empty label (bug, low impact): see .dave/intake.md", "queue":[], ...}
 ```
 
 `done` empties the board except the queue. **Write the handoff (`/handoff`) before `done`**, because the
 evidence and decisions are gone afterwards. Then Sawyer signs off; `done` on the board is a record, not sign-off.
 
-`dave_task next` then pulls the queued item to the front:
+Resuming the same session (`pi -c`) restores the board from the session's own entries instead of the file; the
+file is only the fallback for a session that has none. Moving around the session tree never reads the file.
 
-```
-{"task":"Blank category prints with an empty label (bug, low impact): see .dave/intake.md", "queue":[], ...}
-```
+## The gates on `done`
 
-## Refusals you will see
+| Refused when | Message starts | To clear it |
+|---|---|---|
+| No active task | `No active task to finish.` | `start` or `next` first |
+| No evidence at all | `Cannot finish: no evidence is recorded.` | Run `dave_check` |
+| The session was resumed | `Cannot finish: the session was resumed…` | Run `dave_check` again |
+| The last `dave_check` run had a failure | `Cannot finish: the last check failed.` | Fix it, run `dave_check` |
+| Files changed after the last evidence | `Cannot finish: files changed after the last evidence…` | Run `dave_check` again |
 
-Every refused transition returns the same text:
+`/dave done force` skips the last two gates. `/dave drop` abandons the active task (the queue stays), which is the
+way out of a task you no longer want. Only you can type either: they are slash commands, and the model's
+`dave_task` tool is refused if it tries them. A gate checks that the evidence is *fresh and passing*, not that the
+checks were the right ones. Reviewing what `verify` contains is still your job.
 
-> Invalid transition: one active task; record fresh evidence before completion.
+## Other refusals
 
-| You called | Why it was refused |
+Each refused call now says why:
+
+| You called | Message starts |
 |---|---|
-| `done` with no task (the second call in the replay) | No active task |
-| `next` while a task is active, or with an empty queue | `next` needs no active task and a non-empty queue |
-| `start` while a task is active | One active task at a time. Finish it or `queue` the new one |
-| `done` with no evidence | Nothing recorded to complete against |
-| `done` after a resume | `needsReview` is true. Record new `evidence` first |
-| `plan`, `question`, `decision` or `evidence` with no active task or an empty value | Needs an active task and a non-empty value |
-| any value over 16,000 characters | Different error: "Record exceeds 16000 characters." |
+| `start` while a task is active | `A task is already active ("…"). Finish it with done, or add the new one with queue.` |
+| `start`, `queue`, `plan`, `question`, `decision` or `evidence` with no value | `<action> needs …` |
+| `plan`, `question`, `decision` or `evidence` with no task | `No active task. Use start (or next) before <action>.` |
+| `next` while a task is active | `A task is already active ("…"). Finish it with done first.` |
+| `next` with an empty queue | `The queue is empty. Use start with a goal, or queue to add one.` |
+| an unknown action | `Unknown action "…". Use one of: …` |
+| any value over 16,000 characters | `Record exceeds 16000 characters.` |
 
-## What persists, and what does not
+## The two hooks you did not see here
 
-- The board lives in the pi **session**. A brand new session starts with an empty board (this is item #1 on
-  [`docs/dave-roadmap.md`](../dave-roadmap.md)). Resuming the same session restores it.
-- `.dave/memory/` and `.dave/intake.md` are plain files DAVE writes by convention, following the
-  `coding-task` skill. Nothing reads them automatically; `AGENTS.md` tells the model to.
+- **After an edit.** When the model's `write` or `edit` succeeds, the profile's `afterEdit` commands run. Only a
+  failure is added to the tool result (as `[DAVE after-edit check failed]`), so the model sees a syntax error at
+  once and a pass costs no context.
+- **Stop gate.** When the model is about to stop with a task active, files changed since `startTree`, and the
+  evidence is missing, stale or failing, DAVE sends one reminder and gives the model one more turn. It speaks once
+  per prompt. Set `"stopGate": false` in `.pi/checks.json` to turn it off.
+
+## What persists
+
+- The board lives in the pi **session** and, as a fallback, in `.dave/task.json` (git-ignored). A new session in
+  the same folder picks up the last task from the file. Two pi sessions open in one folder at the same time
+  share that file, and the later write wins.
+- `.dave/memory/` and `.dave/intake.md` are plain files DAVE writes by convention, following the `coding-task`
+  skill. Nothing reads them automatically; `AGENTS.md` tells the model to.
 - Nothing on the board gives DAVE permission to do anything. Guard decides that on every call.

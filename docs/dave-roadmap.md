@@ -15,30 +15,34 @@ tests only after Sawyer has tried the behavior and agrees.
 - [x] **Example project** with a complete `.pi/`, project `AGENTS.md`, `.dave/` notes and a `dave_task`
   walkthrough: [example-project/](example-project/README.md). Its guard rules and extension paths were
   checked against the real code; loading it in a live pi session is not yet checked (see its README).
-- [ ] Revisit the example after #1 and #2 land: the board will persist, and evidence will carry a diff hash.
+- [x] Example revisited after #1 to #3: persistence, `dave_check`, fingerprints and the new refusal messages, replayed on a scratch git copy.
 
 ## Tier 1: close gaps between `AGENTS.md` and the code
 
+Status of #1 to #3, 2026-11-14: **implemented, automated tests pass (87), not yet hand-tested in a live pi
+session.** They stay `[~]` until Sawyer has run [acceptance-checklist.md](acceptance-checklist.md) section J.
+
 - [~] **#4 Hand acceptance pass.** Checklist: [acceptance-checklist.md](acceptance-checklist.md).
-  Checklist written; waiting on Sawyer's results before anything is built on top.
-- [ ] **#1 Persist the task board across sessions.** Mirror the board to a git-ignored
-  `.dave/task.json`; load it when a new session has no `dave-board` entries.
-  Gap: `dave.ts` restores only from the current session's entries, so a fresh session is empty.
-  - [ ] Decide location and format (single file vs one per project)
-  - [ ] Write on every change, load on `session_start`
-  - [ ] Add `.dave/task.json` to `.gitignore`
-  - [ ] Hand-test: start a task, quit pi, open a new session, `/dave status`
-- [ ] **#2 Tie evidence to the actual diff.** Structured evidence (command, exit code,
-  hash of `git diff HEAD` plus untracked files). `done` fails if the tree changed after the last check.
-  Today `done` only needs one free-text string (`board.ts:44`).
-  - [ ] Decide the evidence record shape
-  - [ ] `evidence` captures the diff hash; `done` compares against the current tree
-  - [ ] Keep `/dave evidence TEXT` working as a note, flagged "not tied to a diff"
-  - [ ] Hand-test: record evidence, edit a file, try `done`
-- [ ] **#3 Hooks using unused pi events** (`tool_result`, `agent_end`).
-  - [ ] Check after edit: run the project's cheap lint/typecheck after `write`/`edit` and feed the result back
-  - [ ] Stop gate: task active, files changed, no fresh evidence at `agent_end` means nudge the model
-  - [ ] Needs a project check profile first (candidate C1 in [master-dave-candidates.md](master-dave-candidates.md))
+  Sections B1 to B3 ticked by Sawyer. The rest is waiting on Sawyer's results; section J covers #1 to #3.
+- [~] **#1 Persist the task board across sessions.** `.dave/task.json` (git-ignored); a brand-new session with no board
+  entries loads it; tree navigation does not; a loaded task needs fresh evidence.
+  - [x] Location and format: one file per project folder, `{version, savedAt, state}`, atomic write
+  - [x] Write on every change, load on `session_start` (fallback only; session entries win)
+  - [x] `.dave/task.json` in `.gitignore` (root and example)
+  - [ ] Hand-test: start a task, quit pi, open a new session, `/dave status` (checklist J1 to J2)
+- [~] **#2 Tie evidence to the actual diff.**
+  - [x] Evidence record: `[ran|noted tree <fingerprint>] text`; board keeps `startTree`, `evidenceTree`, `checksFailing`
+  - [x] `done` refused when files changed after the last evidence, or the last `dave_check` failed
+  - [x] Fingerprint follows content (git tree hash in a temporary index), so committing does not stale evidence; `.dave/` excluded
+  - [x] Specific refusal messages for every rejected transition (was one generic sentence)
+  - [x] `/dave done force`, typed by the human only
+  - [ ] Hand-test: record evidence, edit a file, try `done`; commit, try `done` (checklist J4 to J8)
+- [~] **#3 Hooks using unused pi events** (`tool_result`, `agent_before_settle`).
+  - [x] Project check profile `.pi/checks.json` (argv lists, no shell), guard-protected; `dave_check` tool and `/dave check`
+  - [x] Check after edit: `afterEdit` commands run after `write`/`edit`/`multiedit`; failures appended to the tool result
+  - [x] Stop gate: one reminder per prompt, then the model may stop
+  - [ ] Hand-test in live pi: the two hooks fire (checklist J9 to J11). **Risk:** the mock pi in the tests does not
+    prove pi delivers these events or honors `continue: true` from `agent_before_settle`
 
 ## Tier 2: borrowed from other harnesses
 
