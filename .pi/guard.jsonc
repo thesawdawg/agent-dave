@@ -54,7 +54,7 @@
     { "command": ["git push", "git send-pack"], "mode": "never", "why": "push commits" },
     { "command": ["git commit", "npm install", "npm ci", "pip install", "uv add", "uv sync", "pi install"], "mode": "ask", "why": "install dependencies or commit changes" },
     // Never, even if you'd say yes: these need a person at the keyboard.
-    { "command": ["sudo", "doas", "su"], "mode": "never", "why": "run something as administrator" },
+    { "command": ["sudo", "sudoedit", "doas", "pkexec", "su"], "mode": "never", "why": "run something as administrator" },
     { "command": "chmod 777", "mode": "never", "why": "open a file to everyone" },
 
     // Shell tests and printing: the glue in multi-step commands ("if [ -d x ]; then ...; fi").

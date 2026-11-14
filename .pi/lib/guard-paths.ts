@@ -2,7 +2,7 @@
 // protection both start here, so a path is found the same way whichever tool the model picks.
 import os from "node:os";
 import path from "node:path";
-import { readOnlyStep, shellSteps, writeTargets, type Span, type Step } from "./guard-command.ts";
+import { ASSIGNERS, ASSIGNMENT, CHANGES_ALL, CHANGES_LAST, readOnlyStep, shellSteps, writeTargets, type Span, type Step } from "./guard-command.ts";
 
 /** A path a call names, where it sits in the command (for highlighting), and what the call does to it. */
 export type TouchedPath = Span & {
@@ -19,9 +19,7 @@ export type TouchedPath = Span & {
   changes: boolean;
 };
 
-/** Programs that change every path they're given, and ones that change only the last (the destination). */
-const CHANGES_ALL = new Set(["rm", "rmdir", "mv", "touch", "mkdir", "chmod", "chown", "chgrp", "truncate", "shred", "tee", "unlink"]);
-const CHANGES_LAST = new Set(["cp", "install", "ln"]);
+
 
 /** Programs that read every file under a folder they're given, always or with -r/-R/-a. */
 const READS_ALL = new Set(["rg", "ag", "ack", "tar", "zip", "7z", "rsync", "scp", "du"]);
@@ -71,7 +69,12 @@ export function shellPaths(line: string, cwd: string): TouchedPath[] {
     const args = step.variants.at(-1)!.slice(1).filter(w => !w.text.startsWith("-"));
     const changed = new Set((CHANGES_ALL.has(step.program) || (step.program === "sed" && flags.some(f => /^-\w*i/.test(f))) ? args : CHANGES_LAST.has(step.program) ? args.slice(-1) : []).map(w => w.start));
     const readsAll = READS_ALL.has(step.program) || (READS_ALL_WITH_FLAG.has(step.program) && flags.some(f => /^-\w*[rRa]\w*$|^--recursive$/.test(f)) && step.program !== "ls");
+    // "X=.env" (alone, in front of a command, or after export) sets a variable; it doesn't touch the file. A later "cat $X" is decided at run time.
+    const assigned = new Set<number>();
+    for (const w of step.variants[0]) { if (!ASSIGNMENT.test(w.text)) break; assigned.add(w.start); }
+    if (ASSIGNERS.has(step.program)) for (const w of args) if (ASSIGNMENT.test(w.text)) assigned.add(w.start);
     for (const w of [...step.readings.flat(), ...writeTargets(step)]) {
+      if (assigned.has(w.start)) continue;
       // "a=b>c" names a, b and c; a leading @ (curl -d @.env, -F f=@.env) sends that file.
       let at = w.start;
       const exactPlace = w.raw === w.text;

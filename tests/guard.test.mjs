@@ -340,3 +340,10 @@ test('wrapper flags that take a value keep the real program visible; system fold
     assert.equal(await h.call('bash', {command}), undefined, command);
   }
 });
+
+// Audit batch 4: a file held in a variable is decided when it runs; setting a variable isn't touching the file.
+test('a file held in a variable asks; assigning one does not trip the protected-file check', async () => {
+  const h = harness({rules: [{command: 'cat', mode: 'allow'}], otherCommands: 'allow', noOneToAsk: 'never'});
+  for (const command of ['cat $FILE', 'F=.env; cat $F', 'echo hi > $OUT']) assert.equal((await h.call('bash', {command}))?.block, true, command);
+  for (const command of ['X=.env', 'export K=~/.ssh/id_rsa', 'echo $PATH', 'cat $HOME/notes.txt']) assert.equal(await h.call('bash', {command}), undefined, command);
+});

@@ -67,6 +67,17 @@ const PRINTERS = new Set(["echo", "printf"]);
 /** Programs that only read the files they're given (find and git only for their read-only forms). echo and printf only print their words and cd only moves, so a path among them is read at most. */
 const READ_ONLY = new Set(["echo", "printf", "cd", "pushd", "popd", "cat", "head", "tail", "less", "more", "wc", "ls", "stat", "file", "grep", "egrep", "fgrep", "rg",
   "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "sha512sum", "du", "tree", "realpath", "readlink", "basename", "dirname", "jq", "yq", "nl", "od", "xxd", "hexdump", "strings"]);
+/** Programs that change every path they're given, and ones that change only the last (the destination). */
+export const CHANGES_ALL = new Set(["rm", "rmdir", "mv", "touch", "mkdir", "chmod", "chown", "chgrp", "truncate", "shred", "tee", "unlink"]);
+export const CHANGES_LAST = new Set(["cp", "install", "ln"]);
+/** Programs whose words are values, not files: a $VAR after them isn't a path. */
+const NOT_FILES = new Set(["echo", "printf", "cd", "pushd", "popd"]);
+/** Programs that set variables from "NAME=value" words: the value is text, not a file the command touches. */
+export const ASSIGNERS = new Set(["export", "local", "declare", "typeset", "readonly"]);
+/** $NAME or ${NAME} other than $HOME: a path that holds one is only known when the command runs. */
+const UNKNOWN_VAR = /\$\{?(?!HOME(?![A-Za-z0-9_]))[A-Za-z_]/;
+/** An assignment word, NAME=value. */
+export const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 // git commands that don't change the files they name (add and commit change git's records, not the files).
 const GIT_READ_ONLY = new Set(["status", "diff", "log", "show", "ls-files", "blame", "grep", "rev-parse", "describe", "branch", "remote", "add", "commit"]);
 
@@ -253,6 +264,11 @@ function dynamicReason(variants: Word[][], piece: Piece, first: boolean): string
     const given = args.some(w => /^-\w*c\w*$/.test(w.text));
     if (fromRedirect || (piece.after === "|" && !script && !given)) return `${program} runs code it reads from its input`;
   }
+  // "cat $FILE", "rm $DIR/x", "> $OUT": the file can't be checked before it runs, so it's decided then (asks).
+  const takesFiles = (READ_ONLY.has(program) && !NOT_FILES.has(program)) || CHANGES_ALL.has(program) || CHANGES_LAST.has(program);
+  const files = args.filter(w => !w.text.startsWith("-"));
+  const redirected = args.some((w, i) => /^\d*(>>?|>\||&>>?)/.test(w.bare) && UNKNOWN_VAR.test(/^\d*(>>?|>\||&>>?)$/.test(w.bare) ? args[i + 1]?.text ?? "" : w.text));
+  if ((takesFiles && files.some(w => UNKNOWN_VAR.test(w.text))) || redirected) return `a file it names is held in a variable, so it's only known when it runs`;
   const inline = INLINE_CODE[program];
   if (inline && args.some(w => inline.test(w.text))) return `${program} runs code written on the command line`;
   return undefined;
