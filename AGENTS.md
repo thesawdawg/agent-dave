@@ -92,8 +92,10 @@ Sawyer uses these GitHub accounts:
 
 - Confirm the target repository and account before remote changes.
 - Conventional Commits, small and focused, on feature branches.
-- Commit locally only. Never push, force-push, delete branches or tags, or rewrite
-  shared history — Sawyer pushes.
+- Commit locally by default. Push only when Sawyer asks for it, and only a push he
+  approves on the guard's approval card (it names the exact command). Never
+  force-push, delete branches or tags, or rewrite shared history unless Sawyer
+  explicitly asks for that specific action.
 
 ## Redmine
 
