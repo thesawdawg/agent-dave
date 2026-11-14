@@ -96,7 +96,8 @@
   // change only when you type RUN; AGENTS.md, .vscode and CI workflows always ask.
   // MCP tools whose server says they destroy or overwrite something.
   "destructiveTools": "ask",
-  // When nobody can answer (print mode, crew workers), "ask" becomes this.
+  // When nobody can answer (print mode, crew workers), "ask" becomes this. Always "never":
+  // with nobody to answer, an approval is never assumed.
   "noOneToAsk": "never",
 
   // The "Explain command" button on approval cards, and /guard explain for blocked calls, ask a
@@ -126,7 +127,7 @@
     "allowAt": 0.8,             // the judge's "allow" counts only at 80% or more; below that, the guard asks you
     "timeoutMs": 8000,          // how long the judge gets to answer once its model is loaded
     "coldStartMs": 30000,       // the first call, or the first after 30 idle minutes, loads the model first
-    "ifUnavailable": "ask",     // judge down or too slow: "ask", "never" or "allow"
+    "ifUnavailable": "ask",     // judge down or too slow: "ask" or "never"
     // The strictest answer the judge may give. "ask": when it says never, you're asked instead of blocked,
     // so a model's mistake can't lock you out. "never": its never blocks. Your own "never" rules always block.
     "maxVerdict": "ask",

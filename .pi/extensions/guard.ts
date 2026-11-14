@@ -168,6 +168,7 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
   });
   if (!Array.isArray(raw.rules)) problems.push(`"rules" should be a list in [ ... ]; no rules loaded`);
   const noOne = raw.noOneToAsk === "allow" ? "allow" : "never";
+  if (noOne === "allow") problems.push(`noOneToAsk: "allow" isn't supported (with nobody to answer, an approval is never assumed), so those calls are blocked`);
   let explainer: string | undefined;
   if (raw.explainer !== undefined) {
     const e = String(raw.explainer).trim();
@@ -176,6 +177,7 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
   }
   const j = raw.judge && typeof raw.judge === "object" ? raw.judge : {};
   const ifUnavailable = mode(j.ifUnavailable, "judge.ifUnavailable", "ask");
+  if (ifUnavailable === "allow") problems.push(`judge.ifUnavailable: "allow" isn't supported (a judge that can't answer can't approve anything), so it asks you instead`);
   if (j.maxVerdict !== undefined && j.maxVerdict !== "ask" && j.maxVerdict !== "never") {
     problems.push(`judge.maxVerdict: "${j.maxVerdict}" should be "ask" or "never"; using "never"`);
   }
@@ -989,6 +991,7 @@ export default function (pi: ExtensionAPI) {
     let mode = d.mode;
     // DAVE never turns an approval requirement into implicit permission.
     if (mode === "ask" && allowed.has(approvalKey)) mode = "allow";
+    // With nobody to answer (print mode, a crew worker), "ask" is blocked: no answer is never a yes.
     if (mode === "ask" && !ctx.hasUI) mode = "never";
     if (mode === "allow") return undefined;
     if (mode === "never") {
@@ -1124,7 +1127,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("guard", {
-    description: "Safety interlock: show rules, /guard explain [cmd], /guard clear-patterns, /guard test <cmd>, /guard judge [setup|off], /guard off|on",
+    description: "Safety interlock: show rules, /guard explain [cmd], /guard clear-patterns, /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard off|on",
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
       const rest = (args || "").trim().slice(sub.length).trim();
@@ -1165,13 +1168,23 @@ export default function (pi: ExtensionAPI) {
         return say(`guard is ON. Rules from ${config.source} apply again; session approvals and judge answers were cleared.`);
       }
       if (sub === "judge") return judgeCommand(restWords[0] || "", ctx);
-      if ((sub === "test" || sub === "test-file") && restWords.length) {
-        const [toolName, input] = sub === "test" ? ["bash", { command: rest }] : ["write", { path: rest }];
-        const d = await resolve(config, decide(config, toolName, input, ctx.cwd), toolName, input, ctx.cwd, ctx);
-        const mode = d.mode === "ask" && config.dial === "just-do-it" ? "allow (just-do-it)" : d.mode;
+      if ((sub === "test" || sub === "test-file" || sub === "test-read") && restWords.length) {
+        // The same path as a real call: built-in protection first, then the rules and the judge.
+        const [toolName, input]: [string, Record<string, unknown>] = sub === "test" ? ["bash", { command: rest }] : [sub === "test-read" ? "read" : "write", { path: rest }];
+        const label = sub === "test" ? rest : `${toolName} ${rest}`;
+        const hits = protectedTouches(toolName, input, ctx.cwd);
+        const lastLine = (l?: string) => (l ? `\n  → then the LAST LOOK stops it: it could ${l}. It runs only if you type RUN.` : "");
+        const secret = hits.find((h) => h.level === "secret");
+        if (secret) return say(`${label}\n  → NEVER: use ${secret.what} (${secret.text})\n  decided by built-in protection; guard.jsonc can't change it`);
+        const guarded = hits.find((h) => h.level === "guard" && h.access === "write");
+        if (guarded) return say(`${label}\n  → RUN: change ${guarded.what} (${guarded.text})\n  decided by built-in protection: runs only if you type RUN; blocked when nobody is there` + lastLine(catastropheIn(toolName, input, ctx.cwd)));
+        let d = await resolve(config, decide(config, toolName, input, ctx.cwd), toolName, input, ctx.cwd, ctx);
+        const sensitive = hits.find((h) => h.level === "sensitive" && h.access === "write");
+        if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive.what} (${sensitive.text})`, source: "built-in protection: always asks" };
+        const mode = d.mode;
         const last = catastropheIn(toolName, input, ctx.cwd);
         const stepLines = d.steps && d.steps.length > 1 ? d.steps.map((st) => `\n    ${STEP_ICON[st.mode]} ${brief(st.text)} · ${stepVerdict(st)}`).join("") : "";
-        return say(`${sub === "test" ? rest : "write " + rest}\n  → ${mode.toUpperCase()}: ${d.why}\n  decided by ${d.source}${stepLines}` +
+        return say(`${label}\n  → ${mode.toUpperCase()}: ${d.why}\n  decided by ${d.source}${stepLines}` +
           (last && mode !== "never" ? `\n  → then the LAST LOOK stops it: it could ${last}. It runs only if you type RUN.` : "") +
           (on ? "" : `\n  ! guard is OFF, so only the last look applies right now. /guard on turns the rules back on.`));
       }

@@ -169,6 +169,7 @@ test('a file rule sees curl-style @file arguments', async () => {
 
 test('built-in protection: secrets are never read or changed, whatever guard.jsonc says, even with the guard off', async () => {
   const h = scripted({rules: [], otherCommands: 'allow', readOutsideThisFolder: 'allow', dial: 'just-do-it'}, []);
+  writeFileSync(path.join(h.ctx.cwd, '.env'), 'KEY=1');
   for (const [tool, input] of [['read', {path: '~/.ssh/id_ed25519'}], ['read', {path: path.join(homedir(), '.pi/agent/auth.json')}],
     ['grep', {pattern: 'KEY', path: '~/.aws'}], ['bash', {command: 'cat ~/.ssh/id_rsa'}], ['bash', {command: 'cd ~/.ssh && cat id_rsa'}],
     ['bash', {command: 'cat .e*'}], ['bash', {command: "cat .e''nv"}], ['mcp__fs__read_file', {path: '~/.netrc'}], ['read', {path: '.env.local'}]])
@@ -270,7 +271,8 @@ test('the last look reads commands as the shell will run them', async () => {
   for (const command of ['rm -rf "$HOME"', 'rm -rf ${HOME}', `rm -rf ${home}`, `rm -rf ${home}/`, 'rm --recursive --force ~', 'cd ~ && rm -rf *',
     'cd / && rm -rf *', `find ${home} -delete`, 'chmod -R 000 ~', 'git push origin +main', 'mv ~ /tmp/x', "r''m -rf ~"]) {
     await h.commands.guard.handler(`test ${command}`, h.ctx);
-    assert.match(said.at(-1), /LAST LOOK stops it/, command);
+    // Some forms are already blocked by the built-in protection (rm -rf * in a home folder that holds keys).
+    assert.match(said.at(-1), /LAST LOOK stops it|NEVER: use .*built-in protection/s, command);
   }
   await h.commands.guard.handler('test rm -rf ~/project/build', h.ctx);
   assert.doesNotMatch(said.at(-1), /LAST LOOK/, 'an ordinary folder under home is fine');
@@ -283,4 +285,22 @@ test('an exact rule is exact step for step, and a comma inside a rule\'s text su
   writeFileSync(path.join(cwd, '.pi/guard.jsonc'), '{ "rules": [ { "command": "python3 x.py \\"a, ]\\"", "exact": true, "mode": "allow" }, ], "otherCommands": "ask", }');
   assert.equal(await h.call('bash', {command: 'python3 x.py "a, ]"'}), undefined);
   assert.equal(h.asked.length, 1);
+});
+test('/guard test agrees with the real check, and the documented settings do what they say', async () => {
+  const cfg = {dial: 'just-do-it', rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'ask', noOneToAsk: 'allow', judge: {url: 'http://judge.invalid', model: 'stub', ifUnavailable: 'allow'}};
+  const h = scripted(cfg, ['No']);
+  const said = [];
+  h.ctx.ui.notify = (s) => said.push(s);
+  await h.commands.guard.handler('test rm x', h.ctx);
+  assert.match(said.at(-1), /→ ASK: delete|→ ASK/, 'just-do-it still asks, as the real check does');
+  await h.commands.guard.handler('test cat ~/.ssh/id_rsa', h.ctx);
+  assert.match(said.at(-1), /NEVER.*built-in protection/s);
+  await h.commands.guard.handler('test-read /etc/hostname', h.ctx);
+  assert.match(said.at(-1), /read \/etc\/hostname/);
+  await h.commands.guard.handler('', h.ctx);
+  assert.match(said.at(-1), /ifUnavailable: "allow" isn't supported/);
+  assert.match(said.at(-1), /noOneToAsk: "allow" isn't supported/);
+  const headless = scripted(cfg, []);
+  headless.ctx.hasUI = false;
+  assert.equal((await headless.call('bash', {command: 'rm x'}))?.block, true, 'with nobody there, an ask is blocked, whatever noOneToAsk says');
 });

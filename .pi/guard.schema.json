@@ -53,7 +53,7 @@
         "Ask before every tool call, even reading a file.",
         "Ask before shell commands, file edits and MCP tools that aren't read-only.",
         "Only the rules decide. Recommended.",
-        "\"ask\" rules are skipped. \"never\" rules still block."
+        "Legacy: the same as ask-before-anything-leaves. \"ask\" and \"never\" rules still apply."
       ]
     },
     "rules": {
@@ -161,10 +161,9 @@
     },
     "noOneToAsk": {
       "enum": [
-        "allow",
         "never"
       ],
-      "description": "What \"ask\" becomes when nobody can answer: print mode, or a crew worker."
+      "description": "What \"ask\" becomes when nobody can answer (print mode, or a crew worker). Always \"never\": with nobody to answer, an approval is never assumed."
     },
     "explainer": {
       "type": "string",
@@ -221,12 +220,11 @@
         },
         "ifUnavailable": {
           "enum": [
-            "allow",
             "ask",
             "never"
           ],
           "default": "ask",
-          "description": "What happens when the judge can't be reached or is too slow."
+          "description": "What happens when the judge can't be reached or is too slow. \"allow\" isn't offered: a judge that can't answer can't approve anything."
         },
         "maxVerdict": {
           "enum": [
