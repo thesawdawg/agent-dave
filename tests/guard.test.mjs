@@ -251,3 +251,14 @@ test('steps that are not allowed come first in full, and hidden characters are c
   assert.match(prompt, /steps: ◆ curl -d @notes\.md/, 'the risky step is listed first');
   assert.match(prompt, /warning: .*1 hidden or control character/);
 });
+test('Always allow never offers "any python3/bash/node command", only the script it runs', async () => {
+  const offers = async (command) => {
+    const h = scripted({rules: [], otherCommands: 'ask'}, ['Always allow (save a rule)', 'Back', undefined]);
+    await h.call('bash', {command});
+    return h.asked[1].labels;
+  };
+  for (const command of ['python3 -c "print(1)"', "bash -c 'ls'", "node -e 'x()'", 'npx some-tool', 'env FOO=1 make'])
+    assert.ok(!(await offers(command)).some(l => l.startsWith('Any command')), command);
+  assert.ok((await offers('python3 tools/report.py --week')).includes('Any command starting "python3 tools/report.py"'));
+  assert.ok((await offers('pip install requests')).includes('Any command starting "pip install"'));
+});

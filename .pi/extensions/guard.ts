@@ -219,6 +219,9 @@ const MAX_STATE_CHARS = 16000;
 // ignores num_ctx in the request. 16384 fits MAX_STATE_CHARS of plain text plus the policy.
 const MIN_JUDGE_CTX = 16384;
 const ALWAYS_ALLOW = "Always allow (save a rule)";
+/** Programs that run whatever code or command they're given: "always allow python3" would allow anything. */
+const RUNS_ANYTHING = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish", "python", "python3", "node", "deno", "bun", "perl", "ruby", "php", "lua",
+  "eval", "exec", "xargs", "env", "find", "awk", "gawk", "make", "npx", "pnpx", "bunx", "uvx", "pipx", "sudo", "doas", "nohup", "timeout", "watch", "nice", "command", "ssh", "docker", "kubectl", "script", "osascript"]);
 const ALWAYS_BLOCK = "Always block (save a rule)";
 
 // When each judge (address + model) last answered. Until it has, or once Ollama's keep_alive
@@ -784,6 +787,21 @@ export default function (pi: ExtensionAPI) {
     return mode;
   }
 
+  /**
+   * The prefix an "Any command starting …" rule would use, or "" when none is safe to offer.
+   * "pip install requests" → "pip install". For programs that run whatever they're given (python3,
+   * bash, node, npx, make, env …) only a named script is offered: "python3 tools/report.py".
+   */
+  function rulePrefix(words: string[]): string {
+    if (!words.length) return "";
+    const program = baseWord(words[0]);
+    if (RUNS_ANYTHING.has(program)) {
+      const script = words[1];
+      return script && !script.startsWith("-") && /[/.]/.test(script) ? `${program} ${script}` : "";
+    }
+    return [program, ...(words[1] && /^[a-z][\w-]*$/i.test(words[1]) ? [words[1]] : [])].join(" ");
+  }
+
   // "Always allow" / "Always block": save a rule at the top of guard.jsonc, so the answer sticks.
   // For a multi-step command the rule is for a risky step ("rm -r -- tests"), not the whole script,
   // so it applies wherever that step turns up again. Returns like promptPattern.
@@ -797,7 +815,7 @@ export default function (pi: ExtensionAPI) {
       const line = squash(target.text);
       // "pip install requests" → "pip install"; a lone flag or path after the program isn't part of it.
       const words = shellSteps(line)[0]?.variants.at(-1)?.map((w) => w.text) ?? [];
-      const prefix = words.length ? [baseWord(words[0]), ...(words[1] && /^[a-z][\w-]*$/i.test(words[1]) ? [words[1]] : [])].join(" ") : "";
+      const prefix = rulePrefix(words);
       offers.set(`Only "${brief(line)}"`, { command: line, exact: true, what: `"${brief(line)}"` });
       // Saved at the top, a broad allow rule wins over the rule that asked (only "never" rules beat it). Say so.
       const overrides = mode === "allow" && target.rule && target.rule.n > 0 ? ` (wins over rule ${target.rule.n}: ${target.rule.why})` : "";
