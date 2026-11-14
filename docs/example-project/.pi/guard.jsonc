@@ -50,6 +50,9 @@
 
   "outsideThisFolder": "ask",
   "readOutsideThisFolder": "ask",
+  // Installed skills (~/.pi/agent/skills, ~/.agents/skills): read them and run their scripts without asking.
+  // Changing one always needs RUN. "ask" turns this off.
+  "installedSkills": "allow",
   "destructiveTools": "ask",
   "noOneToAsk": "never",
 

@@ -2,7 +2,7 @@
 // protection both start here, so a path is found the same way whichever tool the model picks.
 import os from "node:os";
 import path from "node:path";
-import { ASSIGNERS, ASSIGNMENT, CHANGES_ALL, CHANGES_LAST, readOnlyStep, shellSteps, writeTargets, type Span, type Step } from "./guard-command.ts";
+import { ASSIGNERS, ASSIGNMENT, CHANGES_ALL, CHANGES_LAST, READS_CODE, readOnlyStep, shellSteps, writeTargets, type Span, type Step } from "./guard-command.ts";
 
 /** A path a call names, where it sits in the command (for highlighting), and what the call does to it. */
 export type TouchedPath = Span & {
@@ -17,6 +17,8 @@ export type TouchedPath = Span & {
   readsAll: boolean;
   /** The call really changes this path: a redirect target, or what rm, mv, tee, touch… (or the destination of cp) name. */
   changes: boolean;
+  /** The path is what the step runs: its program, or the script given to an interpreter (bash x.sh, python3 x.py). */
+  runs: boolean;
 };
 
 
@@ -48,7 +50,7 @@ export function toolPaths(toolName: string, input: Record<string, unknown>, cwd:
   // grep's file filter can name files too: grep {glob: ".env*"}.
   if (toolName === "grep" && typeof input.glob === "string") found.push(path.join(typeof input.path === "string" ? input.path : ".", input.glob));
   if (!found.length && READ_TOOLS.has(toolName)) found.push(".");
-  return found.map(text => ({ text, start: 0, end: text.length, abs: path.resolve(cwd, expandHome(text)), access, glob: isGlob(expandHome(text)), nameOnly: false, readsAll: toolName === "grep", changes: access === "write" }));
+  return found.map(text => ({ text, start: 0, end: text.length, abs: path.resolve(cwd, expandHome(text)), access, glob: isGlob(expandHome(text)), nameOnly: false, readsAll: toolName === "grep", changes: access === "write" , runs: false}));
 }
 
 /**
@@ -68,6 +70,12 @@ export function shellPaths(line: string, cwd: string): TouchedPath[] {
     // The words after the program that aren't flags: what rm, tee, cp… act on.
     const args = step.variants.at(-1)!.slice(1).filter(w => !w.text.startsWith("-"));
     const changed = new Set((CHANGES_ALL.has(step.program) || (step.program === "sed" && flags.some(f => /^-\w*i/.test(f))) ? args : CHANGES_LAST.has(step.program) ? args.slice(-1) : []).map(w => w.start));
+    // What this step runs: its program word, and the script an interpreter is given. Not for code built at run time.
+    const first = step.variants.at(-1)![0];
+    const script = READS_CODE.has(step.program) ? args[0] : undefined;
+    const runWords = new Set<number>(step.dynamic ? [] : [first?.start, script?.start].filter((n): n is number => n !== undefined));
+    // cp and install read every operand but the last (the destination), unless -t names the destination first.
+    const sources = new Set((step.program === "cp" || step.program === "install") && !flags.some(f => /^(-\w*t\w*|--target-directory.*)$/.test(f)) ? args.slice(0, -1).map(w => w.start) : []);
     const readsAll = READS_ALL.has(step.program) || (READS_ALL_WITH_FLAG.has(step.program) && flags.some(f => /^-\w*[rRa]\w*$|^--recursive$/.test(f)) && step.program !== "ls");
     // "X=.env" (alone, in front of a command, or after export) sets a variable; it doesn't touch the file. A later "cat $X" is decided at run time.
     const assigned = new Set<number>();
@@ -88,9 +96,9 @@ export function shellPaths(line: string, cwd: string): TouchedPath[] {
         seen.add(key);
         const expanded = expandHome(text);
         const abs = path.isAbsolute(expanded) ? expanded : path.resolve(base ?? cwd, expanded);
-        const access = writes.has(`${w.start}:${w.text}`) || !readOnly ? "write" : "read";
         const changes = writes.has(`${w.start}:${w.text}`) || changed.has(w.start);
-        out.push({ text, start, end, abs, access, glob: isGlob(expanded), nameOnly: !base && !path.isAbsolute(expanded), readsAll, changes });
+        const access = changes || (!readOnly && !sources.has(w.start)) ? "write" : "read";
+        out.push({ text, start, end, abs, access, glob: isGlob(expanded), nameOnly: !base && !path.isAbsolute(expanded), readsAll, changes, runs: runWords.has(w.start) && text === w.text });
       }
     }
     if (!step.nested && step.program === "cd") dir = cdTarget(step, dir);

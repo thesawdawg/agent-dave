@@ -56,7 +56,7 @@ const HEADERS = new Set(["for", "select", "case"]);
 /** Shells: given -c, they run the next word as a command line. */
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "fish", "su", "script"]);
 /** Programs that run code they read from a pipe or a redirect when given no script. */
-const READS_CODE = new Set([...SHELLS, "source", ".", "python", "python3", "node", "perl", "ruby", "php", "deno", "bun", "lua", "tclsh"]);
+export const READS_CODE = new Set([...SHELLS, "source", ".", "python", "python3", "node", "perl", "ruby", "php", "deno", "bun", "lua", "tclsh"]);
 /** Interpreters and the flags that make them run code written on the command line. */
 const INLINE_CODE: Record<string, RegExp> = {
   python: /^-\w*c$/, python3: /^-\w*c$/, node: /^(-e|-p|--eval|--print)$/, deno: /^eval$/, bun: /^(-e|--eval)$/,

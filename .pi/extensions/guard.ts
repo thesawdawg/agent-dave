@@ -15,15 +15,16 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { patternMatches, recommendPatterns, simpleWords, validPattern, type GuardPattern } from "../lib/guard-pattern.ts";
 import { askCard, hiddenCount, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
-import { allowable, baseWord, commandRuleHits, globRe, shellSteps, squash, stepRuleHits, withoutComments, type Span, type Step } from "../lib/guard-command.ts";
+import { allowable, baseWord, commandRuleHits, globRe, readOnlyStep, shellSteps, squash, stepRuleHits, withoutComments, type Span, type Step } from "../lib/guard-command.ts";
 import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
 import { CHECK_TIMEOUT_MS, checkCall } from "../lib/model-check.ts";
 import type { TSchema } from "typebox";
 import { activityBoard } from "../lib/activity.ts";
-import { PROTECTION_SUMMARY, globMayHitSecret, insideProtection, protection, realish } from "../lib/guard-protect.ts";
+import { PROTECTION_SUMMARY, globMayHitSecret, inSkillRoot, insideProtection, protection, realish } from "../lib/guard-protect.ts";
 import { cdTarget, expandHome, shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
+import { skillUse } from "../lib/guard-skills.ts";
 import os from "node:os";
 import path from "node:path";
 
@@ -34,7 +35,7 @@ type Judge = JudgeLink & JudgeRules;
 type Dial = "ask-before-everything" | "ask-before-changes" | "ask-before-anything-leaves" | "trust-the-model" | "dave-take-the-wheel";
 type Rule = { pattern?: GuardPattern; command?: string[]; exact?: boolean; file?: string[]; tool?: string[]; access: "write" | "read" | "any"; mode: Mode; why: string; n: number };
 // explainer: "provider/model" for the Explain button; unset means DAVE's current model.
-type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
+type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; installedSkills: "allow" | "ask"; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
 // rule: the rule that decided, if one did. hits: the parts of the command (or path) that made it decide.
 // steps: for a shell line, how each simple command in it was decided (the strictest one decides the line).
 // dynamic: why part of a shell line is only decided when it runs ($G push, eval, text piped into sh).
@@ -81,6 +82,7 @@ const FALLBACK: Omit<Config, "source"> = {
   rules: [{ command: ["sudo", "doas", "su"], access: "write", mode: "never", why: "run something as administrator", n: 1 }],
   outsideThisFolder: "ask",
   readOutsideThisFolder: "ask",
+  installedSkills: "allow",
   destructiveTools: "ask",
   noOneToAsk: "never",
   judgeRules: JUDGE_DEFAULTS,
@@ -183,6 +185,7 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
     rules.push({ pattern, command, exact: r.exact === true && !!command, file, tool, access, mode: ruleMode, why: String(r.why || what), n });
   });
   if (!Array.isArray(raw.rules)) problems.push(`"rules" should be a list in [ ... ]; no rules loaded`);
+  if (raw.installedSkills !== undefined && raw.installedSkills !== "allow" && raw.installedSkills !== "ask") problems.push(`installedSkills: "${raw.installedSkills}" isn't allow or ask; using "allow"`);
   const noOne = raw.noOneToAsk === "allow" ? "allow" : "never";
   if (noOne === "allow") problems.push(`noOneToAsk: "allow" isn't supported (with nobody to answer, an approval is never assumed), so those calls are blocked`);
   let explainer: string | undefined;
@@ -217,6 +220,7 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
     judgeRules,
     outsideThisFolder: mode(raw.outsideThisFolder, "outsideThisFolder", "ask"),
     readOutsideThisFolder: mode(raw.readOutsideThisFolder, "readOutsideThisFolder", "ask"),
+    installedSkills: raw.installedSkills === "ask" ? "ask" : "allow",
     destructiveTools: mode(raw.destructiveTools, "destructiveTools", "ask"),
     noOneToAsk: noOne,
     explainer,
@@ -569,8 +573,10 @@ export default function (pi: ExtensionAPI) {
      * shell (echo x > .git/hooks/x). A read rule covers what read tools read, and anything a shell
      * command names, since it may read it too (curl -d @x). Other tools (MCP) may do either.
      */
+    // Running an installed skill's script is not a change to it, so a rule about changes does not cover it.
+    const skillRun = (t: TouchedPath) => config.installedSkills === "allow" && t.runs && !t.changes && inSkillRoot(t.abs);
     const fileHits = (r: Rule, within?: Span): TouchedPath[] => touched.filter((t) =>
-      (!within || (t.start >= within.start && t.end <= within.end)) && (r.access !== "write" || t.access === "write")
+      (!within || (t.start >= within.start && t.end <= within.end)) && (r.access !== "write" || (t.access === "write" && !skillRun(t)))
       && (r.access !== "read" || t.access === "read" || command !== undefined || !(WRITES.has(toolName) || READS.has(toolName)))
       && r.file!.some((p) => names(p, t)));
     // The subject in the approval card is the command or the path; a match on it highlights all of it.
@@ -635,6 +641,11 @@ export default function (pi: ExtensionAPI) {
           const hits = stepMatches(r, step);
           if (hits) return { ...at, ...rule(r, hits), hits };
         }
+        // An installed skill at work: running its script, or only reading its files. Rules above still win, so an
+        // "ask" or "never" rule for a skill's script holds. The strict dial asks about everything, so it skips this.
+        const use = config.installedSkills === "allow" && config.dial !== "ask-before-everything" && !step.dynamic && allowable(step)
+          ? skillUse(touched.filter((t) => t.start >= step.start && t.end <= step.end), readOnlyStep(step), cwd) : undefined;
+        if (use) return { ...at, mode: "allow" as const, why: use === "run" ? "run an installed skill's script" : "read an installed skill's files", source: "installedSkills in " + config.source, hits: [{ start: step.start, end: step.end }] };
         return { ...at, mode: unknown.mode, why: unknown.why, source: unknown.source, hits: [{ start: step.start, end: step.end }] };
       };
       const decided = steps.map((step) => {
@@ -664,7 +675,9 @@ export default function (pi: ExtensionAPI) {
       if (target && WRITES.has(toolName) && outside(target)) {
         return { mode: config.outsideThisFolder, why: "change a file outside this folder", source: `outsideThisFolder in ${config.source}`, key: "outside" };
       }
-      if (READS.has(toolName) && touched.some((t) => outside(t.abs))) {
+      // An installed skill's own files are read as part of using it (installedSkills in guard.jsonc).
+      const skillRead = (t: TouchedPath) => config.installedSkills === "allow" && inSkillRoot(t.abs);
+      if (READS.has(toolName) && touched.some((t) => outside(t.abs) && !skillRead(t))) {
         return { mode: config.readOutsideThisFolder, why: "read files outside this folder", source: `readOutsideThisFolder in ${config.source}`, key: "outside-read" };
       }
       const hints = pi.getAllTools().find((t) => t.name === toolName)?.annotations;
@@ -1060,10 +1073,12 @@ export default function (pi: ExtensionAPI) {
       });
       return { block: { block: true, reason } };
     }
-    const guarded = hits.filter((h) => h.level === "guard" && h.access === "write");
+    const cfg = load(ctx.cwd).config;
+    // Running an installed skill's script (dave.sh config) reads it; it is not a change to the file. Changing a skill still needs RUN.
+    const runsSkill = (h: (typeof hits)[number]) => cfg.installedSkills === "allow" && h.runs && !h.changes && inSkillRoot(h.abs);
+    const guarded = hits.filter((h) => h.level === "guard" && h.access === "write" && !runsSkill(h));
     // A never rule still wins: no RUN card for something the rules forbid outright; the gate blocks it.
     // Not under dave-take-the-wheel, where the gate wouldn't block it: the guard's own files still need RUN.
-    const cfg = load(ctx.cwd).config;
     if (guarded.length && on && cfg.dial !== "dave-take-the-wheel" && decide(cfg, event.toolName, input, ctx.cwd).mode === "never") return undefined;
     if (guarded.length) {
       const [first] = guarded;
@@ -1397,7 +1412,7 @@ export default function (pi: ExtensionAPI) {
       const lines = [
         `guard is ${on ? "ON" : "OFF"} · rules from ${config.source} · dial: ${config.dial}`,
         ...config.rules.map((r) => `  ${String(r.n).padStart(2)}. ${r.mode.padEnd(6)} ${r.command ? (r.exact ? "exact command" : "command") : r.file ? `file (${r.access === "write" ? "changes only" : r.access})` : r.pattern ? "pattern" : "tool"}: ${(r.pattern ? [`${r.pattern.tool} ${r.pattern.glob}`] : (r.command || r.file || r.tool)!).join(", ")}  · ${r.why}`),
-        `  other commands: ${config.otherCommands ?? "the dial decides"} · changes outside this folder: ${config.outsideThisFolder} · reads outside this folder: ${config.readOutsideThisFolder} · destructive MCP tools: ${config.destructiveTools} · nobody to ask: ${config.noOneToAsk}`,
+        `  other commands: ${config.otherCommands ?? "the dial decides"} · changes outside this folder: ${config.outsideThisFolder} · reads outside this folder: ${config.readOutsideThisFolder} · installed skills (read, run): ${config.installedSkills} · destructive MCP tools: ${config.destructiveTools} · nobody to ask: ${config.noOneToAsk}`,
         `  built-in, always on (guard.jsonc can't change these):`,
         `    never read or changed: ${PROTECTION_SUMMARY.secret.join(", ")}`,
         `    changes need you to type RUN: ${PROTECTION_SUMMARY.guard.join(", ")}`,

@@ -157,6 +157,15 @@
       "$ref": "#/definitions/mode",
       "description": "Reading a file outside this folder with the read, grep, find or ls tools. Secrets (~/.ssh, ~/.aws, .env files, private keys) are never readable, whatever this says."
     },
+    "installedSkills": {
+      "type": "string",
+      "enum": [
+        "allow",
+        "ask"
+      ],
+      "default": "allow",
+      "description": "Your installed skills (~/.pi/agent/skills and ~/.agents/skills): \"allow\" lets DAVE read their files and run their scripts without asking; \"ask\" treats them like any other file or command. Changing a skill always needs you to type RUN, whatever this says."
+    },
     "destructiveTools": {
       "$ref": "#/definitions/mode",
       "description": "MCP tools whose server marks them as destructive."

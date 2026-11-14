@@ -30,7 +30,7 @@ const NOT_SECRET = /^\.env\.(example|sample|template|defaults|dist)$/;
 /** The guard's own files and the agent's config, in the project. */
 const GUARD_PROJECT = [".pi/guard.jsonc", ".pi/guard.schema.json", ".pi/extensions", ".pi/lib", ".pi/mcp.json", ".pi/settings.json", ".pi/agents", ".pi/checks.json"];
 /** pi's own settings and extensions, and shell startup files, which run code in every new shell. */
-const GUARD_HOME = [".pi/agent", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".config/fish/config.fish"];
+const GUARD_HOME = [".pi/agent", ".agents/skills", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".config/fish/config.fish"];
 /** Files that steer agents or run code for you. */
 const SENSITIVE_PROJECT = ["AGENTS.md", "CLAUDE.md", ".envrc", ".vscode", ".github/workflows", ".git/hooks"];
 const RANK: Record<ProtectionLevel, number> = { secret: 0, guard: 1, sensitive: 2 };
@@ -41,6 +41,13 @@ export const PROTECTION_SUMMARY = {
   guard: [...GUARD_PROJECT, ...GUARD_HOME.map(p => `~/${p}`)],
   sensitive: SENSITIVE_PROJECT,
 };
+
+/**
+ * The user's installed skills, in the folders pi and the Agent Skills convention use. Reading a skill and
+ * running its scripts is how a skill works, so guard.jsonc's "installedSkills" setting lets both through; changing
+ * them stays behind RUN (they sit under GUARD_HOME), or a model could write a script and then run it unasked.
+ */
+const SKILL_ROOTS = [".pi/agent/skills", ".agents/skills"];
 
 const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 
@@ -147,4 +154,10 @@ export function globMayHitSecret(word: string, cwd: string): boolean {
     return SECRET_PLACES.some(([place]) => dirs.test(path.join(home, place)) || dirs.test(path.dirname(path.join(home, place))))
       || dirs.test(path.join(home, ".ssh"));
   });
+}
+
+/** Is this path in an installed-skill folder, by how it is written or by where it really leads? */
+export function inSkillRoot(abs: string): boolean {
+  const roots = SKILL_ROOTS.map(r => path.join(os.homedir(), r));
+  return [abs, realish(abs)].some(p => roots.some(r => inside(p, r)));
 }

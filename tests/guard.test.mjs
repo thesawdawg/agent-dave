@@ -435,3 +435,21 @@ test('dave-take-the-wheel: never rules become questions the model answers; prote
   await h.commands.guard.handler('dial dave-take-the-wheel', h.ctx);
   assert.match(said.at(-1)[1], /add "yes"/, '/guard dial asks for a trailing yes');
 });
+
+test('installed skills can be read and their scripts run; changing one still needs RUN', async () => {
+  const skill = path.join(homedir(), '.pi/agent/skills/demo-skill');
+  // The shipped rule set asks before any change under ~/.pi/agent; running a script there is not a change.
+  const base = {rules: [{file: '~/.pi/agent', mode: 'ask'}], otherCommands: 'ask'};
+  const h = harness(base);
+  for (const command of [`${skill}/scripts/run.sh config`, `bash ${skill}/scripts/run.sh`, `cat ${skill}/SKILL.md`])
+    assert.equal(await h.call('bash', {command}), undefined, command);
+  assert.equal(await h.call('read', {path: `${skill}/SKILL.md`}), undefined);
+  // Editing a skill, or running something that is not an installed skill, is not let through.
+  for (const command of [`rm ${skill}/SKILL.md`, `sed -i s/a/b/ ${skill}/SKILL.md`, `echo x > ${skill}/scripts/run.sh`, '.pi/skills/demo/scripts/run.sh'])
+    assert.equal((await h.call('bash', {command})).block, true, command);
+  assert.equal((await h.call('write', {path: `${skill}/SKILL.md`, content: 'x'})).block, true);
+  // "installedSkills": "ask" puts the old behavior back.
+  const strict = harness({...base, installedSkills: 'ask'});
+  assert.equal((await strict.call('bash', {command: `${skill}/scripts/run.sh config`})).block, true);
+  assert.equal((await strict.call('read', {path: `${skill}/SKILL.md`})).block, true);
+});
