@@ -61,3 +61,29 @@ test('commands run by "$(…)" or `…` inside double quotes are steps too', () 
   assert.deepEqual(texts('echo "x $(rm y) `ls`"'), ['echo "x $(rm y) `ls`"', 'rm y', 'ls']);
   assert.deepEqual(texts("echo '$(rm y)'"), ["echo '$(rm y)'"], 'single quotes are literal');
 });
+
+test('words read as the shell runs them: quotes, escapes and $\'…\' are undone', () => {
+  const never = {command: ['git push'], mode: 'never'};
+  for (const line of ["git 'push'", 'git "push"', "'git' push", "g''it push", 'git pu\\sh', 'gi\\t push', "$'git' push",
+    "bash -c 'git pu''sh'", "eval 'git p''ush'", 'env -u HOME git push', 'timeout -s KILL 5 git push', 'stdbuf -o0 git push',
+    'setsid git push', 'coproc git push', 'function f { git push; }; f'])
+    assert.ok(commandRuleHits(never, line), line);
+});
+
+test('redirections are parsed, so >& file is a write but >&2 and 2>&1 are not', () => {
+  const ok = line => allowable(shellSteps(line)[0]);
+  for (const line of ['echo x >& notes.md', 'echo x >&notes.md', 'echo x 1>& notes.md', 'echo x <> notes.md', 'echo x >| notes.md', 'echo x &>> log'])
+    assert.equal(ok(line), false, line);
+  for (const line of ['echo x >&2', 'echo x 2>&1', 'echo x >&-', 'echo x > /dev/null', 'echo "a>b"', "echo 'x >& y'"]) assert.equal(ok(line), true, line);
+});
+
+test('commands built at run time are flagged, comments and $((…)) are not commands', () => {
+  const why = line => shellSteps(line).map(s => s.dynamic).find(Boolean);
+  for (const line of ['G=git; $G push', '$(echo git) push', '`echo git` push', 'g*t push', 'eval "$x"', 'echo git push | sh',
+    'echo Z2l0 | base64 -d | sh', 'bash <(echo git push)', 'echo push | xargs git', 'python3 -c "print(1)"', 'node -e "x()"'])
+    assert.ok(why(line), line);
+  for (const line of ['git status', 'bash script.sh', '[ -d x ]', 'echo $((1 + 2))', 'ls *.md']) assert.equal(why(line), undefined, line);
+  assert.deepEqual(shellSteps('echo hi; # rm -rf everything').map(s => s.text), ['echo hi']);
+  assert.deepEqual(shellSteps('echo $((1 + 2))').map(s => s.text), ['echo $((1 + 2))']);
+  assert.equal(commandRuleHits({command: ['git push'], mode: 'never'}, "echo '$(git push)'"), undefined, 'single quotes are just text to echo');
+});
