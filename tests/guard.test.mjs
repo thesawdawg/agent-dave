@@ -107,3 +107,9 @@ test('/guard explain explains the last blocked call with a clean, configurable m
   assert.ok(asked.context.messages[0].content.includes('git push origin'));
   assert.ok(h.entries.at(-1).data.blocks.some(b => b.text === 'Uploads your commits.'));
 });
+test('a never rule still blocks inside if/then, loops, ! and { }', async () => {
+  const h = harness(config, true);
+  for (const command of ['if true; then git push origin; fi', 'for r in a; do git push $r; done', '! git push', '{ git push; }'])
+    assert.equal((await h.call('bash', {command})).block, true, command);
+  assert.equal(h.prompts(), 0, 'blocked outright, never asked');
+});

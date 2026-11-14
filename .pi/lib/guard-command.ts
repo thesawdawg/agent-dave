@@ -12,6 +12,10 @@ type Quoted = { text: string; start: number };
 /** Programs that run another command: "sudo rm x" is checked as both "sudo rm x" and "rm x". */
 export const WRAPPERS = new Set(["sudo", "doas", "env", "nohup", "time", "nice", "exec", "command", "xargs", "timeout", "watch", "builtin"]);
 const SEPARATORS = /\|\||&&|[;|&\n()`]|\$\(/g;
+/** Shell syntax that can come before a command: "if git push", "then rm x", "! cmd", "{ cmd". Skipped. */
+const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "done", "esac"]);
+/** Shell syntax whose words aren't a command at all: "for f in a b", "case $x in". The part is skipped. */
+const HEADERS = new Set(["for", "select", "case", "function"]);
 const QUOTES = /'([^']*)'|"((?:\\.|[^"\\])*)"/g;
 
 /** A glob as a regex: * stays within one path segment, ** crosses them, ? is one character. */
@@ -60,6 +64,9 @@ export function commandWords(line: string, base = 0): { parts: Word[][][]; quote
     for (let words of starts) {
       const variants: Word[][] = [];
       while (words.length) {
+        // Keywords and braces aren't programs: "then rm x" runs rm. Without this, a rule for rm never sees it.
+        if (KEYWORDS.has(words[0].text)) { words = words.slice(1); continue; }
+        if (HEADERS.has(words[0].text)) break;
         variants.push(words);
         if (/^[A-Za-z_]\w*=/.test(words[0].text)) { words = words.slice(1); continue; }
         if (!WRAPPERS.has(baseWord(words[0].text))) break;

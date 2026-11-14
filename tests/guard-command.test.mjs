@@ -36,3 +36,12 @@ test('the rule definition comes from guard.jsonc with its line number, comments 
   assert.deepEqual(arrayElementSource(text, 'rules', 0), {line: 5, text: '{ "command": "git push", "mode": "never" }'});
   assert.equal(arrayElementSource(text, 'rules', 2), undefined);
 });
+
+test('shell keywords and grouping never hide a command from the rules', () => {
+  const never = {command: ['git push', 'sudo'], mode: 'never'};
+  for (const line of ['if true; then git push origin; fi', 'for r in a b; do git push $r; done', '! git push', '{ git push; }',
+    'while sleep 1; do git push; done', 'if true; then sudo rm x; fi', 'f() { git push; }'])
+    assert.ok(commandRuleHits(never, line), line);
+  // A for/case header names variables and words, not a program to run.
+  assert.equal(commandRuleHits({command: ['r', 'in'], mode: 'ask'}, 'for r in a b; do echo $r; done'), undefined);
+});
