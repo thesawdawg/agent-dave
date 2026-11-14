@@ -1,0 +1,334 @@
+// DAVE's question card: a framed, colour-coded prompt for questions that need a decision.
+//
+// In pi's terminal UI it draws a bordered card (risk-coloured frame, the command in its own
+// box, the reason underneath, icon-tagged choices, key hints). Anywhere else — RPC hosts such as
+// VS Code or Zed, or a test harness — it falls back to ctx.ui.select with the same text, so the
+// answer is always one of the option labels (or undefined on Esc).
+//
+// A card without options is read-only: the guard uses one ("never" tone) to show what it blocked.
+//
+// Layout is pure (renderCard) and has no runtime pi imports, so node --test can load it.
+// pi-tui's width helpers are loaded lazily, only when a card is actually drawn.
+
+import { elapsed, FRAME_MS, spinnerFrame } from "./spinner.ts";
+
+/** Colours the frame: ask → warning, danger and never (something was blocked) → error, info → accent. */
+export type CardTone = "ask" | "danger" | "never" | "info";
+/** Picks the option's icon and colour. */
+export type OptionKind = "yes" | "no" | "always" | "more" | "explain";
+
+/** A character range in a code block's text to highlight (end is exclusive). */
+export type CardSpan = { start: number; end: number };
+
+/** A boxed block of code or config, e.g. the command being approved or the rule that matched it. */
+export interface CodeBlock {
+  label: string;
+  text: string;
+  /** Parts of `text` to highlight, e.g. the words a rule matched. */
+  highlights?: ReadonlyArray<CardSpan>;
+  /** Plain prose (an explanation) rather than code: drawn in the normal text colour. */
+  prose?: boolean;
+}
+
+export interface CardOption {
+  label: string;
+  kind?: OptionKind;
+}
+
+export interface QuestionCard {
+  title: string;
+  tone: CardTone;
+  /** The question itself, shown in bold under the title. */
+  lead: string;
+  /** What the question is about (a command, a path, a rule), each drawn in its own box. */
+  blocks?: ReadonlyArray<CodeBlock>;
+  /** Label/value rows under the code boxes, e.g. ["why", "rule 3 in guard.jsonc"]. */
+  details?: ReadonlyArray<readonly [string, string]>;
+  /** An extra paragraph between the details and the options. */
+  note?: string;
+  /** The choices. Leave out for a read-only card. */
+  options?: ReadonlyArray<CardOption>;
+  /** What Esc does, e.g. "block this call". Shown in the key-hint footer of a card with options. */
+  escHint?: string;
+}
+
+/** The subset of pi's Theme that the card uses. */
+export interface CardTheme {
+  fg(token: CardColor, text: string): string;
+  bold(text: string): string;
+  underline(text: string): string;
+}
+export type CardColor = "accent" | "muted" | "dim" | "success" | "error" | "warning" | "text" | "border" | "mdCodeBlock";
+
+/** Measures and wraps plain (unstyled) text in terminal columns. */
+export interface Measure {
+  width(text: string): number;
+  wrap(text: string, width: number): string[];
+}
+
+/** The subset of pi's KeybindingsManager the card uses. */
+interface CardKeys { matches(data: string, id: string): boolean }
+interface CardComponent { render(width: number): string[]; handleInput(data: string): void; invalidate(): void; dispose?(): void }
+type CardFactory = (tui: { requestRender(): void }, theme: CardTheme, keys: CardKeys, done: (result: string | undefined) => void) => CardComponent;
+
+/** The subset of pi's extension context that askCard needs. */
+export interface CardContext {
+  mode?: string;
+  ui: {
+    select(prompt: string, labels: string[]): Promise<string | undefined>;
+    custom?<T>(factory: CardFactory, options?: { blocked?: { kind: "question" | "permission"; message: string } }): Promise<T>;
+  };
+}
+
+const MAX_WIDTH = 96;
+const MAX_CODE_LINES = 12;
+const TONE: Record<CardTone, CardColor> = { ask: "warning", danger: "error", never: "error", info: "accent" };
+const GLYPH: Record<CardTone, string> = { ask: "◆", danger: "▲", never: "✖", info: "●" };
+const ICON: Record<OptionKind, readonly [string, CardColor]> = {
+  yes: ["✔", "success"], no: ["✖", "error"], always: ["★", "warning"], more: ["⋯", "muted"], explain: ["?", "accent"],
+};
+
+/**
+ * A measurer for plain text, used in tests and when pi-tui can't be loaded. It counts code points,
+ * so it is right for the ASCII and single-width symbols the guard prints, not for wide CJK/emoji.
+ */
+export const plainMeasure: Measure = {
+  width: text => [...text].length,
+  wrap(text, width) {
+    const out: string[] = [];
+    for (const paragraph of text.split("\n")) {
+      let line = "";
+      // Split on single spaces so runs of spaces (indentation, alignment) survive.
+      for (const word of paragraph.split(" ")) {
+        let rest = word;
+        if (line && [...line].length + 1 + [...rest].length <= width) { line += " " + rest; continue; }
+        if (line) out.push(line);
+        while ([...rest].length > width) { out.push([...rest].slice(0, width).join("")); rest = [...rest].slice(width).join(""); }
+        line = rest;
+      }
+      out.push(line);
+    }
+    return out;
+  },
+};
+
+/** pi-tui's ANSI- and wide-character-aware helpers. Imported lazily so tests never need pi installed. */
+async function loadPiMeasure(): Promise<Measure> {
+  const tui = await import("@earendil-works/pi-tui");
+  return { width: tui.visibleWidth, wrap: tui.wrapTextWithAnsi };
+}
+
+/** A measurer for synchronous renderers: plain until pi-tui's helpers load, then pi-tui's. */
+export function lazyMeasure(load: () => Promise<Measure> = loadPiMeasure): Measure {
+  let real: Measure | undefined;
+  load().then(m => { real = m; }, () => { /* not in pi: stay plain */ });
+  return { width: text => (real ?? plainMeasure).width(text), wrap: (text, width) => (real ?? plainMeasure).wrap(text, width) };
+}
+
+/** A run of plain text plus how to paint it; rows are built from segments so padding is measured before styling. */
+type Seg = readonly [text: string, paint?: (text: string) => string];
+
+/** Lay the card out for one terminal width. Pure: same input, same lines. */
+export function renderCard(card: QuestionCard, selected: number, width: number, theme: CardTheme, measure: Measure): string[] {
+  const w = Math.max(20, Math.min(width, MAX_WIDTH));
+  const inner = w - 4; // "│ " + content + " │"
+  const frame = (s: string) => theme.fg(TONE[card.tone], s);
+  const muted = (s: string) => theme.fg("muted", s);
+  const paint = (segs: readonly Seg[]) => segs.map(([text, p]) => (p ? p(text) : text)).join("");
+  const segWidth = (segs: readonly Seg[]) => segs.reduce((n, [text]) => n + measure.width(text), 0);
+  const row = (...segs: Seg[]) => frame("│") + " " + paint(segs) + " ".repeat(Math.max(0, inner - segWidth(segs))) + " " + frame("│");
+  const blank = () => row();
+  /** Wrap text to `room` columns; the first line gets `first`, the rest `hang` (same width). */
+  const hanging = (text: string, room: number, first: Seg[], hang: Seg[], style?: (s: string) => string) =>
+    measure.wrap(text, room).map((line, i) => row(...(i === 0 ? first : hang), [line, style]));
+
+  const lines: string[] = [];
+  const title = measure.wrap(`${GLYPH[card.tone]} ${card.title}`, w - 6)[0] ?? "";
+  lines.push(frame("╭─ ") + theme.bold(frame(title)) + frame(" " + "─".repeat(Math.max(0, w - 5 - measure.width(title))) + "╮"));
+  lines.push(blank());
+  lines.push(...hanging(card.lead, inner, [], [], s => theme.bold(s)));
+
+  const code = (s: string) => theme.fg("mdCodeBlock", s);
+  const marked = (s: string) => theme.underline(theme.bold(frame(s)));
+  if (card.blocks?.length) lines.push(blank());
+  for (const block of card.blocks ?? []) {
+    const label = measure.wrap(block.label, inner - 6)[0] ?? "";
+    lines.push(row([`┌ ${label} ${"─".repeat(Math.max(0, inner - 4 - measure.width(label)))}┐`, muted]));
+    let wrapped = withOffsets(block.text, measure.wrap(block.text, inner - 4));
+    if (wrapped.length > MAX_CODE_LINES) wrapped = [...wrapped.slice(0, MAX_CODE_LINES - 1), { line: `… ${wrapped.length - MAX_CODE_LINES + 1} more lines`, at: -1 }];
+    for (const { line, at } of wrapped) {
+      const style = block.prose ? (s: string) => theme.fg("text", s) : code;
+      const body = at < 0 ? [[line, style] as Seg] : highlighted(line, at, block.highlights ?? [], style, marked);
+      lines.push(row(["│ ", muted], ...body, [" ".repeat(Math.max(0, inner - 4 - measure.width(line))) + " │", muted]));
+    }
+    lines.push(row([`└${"─".repeat(inner - 2)}┘`, muted]));
+  }
+
+  if (card.details?.length) {
+    if (!card.blocks?.length) lines.push(blank());
+    const pad = Math.max(...card.details.map(([label]) => measure.width(label))) + 2;
+    for (const [label, value] of card.details) {
+      lines.push(...hanging(value, inner - pad, [[label.padEnd(pad), muted]], [[" ".repeat(pad)]], muted));
+    }
+  }
+
+  if (card.note) {
+    lines.push(blank());
+    lines.push(...hanging(card.note, inner, [], []));
+  }
+
+  lines.push(blank());
+  if (!card.options?.length) {
+    lines.push(frame("╰" + "─".repeat(w - 2) + "╯"));
+    return lines;
+  }
+  card.options.forEach((option, i) => {
+    const on = i === selected;
+    const [icon, color] = ICON[option.kind ?? "more"];
+    const pointer: Seg = [on ? "❯ " : "  ", s => theme.fg("accent", s)];
+    const label = (s: string) => (on ? theme.bold(theme.fg("accent", s)) : s);
+    lines.push(...hanging(option.label, inner - 4, [pointer, [icon + " ", s => theme.fg(color, s)]], [["    "]], label));
+  });
+
+  lines.push(blank());
+  lines.push(...hanging(`↑↓ move · enter choose${card.escHint ? ` · esc ${card.escHint}` : ""}`, inner, [], [], s => theme.fg("dim", s)));
+  lines.push(frame("╰" + "─".repeat(w - 2) + "╯"));
+  return lines;
+}
+
+/** Where each wrapped line starts in the original text (-1 if wrapping changed it beyond recognition). */
+function withOffsets(text: string, wrapped: string[]): Array<{ line: string; at: number }> {
+  let cursor = 0;
+  return wrapped.map(line => {
+    const at = text.indexOf(line, cursor);
+    if (at >= 0) cursor = at + line.length;
+    return { line, at };
+  });
+}
+
+/** Split one line (starting at offset `at` of the text) into plain and highlighted segments. */
+function highlighted(line: string, at: number, spans: ReadonlyArray<CardSpan>, plain: (s: string) => string, mark: (s: string) => string): Seg[] {
+  const segs: Seg[] = [];
+  const inSpan = (i: number) => spans.some(s => at + i >= s.start && at + i < s.end);
+  for (let i = 0; i < line.length;) {
+    const on = inSpan(i);
+    let j = i + 1;
+    while (j < line.length && inSpan(j) === on) j++;
+    segs.push([line.slice(i, j), on ? mark : plain]);
+    i = j;
+  }
+  return segs;
+}
+
+/** A code block as plain text, with a ^^^ line under each highlighted stretch. */
+function plainBlock(block: CodeBlock): string {
+  const out = [`${block.label}:`];
+  let offset = 0;
+  for (const line of block.text.split("\n")) {
+    out.push(`  ${line}`);
+    const carets = [...line].map((_, i) => ((block.highlights ?? []).some(s => offset + i >= s.start && offset + i < s.end) ? "^" : " ")).join("").trimEnd();
+    if (carets) out.push(`  ${carets}`);
+    offset += line.length + 1;
+  }
+  return out.join("\n") + "\n";
+}
+
+/** The same card as plain text, for hosts that only have ctx.ui.select. */
+export function plainPrompt(card: QuestionCard): string {
+  const parts = [`${card.title}\n\n${card.lead}`];
+  for (const block of card.blocks ?? []) parts.push(plainBlock(block));
+  if (card.details?.length) parts.push(card.details.map(([label, value]) => `  ${label}: ${value}`).join("\n"));
+  if (card.note) parts.push(card.note);
+  if (card.escHint) parts.push(`Esc: ${card.escHint}.`);
+  return parts.join("\n\n");
+}
+
+/** An "Explain …" button: its label, which model answers, and what pressing it runs. */
+export interface ExplainButton {
+  label: string;
+  /** Who explains, e.g. "ollama/qwen3:8b", shown while it works and over its answer. */
+  by: string;
+  run: () => Promise<string>;
+}
+export interface AskOptions {
+  /** Adds an Explain button. Its answer joins the card under the call; the question stays open. */
+  explain?: ExplainButton;
+  /** How to measure text; pi-tui's helpers by default. */
+  loadMeasure?: () => Promise<Measure>;
+}
+
+/** The card with an explanation block (or its progress) right after the first block, the call. */
+function withExplanation(card: QuestionCard, block: CodeBlock): QuestionCard {
+  const blocks = card.blocks ?? [];
+  return { ...card, blocks: [...blocks.slice(0, 1), { ...block, prose: true }, ...blocks.slice(1)] };
+}
+const explained = (by: string, text: string): CodeBlock => ({ label: `explained by ${by} · AI-written, can be wrong`, text });
+const failed = (error: unknown): CodeBlock => ({ label: "couldn't explain", text: error instanceof Error ? error.message : String(error) });
+
+/**
+ * Ask a card question and return the chosen option's label, or undefined if the user pressed Esc.
+ * Draws the card in pi's terminal UI; elsewhere it uses ctx.ui.select with plainPrompt().
+ * The Explain button never answers the question: after it, the same choices are offered again.
+ */
+export async function askCard(ctx: CardContext, card: QuestionCard, { explain, loadMeasure = loadPiMeasure }: AskOptions = {}): Promise<string | undefined> {
+  const labels = (card.options ?? []).map(option => option.label);
+  const button: CardOption[] = explain ? [{ label: explain.label, kind: "explain" }] : [];
+  if (ctx.mode !== "tui" || !ctx.ui.custom) {
+    let shown = card;
+    let offer = !!explain;
+    for (;;) {
+      const choice = await ctx.ui.select(plainPrompt(shown), offer ? [...labels, explain!.label] : labels);
+      if (!offer || choice !== explain!.label) return choice;
+      offer = false;
+      shown = withExplanation(card, await explain!.run().then(text => explained(explain!.by, text), failed));
+    }
+  }
+  const measure = await loadMeasure().catch(() => plainMeasure);
+  const blocked = { kind: card.tone === "info" ? "question" as const : "permission" as const, message: card.lead };
+  return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
+    let selected = 0;
+    let shown: QuestionCard = { ...card, options: [...(card.options ?? []), ...button] };
+    let finished = false;
+    let cache: { width: number; lines: string[] } | undefined;
+    // While the explainer works: when it started, and the timer that animates the spinner.
+    let working: { by: string; since: number; timer: ReturnType<typeof setInterval> } | undefined;
+    const refresh = () => { cache = undefined; if (!finished) tui.requestRender(); };
+    const count = () => shown.options?.length ?? 0;
+    const move = (by: number) => { selected = (selected + by + count()) % count(); refresh(); };
+    const stopWorking = () => { if (working) clearInterval(working.timer); working = undefined; };
+    const finish = (result: string | undefined) => { finished = true; stopWorking(); done(result); };
+    /** The card as it looks right now: with the spinner frame for this moment while explaining. */
+    const current = (): QuestionCard => working
+      ? { ...withExplanation(card, { label: `${spinnerFrame()} explaining · ${elapsed(working.since)}`, text: `Asking ${working.by} in a clean session, with only this call to go on.` }), options: card.options }
+      : shown;
+    const startExplaining = ({ by, run }: ExplainButton) => {
+      // The button goes while it works, and comes back only if explaining failed.
+      working = { by, since: Date.now(), timer: setInterval(refresh, FRAME_MS) };
+      selected = 0;
+      refresh();
+      run().then(
+        text => { shown = { ...withExplanation(card, explained(by, text)), options: card.options }; },
+        error => { shown = { ...withExplanation(card, failed(error)), options: [...(card.options ?? []), ...button] }; },
+      ).finally(() => { stopWorking(); refresh(); });
+    };
+    return {
+      render(width) {
+        if (working) return renderCard(current(), selected, width, theme, measure); // animating: no cache
+        if (cache?.width !== width) cache = { width, lines: renderCard(shown, selected, width, theme, measure) };
+        return cache.lines;
+      },
+      handleInput(data) {
+        if (keys.matches(data, "tui.select.up")) move(-1);
+        else if (keys.matches(data, "tui.select.down")) move(1);
+        else if (keys.matches(data, "tui.select.cancel")) finish(undefined);
+        else if (keys.matches(data, "tui.select.confirm")) {
+          const label = current().options?.[selected]?.label;
+          if (explain && label === explain.label) startExplaining(explain);
+          else finish(label);
+        }
+      },
+      invalidate() { cache = undefined; },
+      dispose: stopWorking,
+    };
+  }, { blocked });
+}
