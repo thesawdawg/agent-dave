@@ -70,7 +70,8 @@ test('an approval shows the matching rule and marks the words it matched', async
   await h.call('bash', {command: 'cd x && rm notes.md'});
   assert.match(prompt, /rule 2 · \.pi\/guard\.jsonc:1/);
   assert.ok(prompt.includes('{"command":"rm","mode":"ask"}'));
-  assert.ok(prompt.includes('  cd x && rm notes.md\n          ^^\n'), prompt);
+  // cd x has no allow rule here, so it's highlighted too: every step that isn't allowed is.
+  assert.ok(prompt.includes('  cd x && rm notes.md\n  ^^^^    ^^\n'), prompt);
   await h.call('bash', {command: 'ls && curl x'});
   assert.ok(prompt.includes('  ls && curl x\n        ^^^^^^\n'), prompt);
 });
@@ -112,4 +113,50 @@ test('a never rule still blocks inside if/then, loops, ! and { }', async () => {
   for (const command of ['if true; then git push origin; fi', 'for r in a; do git push $r; done', '! git push', '{ git push; }'])
     assert.equal((await h.call('bash', {command})).block, true, command);
   assert.equal(h.prompts(), 0, 'blocked outright, never asked');
+});
+
+/** A guard with a pretty-printed guard.jsonc (so rules can be saved into it) and scripted answers. */
+function scripted(cfg, answers, editor) {
+  const h = harness(cfg, true);
+  writeFileSync(path.join(h.ctx.cwd, '.pi/guard.jsonc'), JSON.stringify(cfg, null, 2));
+  const asked = [];
+  h.ctx.ui.select = async (prompt, labels) => { asked.push({prompt, labels}); const a = answers.shift(); return typeof a === 'function' ? a(labels) : a; };
+  h.ctx.ui.editor = async () => editor;
+  return {...h, asked};
+}
+const steps = {rules: [{command: ['[', 'printf', 'echo'], mode: 'allow'}, {command: 'git push', mode: 'never'}, {command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'never'};
+const script = String.raw`if [ -d tests ]; then rm -r -- tests && printf 'gone\n'; fi`;
+
+test('a multi-step command is decided step by step; the strictest step wins', async () => {
+  const h = scripted(steps, ['No', 'No']);
+  assert.equal((await h.call('bash', {command: script})).block, true);
+  const [{prompt}] = h.asked;
+  assert.match(prompt, /rule 3 · \.pi\/guard\.jsonc/);
+  assert.match(prompt, /✔ \[ -d tests \] · allowed by rule 1/);
+  assert.match(prompt, /◆ rm -r -- tests · asks, rule 3/);
+  assert.equal(await h.call('bash', {command: String.raw`if [ -d x ]; then printf 'y\n'; fi`}), undefined, 'every step allowed');
+  assert.equal((await h.call('bash', {command: 'echo ok && git push'})).block, true, 'an allowed step waves nothing through');
+  await h.call('bash', {command: 'echo hi > notes.md'});
+  assert.match(h.asked[1].prompt, /otherCommands/, 'a redirect is not covered by the echo rule');
+});
+
+test('Always allow on a multi-step command saves a rule for the risky step that works next time', async () => {
+  const h = scripted(steps, ['Always allow (save a rule)', labels => labels.find(l => l.startsWith('Only "rm -r -- tests"'))]);
+  assert.equal(await h.call('bash', {command: script}), undefined);
+  assert.equal(await h.call('bash', {command: '[ -d tests ] && rm -r -- tests'}), undefined, 'no question this time');
+  assert.equal(h.asked.length, 2);
+});
+
+test('a pattern that cannot be saved goes back to the card instead of blocking', async () => {
+  const h = scripted(steps, ['Allow a pattern…', 'Edit the current command/path…', 'Yes, once'], 'rm -r -- other');
+  assert.equal(await h.call('bash', {command: script}), undefined);
+  assert.ok(h.asked[1].prompt.includes('rm -r -- tests'), 'the pattern is for the risky step');
+  assert.ok(h.asked[2].labels.includes('Yes, once'), 'back on the approval card');
+  const blocked = scripted(steps, ['Allow a pattern…', 'Back', undefined]);
+  assert.equal((await blocked.call('bash', {command: script})).block, true, 'Esc on the card still blocks');
+  assert.equal(blocked.asked.length, 3);
+});
+test('a command hidden in "$(…)" is decided like any other step', async () => {
+  const h = scripted(steps, []);
+  assert.equal((await h.call('bash', {command: 'for r in "$(git push)"; do echo $r; done'})).block, true);
 });

@@ -6,12 +6,22 @@
 export type Span = { start: number; end: number };
 /** One word of a command, where it sits in the original line. Quoted text reads as the word "_". */
 export type Word = Span & { text: string };
-/** The text of a quoted string and where that text starts in the line. */
-type Quoted = { text: string; start: number };
+/** The text of a quoted string, where that text starts in the line, and whether it was "double-quoted". */
+type Quoted = { text: string; start: number; double: boolean };
+/** One simple command of a line, as it reads in the line, with every way the guard reads it. */
+export type Step = Span & {
+  text: string;
+  /** Its words, with and without wrappers like sudo in front (see commandWords). */
+  variants: Word[][];
+  /** The variants plus commands inside its quoted strings (bash -c "rm x"), for ask/never/check rules. */
+  readings: Word[][];
+  quoted: Quoted[];
+};
 
 /** Programs that run another command: "sudo rm x" is checked as both "sudo rm x" and "rm x". */
 export const WRAPPERS = new Set(["sudo", "doas", "env", "nohup", "time", "nice", "exec", "command", "xargs", "timeout", "watch", "builtin"]);
-const SEPARATORS = /\|\||&&|[;|&\n()`]|\$\(/g;
+// "&" separates commands, except in redirections like &> and 2>&1.
+const SEPARATORS = /\|\||&&|[;|\n()`]|(?<![>&])&(?![>&])|\$\(/g;
 /** Shell syntax that can come before a command: "if git push", "then rm x", "! cmd", "{ cmd". Skipped. */
 const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "fi", "done", "esac"]);
 /** Shell syntax whose words aren't a command at all: "for f in a b", "case $x in". The part is skipped. */
@@ -40,7 +50,7 @@ export function commandWords(line: string, base = 0): { parts: Word[][][]; quote
   let last = 0;
   for (const m of line.matchAll(QUOTES)) {
     keep(last, m.index);
-    quoted.push({ text: m[1] ?? m[2], start: base + m.index + 1 });
+    quoted.push({ text: m[1] ?? m[2], start: base + m.index + 1, double: m[2] !== undefined });
     const end = m.index + m[0].length;
     bare += " _ ";
     startOf.push(m.index, m.index, end);
@@ -131,9 +141,77 @@ export function commandRuleHits(r: { command: string[]; exact?: boolean; mode: s
   return hits.length ? hits : undefined;
 }
 
-/** The simple commands that no allow pattern covers: what made an unknown line unknown. */
-export function uncoveredParts(line: string, allowPatterns: string[]): Span[] {
-  return commandWords(line).parts
-    .filter(variants => !variants.some(words => allowPatterns.some(p => commandMatchHits(p, words))))
-    .map(variants => ({ start: variants[0][0].start, end: variants[0].at(-1)!.end }));
+/**
+ * The steps of a command line: each simple command it runs, in order, where it sits, and how it
+ * reads. Commands run by $(…) or `…` inside double quotes are steps too, wherever the quotes are.
+ */
+export function shellSteps(line: string, base = 0, depth = 0): Step[] {
+  const { parts, quoted } = commandWords(line, base);
+  const steps: Step[] = parts.map(variants => {
+    const first = variants[0];
+    const start = first[0].start, end = first.at(-1)!.end;
+    const inside = quoted.filter(q => q.start > start && q.start < end);
+    const nested = inside.flatMap(q => commandsIn(q.text, 1, q.start));
+    return { start, end, text: line.slice(start - base, end - base), variants, readings: [...variants, ...nested], quoted: inside };
+  });
+  if (depth < 3) {
+    for (const q of quoted) if (q.double) for (const sub of substitutions(q.text)) steps.push(...shellSteps(sub.text, q.start + sub.start, depth + 1));
+  }
+  return steps;
+}
+
+/** The commands a double-quoted string runs: the insides of each $(…) and `…`, with where they start. */
+function substitutions(text: string): Array<{ text: string; start: number }> {
+  const found: Array<{ text: string; start: number }> = [];
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "\\") { i++; continue; }
+    if (text[i] === "`") {
+      const end = text.indexOf("`", i + 1);
+      if (end < 0) break;
+      found.push({ text: text.slice(i + 1, end), start: i + 1 });
+      i = end;
+    } else if (text.startsWith("$(", i)) {
+      let depth = 1, j = i + 2;
+      for (; j < text.length && depth; j++) depth += text[j] === "(" ? 1 : text[j] === ")" ? -1 : 0;
+      found.push({ text: text.slice(i + 2, depth ? j : j - 1), start: i + 2 });
+      i = j - 1;
+    }
+  }
+  return found;
+}
+
+/** Redirect targets that write nothing: /dev/null and friends, or another file descriptor (>&2, 2>&1). */
+const HARMLESS_TARGET = /^(&(\d+|-)?|\/dev\/(null|stdout|stderr|tty))$/;
+
+/** Does this step write a file through a redirection (> file, >> file, &> file)? */
+function writesFile(step: Step): boolean {
+  return step.variants[0].some((word, i, words) => {
+    const at = word.text.lastIndexOf(">");
+    if (at < 0) return false;
+    const target = word.text.slice(at + 1) || words[i + 1]?.text || "";
+    return !HARMLESS_TARGET.test(target);
+  });
+}
+
+/**
+ * Can an allow rule cover this step? Not if it writes a file through a redirection ("echo x > f"),
+ * or runs a command hidden in double quotes ("echo "$(rm x)""): those go on to the next rule.
+ */
+export function allowable(step: Step): boolean {
+  return !writesFile(step) && !step.quoted.some(q => q.double && /\$\(|`/.test(q.text));
+}
+
+/**
+ * Does a command rule decide this step? Returns the matched spans, or undefined.
+ * - "exact": the step, or the whole line, equals one of the rule's commands.
+ * - "allow": one reading of the step itself matches, and the step is allowable().
+ * - "ask", "never", "check": any reading matches, including commands inside its quotes.
+ */
+export function stepRuleHits(r: { command: string[]; exact?: boolean; mode: string }, step: Step, line: string): Span[] | undefined {
+  const whole: Span[] = [{ start: step.start, end: step.end }];
+  if (r.exact) return r.command.some(p => squash(p) === squash(step.text) || squash(p) === squash(line)) ? whole : undefined;
+  const hitsIn = (words: Word[]) => r.command.map(p => commandMatchHits(p, words)).find(Boolean);
+  if (r.mode === "allow") return allowable(step) ? step.variants.map(hitsIn).find(Boolean) : undefined;
+  const hits = step.readings.flatMap(words => hitsIn(words) ?? []);
+  return hits.length ? hits : undefined;
 }

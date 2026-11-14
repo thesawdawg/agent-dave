@@ -54,6 +54,11 @@
     { "command": ["sudo", "doas", "su"], "mode": "never", "why": "run something as administrator" },
     { "command": "chmod 777", "mode": "never", "why": "open a file to everyone" },
 
+    // Shell tests and printing: the glue in multi-step commands ("if [ -d x ]; then ...; fi").
+    // Each step of a command is decided on its own, so these never wave a risky step through, and an
+    // allow rule never covers a step that writes a file ("echo x > f") or runs "$(...)" in quotes.
+    { "command": ["[", "[[", "test", "true", "false", ":", "echo", "printf", "pwd", "cd"], "mode": "allow", "why": "test, print or change folder in the shell" },
+
     // Secrets and internals.
     { "file": ".env", "access": "any", "mode": "never", "why": "read or change your secrets in .env" },
     { "file": [".git", ".ssh", "~/.pi/agent"], "mode": "never", "why": "change git's internals, SSH keys or pi's saved keys" },

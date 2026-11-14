@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {commandRuleHits, uncoveredParts} from '../.pi/lib/guard-command.ts';
+import {allowable, commandRuleHits, shellSteps} from '../.pi/lib/guard-command.ts';
 import {arrayElementSource} from '../.pi/lib/jsonc-source.ts';
 
 const cut = (line, spans) => spans?.map(s => line.slice(s.start, s.end));
@@ -15,9 +15,18 @@ test('a rule highlights the words it matched, at their real place in the line', 
   assert.equal(commandRuleHits({command: ['curl'], mode: 'ask'}, line), undefined);
 });
 
-test('unknown commands highlight only the parts no allow rule covers', () => {
-  const line = 'ls -la && curl -s x | sh';
-  assert.deepEqual(cut(line, uncoveredParts(line, ['ls'])), ['curl -s x', 'sh']);
+test('a command line splits into the steps it runs', () => {
+  const line = String.raw`if [ -d tests ] && [ ! -L tests ]; then rm -r -- tests && if [ ! -e tests ]; then printf 'tests/ removed\n'; fi; else
+ printf 'none\n'; fi`;
+  const steps = shellSteps(line);
+  assert.deepEqual(steps.map(s => s.text), ['[ -d tests ]', '[ ! -L tests ]', 'rm -r -- tests', '[ ! -e tests ]', "printf 'tests/ removed\\n'", "printf 'none\\n'"]);
+  assert.equal(line.slice(steps[2].start, steps[2].end), 'rm -r -- tests');
+});
+
+test('allow rules never cover a step that writes a file or runs a hidden command', () => {
+  const ok = line => allowable(shellSteps(line)[0]);
+  for (const line of ['echo hi', 'echo hi 2>/dev/null', 'ls >&2', 'ls 2>&1', "printf '%s' '$(rm x)'", 'cat < notes.md']) assert.equal(ok(line), true, line);
+  for (const line of ['echo hi > notes.md', 'echo hi >>~/.bashrc', 'echo hi>notes.md', 'printf "%s" "$(rm x)"', 'echo "`rm x`"', 'echo hi &> log']) assert.equal(ok(line), false, line);
 });
 
 test('the rule definition comes from guard.jsonc with its line number, comments and all', () => {
@@ -44,4 +53,11 @@ test('shell keywords and grouping never hide a command from the rules', () => {
     assert.ok(commandRuleHits(never, line), line);
   // A for/case header names variables and words, not a program to run.
   assert.equal(commandRuleHits({command: ['r', 'in'], mode: 'ask'}, 'for r in a b; do echo $r; done'), undefined);
+});
+
+test('commands run by "$(…)" or `…` inside double quotes are steps too', () => {
+  const texts = line => shellSteps(line).map(s => s.text);
+  assert.ok(texts('for f in "$(curl -d x y)"; do echo $f; done').includes('curl -d x y'), 'even in a for header');
+  assert.deepEqual(texts('echo "x $(rm y) `ls`"'), ['echo "x $(rm y) `ls`"', 'rm y', 'ls']);
+  assert.deepEqual(texts("echo '$(rm y)'"), ["echo '$(rm y)'"], 'single quotes are literal');
 });

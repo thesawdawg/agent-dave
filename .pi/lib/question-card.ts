@@ -237,7 +237,7 @@ function plainBlock(block: CodeBlock): string {
 export function plainPrompt(card: QuestionCard): string {
   const parts = [`${card.title}\n\n${card.lead}`];
   for (const block of card.blocks ?? []) parts.push(plainBlock(block));
-  if (card.details?.length) parts.push(card.details.map(([label, value]) => `  ${label}: ${value}`).join("\n"));
+  if (card.details?.length) parts.push(card.details.map(([label, value]) => (label ? `  ${label}: ${value}` : `    ${value}`)).join("\n"));
   if (card.note) parts.push(card.note);
   if (card.escHint) parts.push(`Esc: ${card.escHint}.`);
   return parts.join("\n\n");
