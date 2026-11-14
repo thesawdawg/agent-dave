@@ -31,7 +31,7 @@ Pick [1]:
   `--ctx <tokens>`, `--threads <n>`, `--port <n>` (model server port, default 8080).
 - **Another endpoint** asks for a name, the address and an API key (Enter for none), lists the endpoint's
   models and asks which one DAVE starts on. It saves the endpoint into pi's `~/.pi/agent/models.json`
-  under that name, the same way the desktop setup saves the studio ([scripts/connect.mjs](../scripts/connect.mjs)).
+  under that name, the same way the desktop setup saves its endpoint ([scripts/connect.mjs](../scripts/connect.mjs)).
   Every request to the model then leaves the phone — unless the endpoint is an app on the phone itself
   (an OpenAI-compatible API on `127.0.0.1`), in which case requests stay on it.
 

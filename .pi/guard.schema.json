@@ -107,7 +107,7 @@
           },
           "tool": {
             "$ref": "#/definitions/words",
-            "markdownDescription": "A tool by name, such as `bash`, `write`, or an MCP tool like `export_ics`. `*` works here too."
+            "markdownDescription": "A tool by name, such as `bash`, `write`, or an MCP tool like `create_issue`. `*` works here too."
           },
           "mode": {
             "$ref": "#/definitions/mode"

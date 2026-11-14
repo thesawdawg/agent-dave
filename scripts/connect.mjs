@@ -1,20 +1,20 @@
 #!/usr/bin/env node
-// Connect pi to the studio's models. setup.sh and setup.ps1 run this for you.
+// Connect pi to a model endpoint. setup.sh and setup.ps1 run this for you.
 //
 //   node scripts/connect.mjs               ask for the address and key, then write the models
-//   node scripts/connect.mjs --forget-key  remove the saved studio connection (shared machines)
+//   node scripts/connect.mjs --forget-key  remove the saved model connection (shared machines)
 //   node scripts/connect.mjs --judge       connect the guard's judge: a separate decision model
 //   node scripts/connect.mjs --forget-judge  remove the saved judge connection
 //   node scripts/connect.mjs --custom --result <file>  any OpenAI-compatible endpoint (scripts/android-setup.sh)
 //     (--current <provider> --current-model <id> offer the saved endpoint's answers as defaults)
 //
-// It asks for the studio address and your API key, reads the list of models the
-// endpoint offers, and writes an "aistudio" provider into pi's models.json
+// It asks for the endpoint's address and your API key, reads the list of models the
+// endpoint offers, and writes an "endpoint" provider into pi's models.json
 // (~/.pi/agent/models.json). Other providers in that file are kept.
 //
 // Works with Open WebUI (models at /api/models, chat at /api/chat/completions) and
 // with any OpenAI-compatible endpoint (models at /v1/models).
-// AISTUDIO_URL and AISTUDIO_API_KEY in the environment skip the questions.
+// DAVE_MODEL_URL and DAVE_MODEL_API_KEY in the environment skip the questions.
 import { readFileSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
@@ -22,10 +22,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// The studio address setup offers by default, so you can just press Enter.
-const DEFAULT_URL = "https://gpt.lib.k-state.edu";
+// The address setup offers by default (a local Ollama), so you can just press Enter.
+const DEFAULT_URL = "http://localhost:11434";
 
-const PROVIDER = "aistudio";
+const PROVIDER = "endpoint";
+/** Local addresses, where a key is optional. */
+const LOCAL = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i;
 const AGENT_DIR = path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent"));
 const MODELS_FILE = path.join(AGENT_DIR, "models.json");
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -103,7 +105,7 @@ function candidates(raw) {
   return [`${url}/api`, `${url}/v1`, url];
 }
 
-async function listModels(raw, key, who = "The studio") {
+async function listModels(raw, key, who = "The endpoint") {
   if (!/^https?:\/\//i.test(raw.trim())) return { problem: "address", message: "The address should start with http:// or https://" };
   let last = "";
   for (const base of candidates(raw)) {
@@ -302,7 +304,7 @@ const choose = (list, answer) =>
 
 // ---------- another endpoint (scripts/android-setup.sh --provider custom) ----------
 // Any OpenAI-compatible endpoint, under a provider name you choose. Writes it into models.json like
-// the studio, and the provider and the model DAVE starts on to --result <file> for the caller.
+// the default endpoint, and the provider and the model DAVE starts on to --result <file> for the caller.
 // --current <provider> and --current-model <id> name the endpoint setup already saved: its name,
 // address, key and model become the defaults each question shows. ENDPOINT_NAME, ENDPOINT_URL,
 // ENDPOINT_API_KEY and ENDPOINT_MODEL in the environment skip the questions.
@@ -371,26 +373,27 @@ async function connectCustom(resultFile, currentId = "", currentModel = "") {
 // ---------- commands ----------
 async function forget() {
   const config = await readJson(MODELS_FILE);
-  if (!config.providers?.[PROVIDER]) return ok("No saved studio connection on this machine.");
+  if (!config.providers?.[PROVIDER]) return ok("No saved model connection on this machine.");
   delete config.providers[PROVIDER];
   await saveModels(config);
-  ok(`Removed the studio address and key from ${MODELS_FILE}`);
+  ok(`Removed the model address and key from ${MODELS_FILE}`);
 }
 
 async function connect() {
-  let url = (process.env.AISTUDIO_URL || "").trim();
-  let key = (process.env.AISTUDIO_API_KEY || "").trim();
+  let url = (process.env.DAVE_MODEL_URL || "").trim();
+  let key = (process.env.DAVE_MODEL_API_KEY || "").trim();
   const interactive = !(url && key);
   let found = null;
 
   for (let tries = 0; tries < 3 && !found; tries++) {
     if (!url) {
-      const typed = await ask(DEFAULT_URL ? `  Studio address [${DEFAULT_URL}]: ` : "  Studio address (from your handout): ");
+      const typed = await ask(`  Model endpoint address [${DEFAULT_URL}]: `);
       url = typed || DEFAULT_URL;
-      if (!url) { warn("The address is needed to find the models."); continue; }
     }
     if (!key) {
-      key = await ask("  API key (from your handout; it won't show as you type): ", { hidden: true });
+      key = await ask("  API key (it won't show as you type; Enter for a local endpoint): ", { hidden: true });
+      // Ollama and other local endpoints don't check the key, but pi needs one.
+      if (!key && LOCAL.test(url)) key = "ollama";
       if (!key) { warn("The key is needed to connect."); continue; }
     }
     const got = await listModels(url, key);
@@ -399,7 +402,7 @@ async function connect() {
     found = got;
   }
   rl?.close();
-  if (!found) throw new Error("Couldn't connect to the studio. Run setup again, or ask for help.");
+  if (!found) throw new Error("Couldn't connect to the endpoint. Run setup again.");
 
   const models = found.models.filter(usable).map(toPiModel).sort((a, b) => a.id.localeCompare(b.id));
   if (!models.length) throw new Error(`Connected to ${found.base}, but it lists no models for this key.`);
@@ -407,7 +410,7 @@ async function connect() {
   const config = await readJson(MODELS_FILE);
   config.providers = config.providers || {};
   config.providers[PROVIDER] = {
-    name: "K-State AI Studio",
+    name: "Model endpoint",
     baseUrl: found.base,
     api: "openai-completions",
     apiKey: key,

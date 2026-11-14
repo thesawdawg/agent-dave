@@ -3,7 +3,7 @@
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
-import {RedmineClient} from '../redmine/client.mjs';
+import {RedmineClient} from './client.mjs';
 
 const client = new RedmineClient({url: process.env.DAVE_REDMINE_URL, project: process.env.DAVE_REDMINE_PROJECT, apiKey: process.env.DAVE_REDMINE_API_KEY});
 const server = new McpServer({name: 'dave-redmine', version: '1.0.0'});

@@ -63,7 +63,7 @@ export async function configure(env = process.env) {
     if (githubUrl) servers['dave-github'] = {url: githubUrl, headers: {Authorization: 'Bearer ${DAVE_GITHUB_TOKEN}', 'X-MCP-Readonly': 'true'}, description: 'DAVE GitHub issues, repositories and Actions; read-only by default.'};
     else if (servers['dave-github']) servers['dave-github'] = {...servers['dave-github'], enabled: false};
     if (redmineMcp) servers['dave-redmine'] = {url: redmineMcp, headers: {Authorization: 'Bearer ${DAVE_REDMINE_MCP_TOKEN}'}, description: 'User-configured Redmine MCP bridge; writes require Guard approval.'};
-    else if (redmineUrl) servers['dave-redmine'] = {command: process.execPath, args: [fileURLToPath(new URL('../mcp/campus-events/redmine-server.mjs', import.meta.url))], env: {DAVE_REDMINE_URL: redmineUrl, DAVE_REDMINE_PROJECT: project, DAVE_REDMINE_API_KEY: '${DAVE_REDMINE_API_KEY}'}, description: 'Read-only issues in the configured Redmine project.'};
+    else if (redmineUrl) servers['dave-redmine'] = {command: process.execPath, args: [fileURLToPath(new URL('../mcp/redmine/redmine-server.mjs', import.meta.url))], env: {DAVE_REDMINE_URL: redmineUrl, DAVE_REDMINE_PROJECT: project, DAVE_REDMINE_API_KEY: '${DAVE_REDMINE_API_KEY}'}, description: 'Read-only issues in the configured Redmine project.'};
     else if (servers['dave-redmine']) servers['dave-redmine'] = {...servers['dave-redmine'], enabled: false};
     await mkdir(directory, {recursive: true, mode: 0o700});
     await saveJson(mcpFile, {...mcp, mcpServers: servers});

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Set up DAVE on Linux or macOS. Nothing here needs sudo.
 #
-#   ./setup.sh               install pi, Node.js and uv, connect to the studio, then open VS Code
-#   ./setup.sh --forget-key  remove the saved studio key (run it on shared machines afterward)
+#   ./setup.sh               install pi, Node.js and uv, connect to a model endpoint, then open VS Code
+#   ./setup.sh --forget-key  remove the saved model key (run it on shared machines afterward)
 #   ./setup.sh --integrations  configure GitHub, Redmine and worker limits
 #   ./setup.sh --judge       connect the guard's judge, a separate decision model (advanced)
 #   ./setup.sh --forget-judge  remove the judge connection
@@ -58,7 +58,7 @@ missing=""
 for tool in curl tar; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done
 [ "$(uname -s)" = Linux ] && ! command -v xz >/dev/null 2>&1 && missing="$missing xz"
 if [ -n "$missing" ]; then
-  fail "This machine is missing:$missing. They need an administrator to install (Ubuntu: sudo apt install$missing). On a studio machine, ask for help; otherwise pair up for now."
+  fail "This machine is missing:$missing. They need an administrator to install (Ubuntu: sudo apt install$missing)."
 fi
 ok "curl and tar are here"
 command -v git >/dev/null 2>&1 && ok "git is here" || warn "git isn't installed. You can still use this copy of the repo."
@@ -135,14 +135,14 @@ fi
 if uvx mcp-server-fetch --help >/dev/null 2>&1; then ok "fetch server ready"
 else warn "Couldn't download the fetch server. DAVE will still work; web pages won't."; fi
 
-# ---------- 5. DAVE's campus-events server ----------
-step "5. campus-events server"
-if npm install --prefix mcp/campus-events --no-audit --no-fund --no-update-notifier --loglevel=error >/dev/null 2>&1; then
-  ok "campus-events server installed"
-elif [ -d mcp/campus-events/node_modules/@modelcontextprotocol/sdk ]; then
-  ok "campus-events server already installed (no network, using the copy in this folder)"
+# ---------- 5. DAVE's Redmine connector packages ----------
+step "5. Redmine connector"
+if npm install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error >/dev/null 2>&1; then
+  ok "Redmine connector installed"
+elif [ -d mcp/redmine/node_modules/@modelcontextprotocol/sdk ]; then
+  ok "Redmine connector already installed (no network, using the copy in this folder)"
 else
-  warn "Couldn't install campus-events. Check the network, or use the offline bundle, then run ./setup.sh again."
+  warn "Couldn't install the Redmine connector's packages. Check the network, or use the offline bundle, then run ./setup.sh again."
 fi
 
 # ---------- 6. VS Code (where you edit DAVE and run pi) ----------
@@ -173,11 +173,11 @@ elif [ "$(uname -s)" = Darwin ]; then
   warn "Couldn't install VS Code. Get it from https://code.visualstudio.com, then run ./setup.sh again."
 else
   # Linux has no way to install VS Code without sudo that keeps its security sandbox on.
-  warn "VS Code isn't installed, and installing it needs an administrator: sudo snap install code --classic (Ubuntu), or the .deb or .rpm from https://code.visualstudio.com. On a studio machine, ask for help."
+  warn "VS Code isn't installed, and installing it needs an administrator: sudo snap install code --classic (Ubuntu), or the .deb or .rpm from https://code.visualstudio.com."
 fi
 
-# ---------- 7. Connect to the studio ----------
-step "7. Connect to the studio"
+# ---------- 7. Connect to a model endpoint ----------
+step "7. Connect to a model endpoint"
 node scripts/connect.mjs
 
 # ---------- 8. Personal coding integrations ----------
@@ -188,10 +188,9 @@ node scripts/configure-dave.mjs
 step "Done"
 # Opened from here, VS Code starts with this script's PATH, so its terminal finds pi.
 # The DAVE profile starts empty: no extensions, so nothing else competes with DAVE.
-# READY.md is the "you're all set" page; .vscode/settings.json shows it rendered.
 # Skipped without a screen to open it on (an SSH session, for example).
 has_screen() { [ "$(uname -s)" = Darwin ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
-if command -v code >/dev/null 2>&1 && has_screen && code --profile DAVE "$PWD" "$PWD/READY.md" >/dev/null 2>&1; then
+if command -v code >/dev/null 2>&1 && has_screen && code --profile DAVE "$PWD" >/dev/null 2>&1; then
   ok "Opened this folder in VS Code, in its own DAVE profile"
   printf '\nWhen it'"'"'s time, start DAVE in its terminal (Ctrl + `):\n\n  pi\n\n'
 else

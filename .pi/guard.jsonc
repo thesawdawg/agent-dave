@@ -12,7 +12,7 @@
 {
   "$schema": "./guard.schema.json",
 
-  // What happens when no rule below matches. The settings from slide 29:
+  // What happens when no rule below matches. The four settings:
   //   "ask-before-everything"       ask before every tool call, even reading a file
   //   "ask-before-changes"          ask before commands, file edits and MCP tools that aren't read-only
   //   "ask-before-anything-leaves"  only the rules below (recommended)
@@ -33,8 +33,8 @@
   //                              (with "access" read or any, it also catches commands like cat .env)
   //   "file": "notes/private"    a path is relative to this folder; ~/ is your home folder
   //   "access": "read"           file rules cover writing by default; "read" or "any" for reading too
-  //   "tool": "export_ics"       a tool by name; * works here as well. An MCP tool is named with
-  //                              its server: "calendar__export_ics", or "calendar__*" for all of them
+  //   "tool": "create_issue"      a tool by name; * works here as well. An MCP tool is named with
+  //                              its server: "tracker__create_issue", or "tracker__*" for all of them
   // "pattern": { "tool": "read", "glob": "docs/**" } scopes a glob to exactly one tool.
   // Approval prompts can save these for this session or this project.
   // Any of command/file/tool can be a list: "command": ["rm", "rmdir"]
@@ -74,7 +74,7 @@
 
     // More to try: delete the // at the start of a line to switch it on.
     // { "command": ["npm install", "pip install", "uv add"], "mode": "ask", "why": "install packages" },
-    // { "tool": "export_ics", "mode": "ask", "why": "save events to a calendar file" },
+    // { "tool": "create_issue", "mode": "ask", "why": "open a ticket" },
     // { "file": "*.pem", "access": "any", "mode": "never", "why": "touch a private key" },
     // An "allow" rule only works ABOVE the rule it makes an exception to, because the first match wins,
     // and it covers a command line only if every command in it is allowed. "Always allow" in the

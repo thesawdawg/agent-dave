@@ -2,7 +2,7 @@
 
 Research date: 2026-11-10. Branch: `feat/master-dave`.
 
-Status: proposal for review. No packages, servers, or skills have been installed or enabled; runtime configuration is unchanged. Presentation cleanup is still pending approval.
+Status: proposal for review. No packages, servers, or skills have been installed or enabled; runtime configuration is unchanged.
 
 Confirmed direction from all 35 interview answers: an independent Pi-based personal agent that Sawyer will open-source, reusing selected ideas from the earlier Python dave-harness. Support existing project stacks, mainly Python, and cover fixes, incremental features, reviews, new projects, architecture, and initial implementation. Issue tracking and project status are in scope, with GitHub, Redmine, and GitHub Actions as the initial integrations. Target Linux terminal and VS Code first, keeping the design portable. Keep the core open source; paid or hosted services are optional and explicitly configured.
 
@@ -22,12 +22,10 @@ These are design decisions; the research-only instruction still applies. The [in
 
 | Component | Repository evidence | Implication |
 |---|---|---|
-| Model configuration | [settings](../.pi/settings.json): `aistudio`, `qwen3.8:27b-q8_0`, low thinking | Keep model choice open until task quality, local-model needs, and budgets are clear. |
+| Model configuration | [settings](../.pi/settings.json): `endpoint`, `qwen3.8:27b-q8_0`, low thinking | Keep model choice open until task quality, local-model needs, and budgets are clear. |
 | Guard and Judge | [extension](../.pi/extensions/guard.ts), [rules](../.pi/guard.jsonc); current implementation has an optionally connected decision model | Guard and Judge are core maintained components in the selected DAVE architecture. Extend and test their integration before adopting another permissions framework. Approval logic does not establish OS isolation. |
-| Two MCP declarations | [configuration](../.pi/mcp.json): fetch and campus-events | Fetch may remain useful; campus events is outside the proposed coding core. Declarations do not prove the servers are running. |
-| Worker definitions | [repo reporter](../.pi/agents/repo-reporter.md), [writer](../.pi/agents/writer.md), [events scout](../.pi/agents/events-scout.md) | These are workshop roles, not an implementation/review team. The settings file does not declare a subagent package. |
-| Three skills | [meeting notes](../.pi/skills/meeting-notes/SKILL.md), [research brief](../.pi/skills/research-brief/SKILL.md), [campus lookup](../.pi/skills/campus-lookup/SKILL.md) | Useful examples; coding workflows need their own selection. |
-| Demo extension | [hello.ts](../.pi/extensions/hello.ts) | An extension API example, with no coding capability. |
+| One MCP declaration | [configuration](../.pi/mcp.json): fetch | Fetch may remain useful. Declarations do not prove the servers are running. |
+| Worker definitions | [repo reporter](../.pi/agents/repo-reporter.md), [writer](../.pi/agents/writer.md) | These are sample roles, not an implementation/review team. The settings file does not declare a subagent package. |
 
 Pi is not on this session's `PATH`, so installed-version compatibility and runtime behavior were not tested.
 
@@ -159,7 +157,7 @@ This order is provisional and does not authorize installation:
 6. Evaluate E7/C4 for project/global memory and addition notifications, C6 for Redmine, and C2/C8 for the task queue and categorized improvement intake. Build C1 if trials show inconsistent verification. Keep tests minimal and meaningful. Add planning UI or broader custom orchestration for demonstrated gaps, keeping custom code focused while always maintaining Guard and Judge.
 7. Design C9 against the reviewed pinned baseline and selected GitHub integration. Validate matching-PR reuse and no-change/failure behavior before enabling automatic PR creation. Keep v2 retrospective Judge review out of the initial execution path.
 
-Default deferrals: generic Filesystem/Git MCP, a second memory system, overlapping browser/search clients, multiple MCP adapters, full skill bundles, autonomous retry loops, and broad orchestration presets. Calendar/workshop capabilities can be reconsidered separately; nothing has been removed.
+Default deferrals: generic Filesystem/Git MCP, a second memory system, overlapping browser/search clients, multiple MCP adapters, full skill bundles, autonomous retry loops, and broad orchestration presets. Calendar capabilities can be reconsidered separately; nothing has been removed.
 
 ## Evidence and review limits
 

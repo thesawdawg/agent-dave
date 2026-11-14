@@ -47,7 +47,7 @@ Status: all 35 interview questions answered. The selections below inform the [ca
 1. Is this Pi-based DAVE independent of the earlier Python dave-harness, a replacement, or a prototype for it? Which ideas or existing specifications should carry over?
 2. What are the three most common coding tasks DAVE should finish? Give one concrete input and expected result for each, such as a bug report becoming a tested local patch.
 3. Which languages/frameworks and repository sizes must it support first? Include monorepos, multiple repositories, legacy systems, or generated code if relevant.
-4. Is DAVE for you alone, the K-State AI Studio team, or distribution to other users? How technical will its users be?
+4. Is DAVE for you alone, a team, or distribution to other users? How technical will its users be?
 5. What remains outside its job: project management, research, email/calendar, design, deployment, data analysis, or anything else?
 
 ## Autonomy and collaboration

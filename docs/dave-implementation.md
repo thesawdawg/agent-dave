@@ -25,7 +25,7 @@ this board is not a repository-wide concurrent scheduler.
 Selected: existing Guard/Judge (C3), focused task state (C2), plain Markdown
 memory (C4), intake conventions (C8), and coding verification workflow (C1).
 Use built-in code tools first; no extra language intelligence or memory dependency.
-Keep existing fetch and campus tools for workshop compatibility.
+Keep the existing fetch tool.
 
 Selected for later integration: GitHub/Actions through native MCP, Redmine through
 a narrowly scoped connector, and Hub as the session dashboard. No credentials or
@@ -55,7 +55,7 @@ Native configuration reference: https://pi.dev/docs/latest/mcp
 ## Personal integration setup
 
 Run `./setup.sh --integrations` to configure coding services without rerunning
-installers or studio setup. Normal `./setup.sh` also includes this step.
+installers or model setup. Normal `./setup.sh` also includes this step.
 Settings go to `$PI_CODING_AGENT_DIR/dave.json` (default `~/.pi/agent/dave.json`),
 with native MCP entries merged into the adjacent `mcp.json`. Files are private
 (mode 0600); tokens are never collected or saved. DAVE loads the repository,

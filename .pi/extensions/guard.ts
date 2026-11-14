@@ -1127,7 +1127,7 @@ export default function (pi: ExtensionAPI) {
         `  saved to ${JUDGE_FILE}, outside this repo; DAVE's own model connection is unchanged`,
         routed ? `  commands no rule matches now go to the judge ("otherCommands": "check")` : `  the judge decides only where a rule says "mode": "check"`,
         config.judgeRules.override ? `  ! guard.jsonc sets judge.url, which wins over this connection` : "",
-        `Try: /guard test python3 -c "import os; os.remove('events.ics')"`,
+        `Try: /guard test python3 -c "import os; os.remove('notes.md')"`,
       ].filter(Boolean).join("\n"));
     }
 

@@ -6,9 +6,9 @@ identifier, and leave the optional external bridge URL empty. Export
 key restricted to the intended project.
 
 Pi connects through its native stdio MCP transport. The entry point is
-`mcp/campus-events/redmine-server.mjs` so it reuses the SDK and Zod already
-installed by setup; the independent REST client lives here. No MCP adapter or
-additional package install is needed.
+`mcp/redmine/redmine-server.mjs`. Setup installs its two packages (the MCP SDK and
+Zod) with `npm install --prefix mcp/redmine`; the independent REST client lives
+beside it. No MCP adapter is needed.
 
 Tools: `list_issues` (offset, limit up to 100, open/closed/all status) and
 `get_issue` (positive numeric ID). Both are read-only and project-filtered.

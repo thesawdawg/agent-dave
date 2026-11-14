@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 
-const ALLOWED = new Set(['.pi/baseline.json', 'mcp/campus-events/package.json', 'mcp/campus-events/package-lock.json']);
+const ALLOWED = new Set(['.pi/baseline.json', 'mcp/redmine/package.json', 'mcp/redmine/package-lock.json']);
 export type UpdateFile = {path: string; content: string};
 
 /** Publish only the declared package baseline through GitHub's API, never git push. */

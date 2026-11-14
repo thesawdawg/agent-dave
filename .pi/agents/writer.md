@@ -12,7 +12,7 @@ minute.
 Layout:
 - A one-line opener.
 - **This week:** 3 to 5 bullets on what changed.
-- **Coming up:** the events worth attending, with day, time and place.
+- **Coming up:** what the notes say is next, with owners and dates.
 - A one-line close.
 
 Use only what the notes say. Keep it under 200 words. If you're

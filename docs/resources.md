@@ -1,6 +1,6 @@
 # Resources
 
-Where to go next: pi's own docs, the Agent Skills spec, and K-State Library guides. A printable version is in [presentation-resources/ai-workshop-resources.pdf](../presentation-resources/ai-workshop-resources.pdf).
+Where to go next: pi's own docs, the Agent Skills spec.
 
 **What a harness is**
 * General definition: *“An agent harness is the software layer that runs an agent session. It turns a language model into an agent by connecting the model to context and tools, coordinating the agent loop, and maintaining session state as the work progresses.”*
@@ -40,32 +40,8 @@ Where to go next: pi's own docs, the Agent Skills spec, and K-State Library guid
 
 * [Model Context Protocol](https://modelcontextprotocol.io) – the standard behind DAVE's drone; [MCP servers](https://github.com/modelcontextprotocol/servers) to connect.
 * [pi packages](https://pi.dev/packages) – extensions, skills and themes to install with `pi install`.
-* [pi-subagents](https://pi.dev/packages/pi-subagents) – the crew of worker DAVEs from the finale.
+* [pi-subagents](https://pi.dev/packages/pi-subagents) – worker DAVEs for a crew.
 * [rpiv-ask-user-question](https://pi.dev/packages/@juicesharp/rpiv-ask-user-question) – lets DAVE ask you multiple-choice questions (Loop 4).
 * [pi-agent-hub](https://www.npmjs.com/package/pi-agent-hub) – mission control for many pi sessions.
 * [Pi on Ollama](https://docs.ollama.com/integrations/pi) – run pi with a model on your own computer.
 
----
-
-# K-State Library Resources
-
-## Research Guides
-
-[Artificial Intelligence Studio](https://guides.lib.k-state.edu/innovation-lab/ai-studio)
-
-## Library Catalog
-
-### Subject: AI agents
-
-- [Available EBooks](https://k-state.primo.exlibrisgroup.com/nde/search?query=ai%20agents&tab=Everything&search_scope=MyInst_andCI2&classify=true&mfacet=tlevel,include,online_resources&offset=0&lang=en&facet=rtype,include,books&vid=01KSU_INST:KSU)
-
-- [Available Video Recordings](https://k-state.primo.exlibrisgroup.com/nde/search?query=ai%20agents&tab=Everything&search_scope=MyInst_andCI2&classify=true&mfacet=tlevel,include,online_resources&offset=0&lang=en&facet=rtype,include,videos&vid=01KSU_INST:KSU)
-
-### Subject: Agent Skills
-- [Available EBooks](https://k-state.primo.exlibrisgroup.com/nde/search?query=agent%20skills&tab=Everything&search_scope=MyInst_andCI2&classify=true&mfacet=tlevel,include,online_resources&mfacet=rtype,include,books&offset=0&lang=en&vid=01KSU_INST:KSU)
-
-- [Available Video Recordings](https://k-state.primo.exlibrisgroup.com/nde/search?query=agent%20skills&tab=Everything&search_scope=MyInst_andCI2&classify=true&mfacet=tlevel,include,online_resources&offset=0&lang=en&facet=rtype,include,videos&vid=01KSU_INST:KSU)
-
----
-
-From the Heartland AI Symposium pi workshop wiki, created and organized by Raymond Deiser, with Sawyer Borror.

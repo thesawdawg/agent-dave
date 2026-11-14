@@ -1,6 +1,6 @@
 # pi command reference
 
-The output of `pi --help`, captured in November 2026. Options change between versions, so run `pi --help` (or `pi <command> --help`) for yours. A one-page printable version is in [presentation-resources/pi-cheat-sheet.pdf](../presentation-resources/pi-cheat-sheet.pdf).
+The output of `pi --help`, captured in November 2026. Options change between versions, so run `pi --help` (or `pi <command> --help`) for yours.
 
 pi – AI coding assistant with read, bash, edit, write tools
 
@@ -207,6 +207,3 @@ pi --export session.jsonl output.html
 * `find`       - Find files by glob pattern (read-only, off by default)
 * `ls`         - List directory contents (read-only, off by default)
 
----
-
-From the Heartland AI Symposium pi workshop wiki, created and organized by Raymond Deiser, with Sawyer Borror.

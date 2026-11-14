@@ -4,7 +4,7 @@
   Run it from the agent-dave folder, in PowerShell:
 
     powershell -ExecutionPolicy Bypass -File setup.ps1              install pi, Node.js, Git Bash and uv, connect, then open VS Code
-    powershell -ExecutionPolicy Bypass -File setup.ps1 -ForgetKey   remove the saved studio key (shared machines)
+    powershell -ExecutionPolicy Bypass -File setup.ps1 -ForgetKey   remove the saved model key (shared machines)
     powershell -ExecutionPolicy Bypass -File setup.ps1 -Judge       connect the guard's judge model (advanced)
     powershell -ExecutionPolicy Bypass -File setup.ps1 -ForgetJudge remove the judge connection
 
@@ -174,14 +174,14 @@ if (-not (($userPath -split ";") -contains $UvBin)) {
 }
 if ((Invoke-Quiet { & uvx.exe mcp-server-fetch --help }) -eq 0) { Ok "fetch server ready" } else { Warn "Couldn't download the fetch server. DAVE will still work; web pages won't." }
 
-# ---------- 6. DAVE's campus-events server ----------
-Step "6. campus-events server"
-if ((Invoke-Quiet { & npm.cmd install --prefix mcp/campus-events --no-audit --no-fund --no-update-notifier --loglevel=error }) -eq 0) {
-  Ok "campus-events server installed"
-} elseif (Test-Path "mcp/campus-events/node_modules/@modelcontextprotocol/sdk") {
-  Ok "campus-events server already installed (no network, using the copy in this folder)"
+# ---------- 6. DAVE's Redmine connector packages ----------
+Step "6. Redmine connector"
+if ((Invoke-Quiet { & npm.cmd install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error }) -eq 0) {
+  Ok "Redmine connector installed"
+} elseif (Test-Path "mcp/redmine/node_modules/@modelcontextprotocol/sdk") {
+  Ok "Redmine connector already installed (no network, using the copy in this folder)"
 } else {
-  Warn "Couldn't install campus-events. Check the network, or use the offline bundle, then run setup again."
+  Warn "Couldn't install the Redmine connector's packages. Check the network, or use the offline bundle, then run setup again."
 }
 
 # ---------- 7. VS Code (where you edit DAVE and run pi) ----------
@@ -204,8 +204,8 @@ if ($Code) {
   if ($Code) { Ok "VS Code installed" } else { Warn "Couldn't install VS Code. Get it from https://code.visualstudio.com, then run setup again." }
 }
 
-# ---------- 8. Connect to the studio ----------
-Step "8. Connect to the studio"
+# ---------- 8. Connect to a model endpoint ----------
+Step "8. Connect to a model endpoint"
 & node.exe scripts\connect.mjs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -215,10 +215,9 @@ if ($Code) {
   # A VS Code started from here gets this script's PATH, so its terminal finds pi.
   # One that was already running keeps the PATH it started with.
   # The DAVE profile starts empty: no extensions, so nothing else competes with DAVE.
-  # READY.md is the "you're all set" page; .vscode/settings.json shows it rendered.
   $codeWasOpen = [bool](Get-Process Code -ErrorAction SilentlyContinue)
   $piDir = Split-Path (Get-Command pi | Select-Object -First 1).Source
-  if ((Invoke-Quiet { & $Code --profile DAVE . READY.md }) -eq 0) {
+  if ((Invoke-Quiet { & $Code --profile DAVE . }) -eq 0) {
     Ok "Opened this folder in VS Code, in its own DAVE profile"
     if ($codeWasOpen -and -not (($StartPath -split ";") -contains $piDir)) {
       Warn "VS Code was already open, so its terminals can't find pi yet. Close every VS Code window, then open this folder again."

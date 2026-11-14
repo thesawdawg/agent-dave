@@ -45,7 +45,7 @@ Ordinary installs, commits, and external updates outside this command retain the
 ## Implementation update
 
 The `/dave-update` prompt now coordinates review and the `dave_publish_update`
-API tool. Scope is `.pi/baseline.json` and campus-events' package manifest/lock.
+API tool. Scope is `.pi/baseline.json` and the Redmine connector's package manifest/lock.
 The tool creates content-addressed update branches and draft PRs, reuses matching
 open PRs, detects no-change trees, and never updates an existing branch with a
 different tree. It reads repository/base from setup and uses `DAVE_GITHUB_TOKEN`.

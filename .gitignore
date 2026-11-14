@@ -1,11 +1,6 @@
 # Dependencies
 node_modules/
 
-# Files DAVE makes while you work
-*.ics
-!checkpoints/**/*.ics
-events.md
-
 # Editors and OS
 .vscode/*
 !.vscode/settings.json
@@ -14,9 +9,6 @@ Thumbs.db
 
 # Secrets
 .env
-
-# Offline copy: vendored pi packages
-vendor/
 
 # Local DAVE worktrees and tool installs
 .dave/worktrees/

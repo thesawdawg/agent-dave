@@ -7,7 +7,7 @@ licenses, executable hooks and Pi/Hub compatibility. Select exact versions.
 Prepare changed baseline/package files in an isolated worktree. Preserve unrelated
 work and never modify running Guard code. Ask before installing dependencies.
 
-The publish tool accepts only .pi/baseline.json, mcp/campus-events/package.json,
+The publish tool accepts only .pi/baseline.json, mcp/redmine/package.json,
 and its package-lock.json. Keep manifests and locks consistent. Review the full
 diff and relevant checks. If the user deferred testing, request their verification
 results before publication; do not invent evidence or call untested changes verified.

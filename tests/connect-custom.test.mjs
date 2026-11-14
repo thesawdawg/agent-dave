@@ -19,7 +19,7 @@ test('connect.mjs --custom saves any OpenAI-compatible endpoint and reports the 
   t.after(() => server.close());
 
   const agent = mkdtempSync(path.join(tmpdir(), 'dave-connect-'));
-  writeFileSync(path.join(agent, 'models.json'), JSON.stringify({providers: {aistudio: {baseUrl: 'https://studio.example'}}}));
+  writeFileSync(path.join(agent, 'models.json'), JSON.stringify({providers: {other: {baseUrl: 'https://other.example'}}}));
   const result = path.join(agent, 'endpoint.json');
   await run(process.execPath, ['scripts/connect.mjs', '--custom', '--result', result], {
     env: {...process.env, PI_CODING_AGENT_DIR: agent, ENDPOINT_NAME: 'Home Lab', ENDPOINT_URL: `http://127.0.0.1:${server.address().port}/v1`, ENDPOINT_MODEL: 'big-70b'},
@@ -27,7 +27,7 @@ test('connect.mjs --custom saves any OpenAI-compatible endpoint and reports the 
 
   assert.deepEqual(JSON.parse(readFileSync(result, 'utf8')), {provider: 'home-lab', model: 'big-70b', contextWindow: null, baseUrl: `http://127.0.0.1:${server.address().port}/v1`});
   const providers = JSON.parse(readFileSync(path.join(agent, 'models.json'), 'utf8')).providers;
-  assert.equal(providers.aistudio.baseUrl, 'https://studio.example', 'other providers are kept');
+  assert.equal(providers.other.baseUrl, 'https://other.example', 'other providers are kept');
   assert.equal(providers['home-lab'].apiKey, 'none', 'a keyless endpoint gets a placeholder key');
   assert.deepEqual(providers['home-lab'].models.map((m) => m.id), ['big-70b', 'small-7b']);
 });

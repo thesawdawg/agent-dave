@@ -1,6 +1,6 @@
 # agent-dave
 
-**DAVE** (Digital Assistant for Various Endeavors) is an AI co-worker built on the [pi coding agent](https://pi.dev). It comes from the workshop *Beyond the Prompt: Build Your Own Co-Worker* at the K-State AI Studio.
+**DAVE** (Digital Assistant for Various Endeavors) is an AI co-worker and coding co-pilot built on the [pi coding agent](https://pi.dev).
 
 Every part of DAVE is a plain file in this repo. Open the folder in VS Code and you can read, and change, all of him.
 
@@ -13,28 +13,24 @@ Guard defaults, using built-in Pi MCP. See [implementation and remaining checks]
 
 | Robot part | What it is | File |
 |---|---|---|
-| Power supply | The model endpoint | `~/.pi/agent/models.json`, written by `setup.sh` from the studio's model list |
+| Power supply | The model endpoint | `~/.pi/agent/models.json`, written by `setup.sh` from your endpoint's model list |
 | Brain | Which model, and how hard it thinks | `.pi/settings.json` |
 | ID badge | Who DAVE is and how he works | `AGENTS.md` |
 | Hands | Built-in tools: read, write, edit, bash | built into pi |
 | Instruction manuals | Skills DAVE opens only when a task needs one | `.pi/skills/*/SKILL.md` |
-| Drone | MCP servers that live outside DAVE | `.pi/mcp.json`, `mcp/campus-events/` |
-| Upgrade module | Extensions that add tools and commands | `.pi/extensions/hello.ts` |
+| Drone | MCP servers that live outside DAVE | `.pi/mcp.json`, `mcp/redmine/` |
+| Upgrade module | Extensions that add tools and commands | `.pi/extensions/*.ts` |
 | Safety interlock | Checks every tool call against your rules before it runs | `.pi/extensions/guard.ts`, rules in `.pi/guard.jsonc` |
 | Black box | Every session, step by step | `/tree`, `/export` in pi |
 | Fleet antenna | Worker DAVEs for a crew | `.pi/agents/*.md` (needs pi-subagents) |
 | Pocket mode | DAVE on an Android phone with a local model | `.pi/extensions/android.ts`, see [docs/android.md](docs/android.md) |
 
 ### Skills
-- **meeting-notes:** turns rough notes into minutes with decisions and action items.
-- **research-brief:** reads 3 to 5 web sources and writes a one-page brief.
-- **campus-lookup:** finds K-State events and puts one on your calendar.
-
-To write your own, copy [templates/my-skill](templates/my-skill/SKILL.md) into `.pi/skills/` and fill in its description.
+Skills are folders in `.pi/skills/`, each with a `SKILL.md` DAVE opens only when a task needs it. To write your own, follow the [skill designer guide](docs/skill-designer.md): a folder in `.pi/skills/` with one `SKILL.md`.
 
 ### MCP servers
 - **fetch** reads any web page ([mcp-server-fetch](https://pypi.org/project/mcp-server-fetch/)).
-- **campus-events** searches the K-State calendar and saves events as `.ics` files. See [its README](mcp/campus-events/README.md).
+- **dave-redmine** (optional) reads Redmine issues. Setup adds it when you run `./setup.sh --integrations`. See [its README](mcp/redmine/README.md).
 
 ### Safety interlock
 `AGENTS.md` *asks* DAVE to check with you before deleting, sending or publishing. [guard.ts](.pi/extensions/guard.ts) *enforces* it, whatever the model decides. Its rules live in [.pi/guard.jsonc](.pi/guard.jsonc), a short file you edit in VS Code. It's read before every tool call, so a change works as soon as you save.
@@ -44,13 +40,13 @@ Each rule picks a **mode**: `allow` runs it, `ask` asks you first, `never` block
 - **Never:** `git push`, `sudo`, `chmod 777`, reading or changing `.env`, and writing to `.git/`, `.ssh/` or pi's saved keys in `~/.pi/agent/`.
 - **Ask first:** dependency installs, commits, deleting files, sending data to a website, `scp`/`ssh`/mail, changing files outside this folder, and MCP tools their server marks as destructive.
 
-A rule matches a shell **command** by its words (`"rm"`, `"git push"`), a **file** by name or path (`".env"`, `"notes/private"`), or a **tool** by name (`"export_ics"`):
+A rule matches a shell **command** by its words (`"rm"`, `"git push"`), a **file** by name or path (`".env"`, `"notes/private"`), or a **tool** by name (`"create_issue"`):
 
 ```jsonc
 { "command": ["npm install", "pip install"], "mode": "ask", "why": "install packages" },
 ```
 
-The `"dial"` at the top of the file decides everything no rule matches, using the settings from slide 29: `ask-before-everything`, `ask-before-changes`, `ask-before-anything-leaves` (the default) or `just-do-it`. VS Code suggests the allowed values as you type.
+The `"dial"` at the top of the file decides everything no rule matches, using one of four settings: `ask-before-everything`, `ask-before-changes`, `ask-before-anything-leaves` (the default) or `just-do-it`. VS Code suggests the allowed values as you type.
 
 When the guard asks about a shell command, you can answer **Yes, once**, **Yes, for the rest of this session**, **No**, or save your answer: **Always allow** or **Always block** adds a rule at the top of `.pi/guard.jsonc`, for that exact command or for any command starting the same way (such as `pip install`). Each saved rule gets a dated comment, so you can find and delete it in VS Code.
 
@@ -75,7 +71,7 @@ The judge has **its own connection**, separate from the model DAVE chats with. C
 - **In pi:** `/guard judge setup` asks for the address (default `http://localhost:11434`), an optional API key (none, an environment variable, or typed), and the model; it lists the decision models it finds there. It tests the judge, saves the connection to `~/.pi/agent/guard-judge.json` (outside the repo, readable only by you), and offers to send commands no rule matches to it (`"otherCommands": "check"`).
 - **From a terminal:** `./setup.sh --judge` (Windows: `setup.ps1 -Judge`) asks the same questions and hides the key as you type.
 
-Then `/guard judge` checks that it answers, `/guard test python3 -c "import os; os.remove('events.ics')"` shows its verdict and probabilities, and `/guard judge off` (or `./setup.sh --forget-judge`) disconnects it.
+Then `/guard judge` checks that it answers, `/guard test python3 -c "import os; os.remove('notes.md')"` shows its verdict and probabilities, and `/guard judge off` (or `./setup.sh --forget-judge`) disconnects it.
 
 - **Needs** a System One endpoint, such as Ollama 0.35.1 or newer with `ollama pull clef:27b` (or the smaller `clef-flash`). The guard calls `POST <address>/v1/systemone`; Open WebUI and plain chat endpoints don't serve it. Give the model 16384 tokens of context (Ollama's default is 4096, and the call can't change it); [TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-judges-context-is-too-small) shows the two-line Modelfile.
 - **Fails safe:** an `allow` under `allowAt` (80% by default) becomes ask, and if the judge is down or slow, `ifUnavailable` (ask by default) decides. A loaded judge gets `timeoutMs` (8 s) to answer; when its model has to load first (the first call, or the first after 30 idle minutes), it gets `coldStartMs` (30 s). The guard also starts loading it in the background when a session starts, and lets that load run up to 5 minutes, since Ollama throws away a load that's cut short. With no judge connected, `check` just asks you.
@@ -92,31 +88,22 @@ Want it tighter? Each of these is enforced by pi, not by the model:
 | Control | Where | Example |
 |---|---|---|
 | Fewer hands | `.pi/settings.json` | `"defaultTools": ["read", "grep", "find", "ls"]` makes a read-only DAVE. For one run: `pi --tools read,grep,find,ls` |
-| Fewer drone tools | `.pi/mcp.json` | `"toolExposure": { "export_ics": "hidden" }` on a server hides one tool; `"exposure": "hidden"` hides them all. `pi --no-mcp` turns MCP off for one run. |
+| Fewer drone tools | `.pi/mcp.json` | `"toolExposure": { "create_issue": "hidden" }` on a server hides one tool; `"exposure": "hidden"` hides them all. `pi --no-mcp` turns MCP off for one run. |
 | Scoped workers | `.pi/agents/*.md` | `tools: read, write` gives a worker only what its job needs. |
 | The cage | outside pi | A container or VM, a separate account, short-lived keys, and git as the undo button. pi's own security guide calls this the only real boundary. |
 
 ### Crew workers
-`events-scout`, `repo-reporter` and `writer`. Each worker lists only the tools it needs. They run when [pi-subagents](https://pi.dev/packages/pi-subagents) is installed: `pi install npm:pi-subagents`.
+`repo-reporter` and `writer`. Each worker lists only the tools it needs. They run when [pi-subagents](https://pi.dev/packages/pi-subagents) is installed: `pi install npm:pi-subagents`.
 
-### When you need a hand
-- **[ACTIVITIES.md](ACTIVITIES.md):** six timed activities totaling 55 minutes, including a final test of your own co-worker.
-- **[templates/my-workshop.md](templates/my-workshop.md):** copy to `my-workshop.md` to record your task, skill design, checks and result. Take your edited identity and skill home along with this file; the starter download does not include your changes.
-- **[.vscode/settings.json](.vscode/settings.json):** keeps VS Code's built-in AI chat and its sidebar off in this folder. Delete its two chat lines to bring them back.
-- **[TROUBLESHOOTING.md](TROUBLESHOOTING.md):** quick fixes for setup, keys and errors.
-- **[checkpoints/](checkpoints/README.md):** the finished files for each loop, if you fall behind.
-- **[samples/](samples/):** practice inputs: messy meeting notes, prompts to try, skill ideas.
-- **[examples/](examples/README.md):** finished personas and the skill and extension from the live demos.
-- **[examples/kits/](examples/kits/README.md):** three more ready-made skills with sample data and a known right answer: webpage briefing, spreadsheet check and scan renamer.
-
-No internet? campus-events falls back to a saved snapshot of the calendar on its own, and the offline copy handed out in the room carries everything else a machine needs.
+### When something goes wrong
+**[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** has quick fixes for setup, keys, MCP servers and the guard.
 
 ## You'll need
 
 - **Linux or macOS:** `git` and `curl` (and `xz` on Linux). Most machines have them.
 - **VS Code.** On macOS and Windows, setup installs it for you if it's missing, with no admin password. On Linux it needs an administrator (`sudo snap install code --classic` on Ubuntu), so setup tells you if it's missing.
 - **Windows:** PowerShell (built in). `git` helps for cloning; without it, download the repo as a ZIP from GitHub.
-- An API key for [Library GPT](https://gpt.lib.k-state.edu/), from your handout. Setup already knows the address.
+- **A model for DAVE to think with:** a model on your own computer through Ollama, or any OpenAI-compatible endpoint and its API key. [Build your own DAVE](docs/build-your-own.md) covers both.
 
 Setup installs everything else in your home folder, with no sudo or administrator password: [pi](https://pi.dev) (with its own Node.js), [uv](https://docs.astral.sh/uv/) for the fetch server, and, on Windows, a private copy of Git Bash for pi.
 
@@ -136,7 +123,7 @@ cd agent-dave
 powershell -ExecutionPolicy Bypass -File setup.ps1
 ```
 
-Setup asks for the studio address (press Enter for Library GPT, `https://gpt.lib.k-state.edu`) and your key, checks them, reads the list of models the studio offers, and saves the connection in `~/.pi/agent/models.json` (readable only by you; other providers in that file are kept). It never starts pi. As its last step, it opens this folder in VS Code, in its own profile called DAVE: no extensions, and VS Code's built-in AI chat turned off, so DAVE is the only AI in the window. It shows [READY.md](READY.md), a short *you're all set* page. Your usual VS Code setup isn't touched; switch profiles from the gear icon at the bottom left. Then run this in VS Code's terminal (Ctrl + `):
+Setup asks for the model endpoint's address (press Enter for a local Ollama, `http://localhost:11434`) and your key (press Enter for a local endpoint), checks them, reads the list of models the endpoint offers, and saves the connection in `~/.pi/agent/models.json` (readable only by you; other providers in that file are kept). It never starts pi. As its last step, it opens this folder in VS Code, in its own profile called DAVE: no extensions, and VS Code's built-in AI chat turned off, so DAVE is the only AI in the window. Your usual VS Code setup isn't touched; switch profiles from the gear icon at the bottom left. Then run this in VS Code's terminal (Ctrl + `):
 
 ```bash
 pi
@@ -146,31 +133,18 @@ Say yes when pi asks to trust the folder; that lets it load `.pi/`. If VS Code d
 
 Setup is safe to run again. On a shared machine, remove your key when you're done: `./setup.sh --forget-key` (Windows: `powershell -ExecutionPolicy Bypass -File setup.ps1 -ForgetKey`).
 
-## After the workshop
+## Docs
 
-**[docs/build-your-own.md](docs/build-your-own.md)** takes you from a fresh computer to your own DAVE: with your own Library GPT key, with a model on your own computer through Ollama, or with any OpenAI-compatible endpoint. Then it walks through making each part yours.
+**[docs/build-your-own.md](docs/build-your-own.md)** takes you from a fresh computer to your own DAVE: with a model on your own computer through Ollama, or with any OpenAI-compatible endpoint. Then it walks through making each part yours.
 
 Also in `docs/`:
 
 - **[master-dave-candidates.md](docs/master-dave-candidates.md):** proposed coding-agent extensions, MCP servers, skills, and custom builds for review; includes [intent questions](docs/master-dave-questions.md). No additions have been installed.
 - **[master-dave-update.md](docs/master-dave-update.md):** proposed `/dave-update` review, verification, and source-PR workflow.
-- **[skill-designer.md](docs/skill-designer.md):** a 20-minute fill-in guide for writing your first skill.
-- **[resources.md](docs/resources.md):** pi's docs, the Agent Skills spec, and K-State Library guides.
+- **[skill-designer.md](docs/skill-designer.md):** a 20-minute fill-in guide for writing a skill.
+- **[resources.md](docs/resources.md):** pi's docs, the Agent Skills spec and related tools.
 - **[pi-cli-reference.md](docs/pi-cli-reference.md):** every `pi` command and option.
 
-And in `presentation-resources/`:
-
-- **beyond-the-prompt.pptx** and **beyond-the-prompt.html:** the workshop slides. Open the HTML file in a browser for the interactive version.
-- **pi-cheat-sheet.pdf:** a one-page `pi` reference to print.
-- **ai-workshop-resources.pdf:** the resources page as a printable handout.
-
-## Thanks
-
-A special shoutout to **Raymond Deiser** ([@rdeiser](https://github.com/rdeiser)), who created the [Heartland AI Symposium pi workshop wiki](https://github.com/sawyerb-ksu/heartland-ai-symposium-pi/wiki) and organized its resources. The example kits, skill designer, cheat sheet and resources page in this repo all come from that work.
-
----
-
-Workshop by Sawyer Borror · sawyerb@ksu.edu
 
 Configure coding integrations with `./setup.sh --integrations` (also included in
 normal setup). It asks for GitHub and Redmine settings and writes personal native
