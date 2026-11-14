@@ -371,7 +371,8 @@ function substitutions(text: string): Array<{ text: string; start: number }> {
 export type Redirect = { op: string; target: Word; writes: boolean };
 const REDIRECT_OP = /^(&>>|&>|>>|>\||>&|<>|<<<|<<-|<<|<&|>|<)/;
 /** Targets that write nothing: /dev/null and friends. A file-descriptor target (>&2, 2>&1) is checked by op. */
-const NOWHERE = /^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/;
+/** Redirect targets that are not files: sending output here changes nothing. */
+export const NOWHERE = /^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/;
 
 /** The redirections in a step: "> f", ">>f", "2>&1", ">& f", "&> f", "<> f", "< f", heredocs. */
 export function redirects(step: Step): Redirect[] {

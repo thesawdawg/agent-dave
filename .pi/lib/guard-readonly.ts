@@ -3,7 +3,7 @@
 // "doesn't write the files it names" and so also lists git add, git commit and git branch.
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { readOnlyStep, type Step } from "./guard-command.ts";
+import { NOWHERE, readOnlyStep, type Step } from "./guard-command.ts";
 import type { TouchedPath } from "./guard-paths.ts";
 import { inSkillRoot, realish } from "./guard-protect.ts";
 
@@ -37,7 +37,8 @@ export function namesOnlyHere(touched: TouchedPath[], cwd: string): boolean {
   const here = realish(cwd);
   const outside = (p: string) => { const rel = path.relative(here, realish(p)); return rel.startsWith("..") || path.isAbsolute(rel); };
   return !touched.some(t => {
-    if (inSkillRoot(t.abs)) return false;
+    // 2>/dev/null is the usual way to quiet a command; /dev/null is not a file anyone could be reading or changing.
+    if (inSkillRoot(t.abs) || NOWHERE.test(t.abs)) return false;
     if (t.nameOnly) return true;
     const real = t.glob ? path.dirname(t.abs) : t.abs;
     return existsSync(real) && outside(real);

@@ -456,7 +456,8 @@ test('installed skills can be read and their scripts run; changing one still nee
 
 test('commands that only look at this folder run unasked; anything that writes, runs code or reaches elsewhere still asks', async () => {
   const h = harness({rules: [], otherCommands: 'ask'});
-  for (const command of ['git status -sb && ls', 'git log --oneline -5 && git diff --stat', 'grep -n "/dave" README.md | head', 'cat README.md', 'git diff .pi/guard.jsonc'])
+  for (const command of ['git status -sb && ls', 'git log --oneline -5 && git diff --stat', 'grep -n "/dave" README.md | head', 'cat README.md', 'git diff .pi/guard.jsonc',
+    'head -30 README.md 2>/dev/null', 'ls nope 2>/dev/null || echo none', 'grep -rn x . 2>/dev/null | head'])
     assert.equal(await h.call('bash', {command}), undefined, command);
   for (const command of ['git commit -m x', 'git add -A', 'git branch -D x', 'git diff --output=out.txt', 'git -c core.pager=x log', 'git grep -O x',
     'cat /etc/hostname', 'ls ..', './cat README.md', 'sudo cat README.md', 'cat README.md > copy.md', 'rg --pre=sh x', 'python3 tool.py', 'cat $(rm README.md)'])
