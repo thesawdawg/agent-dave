@@ -2,6 +2,10 @@
  * The task board in plain words, for the model. A small local model read the raw field `needsReview` as
  * "a code review is outstanding" and kept quoting a board that had since changed, so the prompt now says
  * what each state means for what to do next, and tool results end with the board's current state.
+ *
+ * The note is part of the system prompt, and a local model re-reads the whole prompt whenever any of it changes
+ * (the prompt cache is a prefix match). So nothing here may change from one prompt to the next unless the board did:
+ * ages are in whole days, never minutes.
  */
 import type { BoardState } from './board.ts';
 
@@ -14,15 +18,15 @@ export function evidenceStatus(s: BoardState): string {
   return 'Evidence is recorded and fresh. done is refused if files change after it.';
 }
 
-/** "just now", "5 min ago", "3 h ago", "2 days ago"; '' when the time is unknown. */
+/** The local calendar day of a time, as a whole number of days (so DST changes cannot skew a difference). */
+const dayNumber = (ms: number): number => { const d = new Date(ms); return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000); };
+
+/** "today", "yesterday" or "3 days ago", by local calendar day; '' when the time is unknown. Stable all day on purpose. */
 export function ago(iso: string | undefined, now: number = Date.now()): string {
   const then = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(then)) return '';
-  const minutes = Math.max(0, Math.round((now - then) / 60000));
-  if (minutes < 1) return 'just now';
-  if (minutes < 60) return `${minutes} min ago`;
-  if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h ago`;
-  return `${Math.round(minutes / 1440)} days ago`;
+  const days = Math.max(0, dayNumber(now) - dayNumber(then));
+  return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
 }
 
 /** The board as the system prompt shows it: a plain reading first, then the raw state. */

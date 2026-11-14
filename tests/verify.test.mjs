@@ -132,8 +132,14 @@ test('the board note tells the model what the state means, how old it is, and no
   board.apply('start', 'testing');
   board.apply('queue', 'Rename the android extension');
   board.restore([structuredClone(board.state)]); // a resume sets needsReview
-  const note = boardNote(board.state, '2026-11-14T10:00:00Z', Date.parse('2026-11-14T13:00:00Z'));
-  assert.match(note, /Active task: "testing" \(last saved 3 h ago\)/);
+  // Local times, so the test means the same in every time zone.
+  const at = (day, hour, minute = 0) => new Date(2026, 10, day, hour, minute).toISOString();
+  const note = boardNote(board.state, at(14, 9), Date.parse(at(14, 15)));
+  assert.match(note, /Active task: "testing" \(last saved today\)/);
+  // The note goes in the system prompt, so it must read the same minutes later or the prompt cache is lost.
+  assert.equal(boardNote(board.state, at(14, 9), Date.parse(at(14, 15, 7))), note);
+  assert.match(boardNote(board.state, at(13, 23), Date.parse(at(14, 0, 5))), /last saved yesterday/);
+  assert.match(boardNote(board.state, at(11, 9), Date.parse(at(14, 15))), /last saved 3 days ago/);
   assert.match(note, /Evidence is stale: the session was resumed.*not a request for a code review/);
   assert.match(note, /Queue \(1\): "Rename the android extension"/);
   assert.match(note, /Raw state: \{"task":"testing"/);
