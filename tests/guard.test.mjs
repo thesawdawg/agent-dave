@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import path from 'node:path';
-import {auditFile, resetAgentDir, setJudge, setModels} from './helpers/agent-dir.mjs';
+import {agentDir, auditFile, resetAgentDir, setJudge, setModels} from './helpers/agent-dir.mjs';
 import guard from '../.pi/extensions/guard.ts';
 
 function harness(config, hasUI = false) {
@@ -414,17 +414,39 @@ test('the reviewer model is off until chosen, is never the session\'s own, must 
   assert.deepEqual(log.map(l => l.final), ['allow', 'ask', 'ask']);
 });
 
+test('/guard models shows and changes the per-user settings; riskier ones need yes or RUN, and the session\'s own model is refused', async () => {
+  const h = harness({...config, dial: 'trust-the-model'}, true);
+  h.ctx.model = SESSION_MODEL;
+  const sibling = {provider: 'fake', id: 'small', baseUrl: 'http://work.invalid:1/v1'};
+  h.ctx.modelRegistry = {getAvailable: () => [SESSION_MODEL, REVIEWER, sibling],
+    find: (p, id) => [SESSION_MODEL, REVIEWER, sibling].find(m => m.provider === p && m.id === id)};
+  const said = [];
+  h.ctx.ui.notify = (s) => said.push(s);
+  const guardCmd = async (args) => { await h.commands.guard.handler(args, h.ctx); return said.at(-1); };
+  assert.match(await guardCmd('models'), /modelCheck: off.*no model reviews calls[\s\S]*rev\/checker/);
+  assert.match(await guardCmd('models modelCheck fake/m'), /refused.*may not approve its own work/);
+  assert.match(await guardCmd('models modelCheck fake/small'), /not changed yet[\s\S]*repeat with yes/, 'the same server needs a yes');
+  assert.equal(existsSync(path.join(agentDir, 'guard-models.json')), false, 'and nothing was saved');
+  assert.match(await guardCmd('models modelCheck fake/small yes'), /modelCheck is now fake\/small/);
+  assert.equal(JSON.parse(readFileSync(path.join(agentDir, 'guard-models.json'), 'utf8')).modelCheck, 'fake/small');
+  assert.match(await guardCmd('models modelCheck rev/checker'), /level 2|level 1/, 'a model on another address, with a notice');
+  assert.match(await guardCmd('dial dave-take-the-wheel'), /add "yes"|add "RUN"/, 'the wheel needs more than a plain request');
+  assert.match(await guardCmd('models audit off'), /audit is now off/);
+  const log = readFileSync(auditFile, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.ok(log.some(l => l.event === 'setting' && l.what === 'modelCheck'), 'changes to the settings are audited');
+});
+
 test('Turn the dial changes the dial for the session and decides the pending call again', async () => {
   const cfg = {dial: 'ask-before-anything-leaves', rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'never'};
-  const h = scripted(cfg, ['Turn the dial…', 'trust-the-model', 'This session']);
+  const h = scripted(cfg, ['Turn the dial…', 'trust-the-model', 'Yes, I accept this', 'This session']);
   withReviewer(h);
   h.ctx.modelRegistry = {find: reviewerFind, complete: async () => ({stopReason: 'stop', content: [{type: 'text', text: 'VERDICT: allow\nWHY: fine'}]})};
   assert.ok(h.asked.length === 0);
   assert.equal(await h.call('bash', {command: 'rm a.md'}), undefined, 'the new dial answers the call that was waiting');
-  assert.equal(h.asked.length, 3, 'approval, pick a dial, pick how long');
+  assert.equal(h.asked.length, 4, 'approval, pick a dial, accept the warning, pick how long');
   assert.ok(h.asked[0].labels.includes('Turn the dial…'));
   assert.equal(await h.call('bash', {command: 'rm b.md'}), undefined, 'and later calls');
-  assert.equal(h.asked.length, 3, 'no more questions');
+  assert.equal(h.asked.length, 4, 'no more questions');
   const said = [];
   h.ctx.ui.notify = (s) => said.push(s);
   await h.commands.guard.handler('dial ask-before-everything save', h.ctx);

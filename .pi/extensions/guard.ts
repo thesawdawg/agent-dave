@@ -21,7 +21,8 @@ import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
 import { CHECK_TIMEOUT_MS, checkCall } from "../lib/model-check.ts";
 import { AUDIT_FILE_NAME, appendAudit, auditText } from "../lib/guard-audit.ts";
-import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, riskOf, type Checker, type ModelSettings } from "../lib/guard-models.ts";
+import { accepted, confirmNeeded, describeRisk, modelsCommand, reviewerHint, riskFor, type ModelsView } from "../lib/guard-models-command.ts";
+import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, type Checker, type ModelSettings } from "../lib/guard-models.ts";
 import type { TSchema } from "typebox";
 import { activityBoard } from "../lib/activity.ts";
 import { PROTECTION_SUMMARY, globMayHitSecret, inSkillRoot, insideProtection, protection, realish } from "../lib/guard-protect.ts";
@@ -951,11 +952,12 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
-  /** What the current reviewer settings give away, for the dial this session runs under. */
-  const modelRisk = (config: Config, ctx: any) => {
-    const picked = reviewer(config, ctx);
-    return { ...riskOf({ dial: config.dial, independence: picked.independence, judgeActive: !!config.judge && config.models.judge !== "off" }), problem: picked.problem };
-  };
+  /** What /guard models needs to know about this session. */
+  const modelsView = (config: Config, ctx: any): ModelsView => ({
+    settings: config.models, dial: config.dial, working: ctx.model, find: (provider, id) => ctx.modelRegistry?.find(provider, id),
+    available: ctx.modelRegistry?.getAvailable?.() ?? [], judgeConnected: !!config.judge, file: MODELS_FILE, auditFile: AUDIT_FILE,
+  });
+  const modelRisk = (config: Config, ctx: any) => riskFor(modelsView(config, ctx), config.models);
 
   /** A standing reminder in the footer while the most autonomous dial is on. */
   const showDial = (ctx: any) => {
@@ -1223,13 +1225,19 @@ export default function (pi: ExtensionAPI) {
     if (!picked) return undefined;
     if (picked === "Back") return "back";
     const dial = picked as Dial;
-    if (dial === "dave-take-the-wheel") {
+    const view = modelsView(config, ctx);
+    const after = riskFor(view, config.models, dial);
+    let needed = confirmNeeded(riskFor(view, config.models), after);
+    if (dial === WHEEL && (needed === "none" || needed === "enter")) needed = "yes";
+    if (needed === "yes" || needed === "RUN") {
       const sure = await askCard(ctx, approval({
-        tone: "danger", lead: "Let DAVE take the wheel?", blocks: [], note: WHEEL_WARNING,
-        options: [{ label: "Yes, take the wheel", kind: "yes" }, BACK],
+        tone: "danger", lead: dial === WHEEL ? "Let DAVE take the wheel?" : `Let a model review calls under ${dial}?`, blocks: [],
+        note: [dial === WHEEL ? WHEEL_WARNING : "", describeRisk(after), reviewerHint(view, dial)].filter(Boolean).join("\n\n"),
+        options: [{ label: needed === "RUN" ? "Continue, then type RUN" : "Yes, I accept this", kind: "yes" }, BACK],
       }), { explain });
       if (!sure) return undefined;
       if (sure === "Back") return "back";
+      if (needed === "RUN" && ((await ctx.ui.input("Type RUN to accept this setting. Anything else closes this card and keeps the current dial.", "")) || "").trim() !== "RUN") return undefined;
     }
     const scope = await askCard(ctx, approval({
       lead: `Set the dial to ${dial}?`,
@@ -1244,7 +1252,8 @@ export default function (pi: ExtensionAPI) {
       catch (err) { ctx.ui.notify(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}); using it for this session only.`, "warning"); dialOverride = dial; }
     } else dialOverride = dial;
     verdicts.clear();
-    ctx.ui.notify(`guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${CONFIG})`}.${dial === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}`, dial === "dave-take-the-wheel" ? "warning" : "info");
+    record(config, ctx, { event: "setting", what: "dial", from: config.dial, to: dial, scope: scope === "This session" ? "session" : "saved", level: after.level });
+    ctx.ui.notify(`guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${CONFIG})`}.${dial === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}${reviewerHint(view, dial) ? `\n${reviewerHint(view, dial)}` : ""}`, dial === "dave-take-the-wheel" ? "warning" : "info");
     showDial(ctx);
     return "changed";
   }
@@ -1402,7 +1411,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("guard", {
-    description: "Safety interlock: show rules, /guard explain [cmd], /guard clear-patterns, /guard dial [setting [save]], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard off|on",
+    description: "Safety interlock: show rules, /guard explain [cmd], /guard clear-patterns, /guard dial [setting [save]], /guard models [setting value], /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard off|on",
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
       const rest = (args || "").trim().slice(sub.length).trim();
@@ -1432,15 +1441,52 @@ export default function (pi: ExtensionAPI) {
         const list = DIALS.map((x) => `  ${x === config.dial ? "▸" : " "} ${x}: ${DIAL_HELP[x as Dial]}`).join("\n");
         if (!want) return say(`guard: dial is ${config.dial}${dialOverride ? " (this session only)" : ""}. /guard dial <setting> [save]:\n${list}`);
         if (!DIALS.includes(want)) return say(`guard: "${want}" isn't a dial setting:\n${list}`, "warning");
-        if (want === "dave-take-the-wheel" && !restWords.includes("yes")) return say(`guard: ${WHEEL_WARNING}\nTo turn it on anyway, add "yes": /guard dial dave-take-the-wheel yes [save]`, "warning");
-        if (restWords[1] === "save") {
-          try { setDial(path.join(ctx.cwd, CONFIG), want as Dial); dialOverride = undefined; cache = undefined; verdicts.clear(); showDial(ctx); return say(`guard: dial is now ${want} (saved in ${CONFIG}).`, want === "dave-take-the-wheel" ? "warning" : "info"); }
+        const view = modelsView(config, ctx);
+        const after = riskFor(view, config.models, want);
+        let needed = confirmNeeded(riskFor(view, config.models), after);
+        if (want === WHEEL && (needed === "none" || needed === "enter")) needed = "yes";
+        const word = restWords.find((w) => w === "yes" || w === "RUN");
+        if (!accepted(needed, word)) {
+          const say2 = needed === "RUN" ? "RUN" : "yes";
+          return say(`guard: ${[want === WHEEL ? WHEEL_WARNING : "", describeRisk(after), reviewerHint(view, want)].filter(Boolean).join("\n")}\nTo turn it on anyway, add "${say2}": /guard dial ${want} ${say2} [save]`, "warning");
+        }
+        const hint = reviewerHint(view, want);
+        const saving = restWords.includes("save");
+        record(config, ctx, { event: "setting", what: "dial", from: config.dial, to: want, scope: saving ? "saved" : "session", level: after.level });
+        if (saving) {
+          try { setDial(path.join(ctx.cwd, CONFIG), want as Dial); dialOverride = undefined; cache = undefined; verdicts.clear(); showDial(ctx); return say(`guard: dial is now ${want} (saved in ${CONFIG}).${hint ? `\n${hint}` : ""}`, want === WHEEL ? "warning" : "info"); }
           catch (err) { return say(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}).`, "warning"); }
         }
         dialOverride = want as Dial;
         verdicts.clear();
         showDial(ctx);
-        return say(`guard: dial is now ${want} for this session. Add "save" to keep it in ${CONFIG}.${want === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}`, want === "dave-take-the-wheel" ? "warning" : "info");
+        return say(`guard: dial is now ${want} for this session. Add "save" to keep it in ${CONFIG}.${want === WHEEL ? `\n${WHEEL_WARNING}` : ""}${hint ? `\n${hint}` : ""}`, want === WHEEL ? "warning" : "info");
+      }
+      if (sub === "models") {
+        const result = modelsCommand(restWords, modelsView(config, ctx));
+        if (result.next) {
+          try {
+            saveModelSettings(MODELS_FILE, result.next);
+            cache = undefined;
+            verdicts.clear();
+            if (config.models.audit || result.next.audit) appendAudit(AUDIT_FILE, { event: "setting", ...result.changed, scope: "saved" });
+          } catch (err) { return say(`guard: couldn't save ${MODELS_FILE} (${err instanceof Error ? err.message : String(err)}); nothing changed.`, "warning"); }
+        }
+        return say(result.text, result.warn ? "warning" : "info");
+      }
+      if (sub === "audit") {
+        const n = Math.min(50, Math.max(1, Number(restWords[0]) || 10));
+        let rows: string[];
+        try { rows = readFileSync(AUDIT_FILE, "utf8").trim().split("\n").slice(-n); } catch { return say(`guard: no audit log yet (${AUDIT_FILE}). ${config.models.audit ? "It starts with the first model or judge decision." : "Auditing is off: /guard models audit on."}`); }
+        const show = rows.map((line) => {
+          try {
+            const e = JSON.parse(line);
+            const when = String(e.ts ?? "").replace("T", " ").slice(0, 19);
+            if (e.event === "setting") return `${when}  setting ${e.what}: ${e.from} → ${e.to} (level ${e.level ?? 0}, ${e.scope ?? ""})`;
+            return `${when}  ${String(e.final).toUpperCase().padEnd(5)} ${e.tool}: ${e.text}  [${(e.checks ?? []).map((c: any) => `${c.by}:${c.verdict}`).join(" + ")}]`;
+          } catch { return line.slice(0, 120); }
+        });
+        return say(`guard audit · last ${show.length} of ${AUDIT_FILE}\n${show.join("\n")}`);
       }
       if (sub === "clear-patterns") {
         sessionPatterns.length = 0;
@@ -1489,6 +1535,7 @@ export default function (pi: ExtensionAPI) {
         config.judge
           ? `  judge: ${config.judge.model} at ${config.judge.url}${config.judge.apiKey ? " (with key)" : ""}, from ${config.judge.from} · allow only at ${Math.round(config.judge.allowAt * 100)}%+ · if unreachable: ${config.judge.ifUnavailable} · strictest verdict: ${config.judge.maxVerdict}`
           : `  judge: not connected. /guard judge setup connects one`,
+        `  models (per user, /guard models): reviewer ${config.models.modelCheck} · judge ${config.models.judge} · first ${config.models.first} · audit ${config.models.audit ? "on" : "off"}`,
         ...(allowed.size ? [`  allowed this session: ${[...allowed].map((k) => { const [, tool, input] = JSON.parse(k) as [string, string, Record<string, unknown>]; return subject(tool, input).text; }).join(" · ")}`] : []),
         ...sessionPatterns.filter(p => p.cwd === ctx.cwd).map(p => `  session ${p.rule.mode}: ${p.rule.pattern!.tool} ${p.rule.pattern!.glob}`),
         ...problems.map((p) => `  ! ${p}`),

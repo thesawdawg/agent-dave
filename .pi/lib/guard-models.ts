@@ -109,8 +109,8 @@ export function independence(working: ModelRef, checker: ModelRef): Independence
  * Pick the reviewer model for a session. A model that is the session's own, from the same address, is refused:
  * it would approve its own actions, and one server can't serve two sessions well.
  */
-export function pickChecker(configured: string, working: ModelRef | undefined, find: (provider: string, id: string) => ModelRef | undefined):
-  { checker?: ModelRef; independence?: Independence; problem?: string } {
+export function pickChecker<T extends ModelRef>(configured: string, working: ModelRef | undefined, find: (provider: string, id: string) => T | undefined):
+  { checker?: T; independence?: Independence; problem?: string } {
   if (configured === "off") return {};
   const [provider = "", ...rest] = configured.split("/");
   const checker = find(provider, rest.join("/"));
@@ -132,6 +132,10 @@ export const WHEEL = "dave-take-the-wheel";
  * being the only gate (no judge) adds one; the wheel dial adds one. The wheel alone is at least level 2.
  */
 export function riskOf(o: { dial: string; independence?: Independence; judgeActive: boolean }): Risk {
+  // Under the other dials no reviewer model is asked, so choosing one gives nothing away yet.
+  if (o.dial !== "trust-the-model" && o.dial !== WHEEL) {
+    return { level: 0, confirm: "none", notes: o.independence ? [`A reviewer model is set but not used while the dial is ${o.dial}; it applies under trust-the-model and dave-take-the-wheel.`] : [] };
+  }
   const notes: string[] = [];
   let level = 0;
   if (o.independence === "different-endpoint") { level += 1; notes.push("A model on another address reviews calls, and can be wrong or misled by text DAVE has read."); }
