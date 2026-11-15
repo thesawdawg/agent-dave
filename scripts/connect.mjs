@@ -420,10 +420,26 @@ async function connect() {
   ok(`Connected to ${found.base}`);
   ok(`${models.length} model${models.length === 1 ? "" : "s"} saved to ${MODELS_FILE}: ${models.map((m) => m.id).join(", ")}`);
 
+  if (process.argv.includes("--user")) return setUserDefault(models);
   const want = await defaultModel();
   if (want && !models.some((m) => m.id === want)) {
     warn(`DAVE's default model, ${want}, isn't on this endpoint. Pick one in pi with /model, or change defaultModel in .pi/settings.json.`);
   }
+}
+
+/**
+ * User-level install: pi has no project .pi/settings.json to take a default model from, so set one in
+ * ~/.pi/agent/settings.json. A default you already chose (another provider, or a model that is on this endpoint) stays.
+ */
+async function setUserDefault(models) {
+  const file = path.join(AGENT_DIR, "settings.json");
+  const settings = await readJson(file);
+  const have = settings.defaultModel;
+  if (have && (settings.defaultProvider !== PROVIDER || models.some((m) => m.id === have))) return;
+  const wanted = await defaultModel();
+  const pick = models.find((m) => m.id === wanted) || models[0];
+  await writeFile(file, JSON.stringify({ ...settings, defaultProvider: PROVIDER, defaultModel: pick.id }, null, 2) + "\n", "utf8");
+  ok(`Default model: ${pick.id}. Change it any time with /model in pi.`);
 }
 
 try {

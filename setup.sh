@@ -190,7 +190,7 @@ if [ "$USER_MODE" = 1 ]; then
   else cp AGENTS.md "$AGENT_DIR/AGENTS.dave.md"; warn "You already have an AGENTS.md, so DAVE's is saved beside it as AGENTS.dave.md. Merge what you want."; fi
 
   step "7. Connect to a model endpoint"
-  node scripts/connect.mjs
+  node scripts/connect.mjs --user
 
   step "Done"
   printf '\nStart DAVE in any project folder:\n\n  cd <your project> && pi\n\n'
