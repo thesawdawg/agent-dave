@@ -5,7 +5,7 @@ import path from 'node:path';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 
-const result = spawnSync(process.execPath, ['--test', '--test-isolation=none', 'tests/redmine.test.mjs', 'tests/reviewer.test.mjs', 'tests/configure-dave.test.mjs', 'tests/board.test.mjs', 'tests/dave.test.mjs', 'tests/guard.test.mjs', 'tests/guard-models.test.mjs', 'tests/verify.test.mjs'], {
+const result = spawnSync(process.execPath, ['--test', '--test-isolation=none', 'tests/redmine.test.mjs', 'tests/reviewer.test.mjs', 'tests/configure-dave.test.mjs', 'tests/board.test.mjs', 'tests/dave.test.mjs', 'tests/guard.test.mjs', 'tests/guard-models.test.mjs', 'tests/version.test.mjs', 'tests/verify.test.mjs'], {
   stdio: 'inherit',
   env: {...process.env, PI_CODING_AGENT_DIR: mkdtempSync(path.join(tmpdir(), 'dave-verify-'))},
 });

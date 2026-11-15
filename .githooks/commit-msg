@@ -1,0 +1,5 @@
+#!/bin/sh
+# Rejects a commit message that isn't "type(scope): description" (Conventional Commits). Turned on by setup.sh
+# (git config core.hooksPath .githooks). Needs node; without it the check is skipped rather than blocking commits.
+command -v node >/dev/null 2>&1 || exit 0
+exec node "$(dirname "$0")/../scripts/check-commit-msg.mjs" "$1"

@@ -96,6 +96,10 @@ if [ -n "$missing" ]; then
 fi
 ok "curl and tar are here"
 command -v git >/dev/null 2>&1 && ok "git is here" || warn "git isn't installed. You can still use this copy of the repo."
+# Working on DAVE itself: commit messages are checked against Conventional Commits (a user-level install never commits).
+if [ "$USER_MODE" = 0 ] && [ -d .git ] && command -v git >/dev/null 2>&1; then
+  git config core.hooksPath .githooks && ok "Commit messages here are checked (type(scope): description)"
+fi
 
 # pi's installer is the source of truth for where pi and its Node.js live.
 PI_INSTALLER="$(mktemp "${TMPDIR:-/tmp}/pi-install.XXXXXX")"
