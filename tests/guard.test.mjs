@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import path from 'node:path';
+import {auditFile, resetAgentDir, setJudge, setModels} from './helpers/agent-dir.mjs';
 import guard from '../.pi/extensions/guard.ts';
 
 function harness(config, hasUI = false) {
+  resetAgentDir();
   const cwd = mkdtempSync(path.join(tmpdir(), 'dave-guard-'));
   mkdirSync(path.join(cwd, '.pi'));
   writeFileSync(path.join(cwd, '.pi/guard.jsonc'), JSON.stringify(config));
@@ -17,6 +19,11 @@ function harness(config, hasUI = false) {
   return {hooks, commands, tools, ctx, entries, prompts: () => prompts,
     call: (toolName, input) => hooks.tool_call({toolName, input}, ctx)};
 }
+// The session's own model, and a reviewer on another address: the only kind trust-the-model accepts without a warning.
+const SESSION_MODEL = {provider: 'fake', id: 'm', baseUrl: 'http://work.invalid:1/v1'};
+const REVIEWER = {provider: 'rev', id: 'checker', baseUrl: 'http://other.invalid:2/v1'};
+const reviewerFind = (provider, id) => (provider === REVIEWER.provider && id === REVIEWER.id ? REVIEWER : undefined);
+function withReviewer(h, extra = {}) { h.ctx.model = SESSION_MODEL; setModels({modelCheck: 'rev/checker', ...extra}); }
 const config = {rules: [{command: 'git push', mode: 'never'}, {command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'allow'};
 
 test('explicit denies and unresolved headless actions remain blocked', async () => {
@@ -94,7 +101,8 @@ test('an automatic block leaves a read-only card in the transcript saying what a
   assert.match(headless.entries[1].data.lead, /^This could /);
 });
 test('/guard explain explains the last blocked call with a clean, configurable model', async () => {
-  const h = harness({...config, explainer: 'fake/explainer'}, true);
+  const h = harness(config, true);
+  setModels({explainer: 'fake/explainer'});
   await h.call('bash', {command: 'git push origin'});
   assert.ok(h.entries[0].data.details.some(([label]) => label === 'explain'), 'the blocked card points at /guard explain');
   let asked;
@@ -223,8 +231,9 @@ test('a tool rule names an MCP tool by its server, so a bare name never covers e
   assert.equal(h.asked.length, 1, 'another server\'s write_file asks instead');
 });
 test('the judge can never allow a command built at run time; one that spells out a never rule is blocked', async () => {
-  const cfg = {rules: [{command: 'git push', mode: 'never'}], otherCommands: 'check', judge: {url: 'http://judge.invalid', model: 'stub'}};
+  const cfg = {rules: [{command: 'git push', mode: 'never'}], otherCommands: 'check'};
   const h = scripted(cfg, ['No', 'No']);
+  setJudge({url: 'http://judge.invalid', model: 'stub'});
   const real = globalThis.fetch, seen = [];
   globalThis.fetch = async (_url, init) => {
     seen.push(JSON.parse(init.body).state);
@@ -287,8 +296,9 @@ test('an exact rule is exact step for step, and a comma inside a rule\'s text su
   assert.equal(h.asked.length, 1);
 });
 test('/guard test agrees with the real check, and the documented settings do what they say', async () => {
-  const cfg = {dial: 'ask-before-anything-leaves', rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'ask', noOneToAsk: 'allow', judge: {url: 'http://judge.invalid', model: 'stub', ifUnavailable: 'allow'}};
+  const cfg = {dial: 'ask-before-anything-leaves', rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'ask', noOneToAsk: 'allow', judge: {ifUnavailable: 'allow'}};
   const h = scripted(cfg, ['No']);
+  setJudge({url: 'http://judge.invalid', model: 'stub'});
   const said = [];
   h.ctx.ui.notify = (s) => said.push(s);
   await h.commands.guard.handler('test rm x', h.ctx);
@@ -352,8 +362,8 @@ test('trust-the-model: the model answers where the guard would ask, and never ov
   const cfg = {dial: 'trust-the-model', rules: [{command: 'git push', mode: 'never'}, {command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'never'};
   const h = harness(cfg, true);
   let answer = 'allow', asked = 0, seen = '';
-  h.ctx.model = {provider: 'fake', id: 'm'};
-  h.ctx.modelRegistry = {find: () => undefined, complete: async (_m, context) => {
+  withReviewer(h);
+  h.ctx.modelRegistry = {find: reviewerFind, complete: async (_m, context) => {
     asked++; seen = context.messages[0].content;
     return {stopReason: 'stop', content: [{type: 'text', text: `VERDICT: ${answer}\nWHY: because`}]};
   }};
@@ -373,11 +383,42 @@ test('trust-the-model: the model answers where the guard would ask, and never ov
   assert.equal((await h.call('read', {path: '.env'})).block, true, 'built-in protection still blocks secrets');
 });
 
+test('the reviewer model is off until chosen, is never the session\'s own, must agree with the judge, and every decision is audited', async () => {
+  const cfg = {dial: 'trust-the-model', rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'never'};
+  const h = harness(cfg, true);
+  let modelCalls = 0;
+  h.ctx.model = SESSION_MODEL;
+  h.ctx.modelRegistry = {find: (provider, id) => (provider === SESSION_MODEL.provider && id === SESSION_MODEL.id ? SESSION_MODEL : reviewerFind(provider, id)),
+    complete: async () => { modelCalls++; return {stopReason: 'stop', content: [{type: 'text', text: 'VERDICT: allow\nWHY: fine'}]}; }};
+  await h.call('bash', {command: 'rm a.md'});
+  assert.deepEqual([h.prompts(), modelCalls], [1, 0], 'no reviewer model is set, so it asks you');
+  setModels({modelCheck: 'fake/m'});
+  await h.call('bash', {command: 'rm b.md'});
+  assert.deepEqual([h.prompts(), modelCalls], [2, 0], 'the session\'s own model at the same address is refused, so it asks you');
+  setModels({modelCheck: 'rev/checker'});
+  assert.equal(await h.call('bash', {command: 'rm c.md'}), undefined, 'a model on another address may answer');
+  assert.deepEqual([h.prompts(), modelCalls], [2, 1]);
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({answers: {verdict: {choice: 'ask', probabilities: {allow: 0.1, ask: 0.85, never: 0.05}}}}), {status: 200});
+  try {
+    setJudge({url: 'http://judge.invalid', model: 'stub'});
+    setModels({modelCheck: 'rev/checker', judge: 'on'});
+    await h.call('bash', {command: 'rm d.md'});
+    assert.deepEqual([h.prompts(), modelCalls], [3, 2], 'the model said allow and the judge said ask: the stricter answer asks you');
+    setModels({modelCheck: 'rev/checker', judge: 'on', first: 'judge'});
+    await h.call('bash', {command: 'rm e.md'});
+    assert.deepEqual([h.prompts(), modelCalls], [4, 2], 'the judge went first and refused, so the model was not called');
+  } finally { globalThis.fetch = real; }
+  const log = readFileSync(auditFile, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.deepEqual(log.map(l => l.checks.map(c => `${c.by}:${c.verdict}`).join('+')), ['model:allow', 'model:allow+judge:ask', 'judge:ask']);
+  assert.deepEqual(log.map(l => l.final), ['allow', 'ask', 'ask']);
+});
+
 test('Turn the dial changes the dial for the session and decides the pending call again', async () => {
   const cfg = {dial: 'ask-before-anything-leaves', rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'never'};
   const h = scripted(cfg, ['Turn the dial…', 'trust-the-model', 'This session']);
-  h.ctx.model = {provider: 'fake', id: 'm'};
-  h.ctx.modelRegistry = {find: () => undefined, complete: async () => ({stopReason: 'stop', content: [{type: 'text', text: 'VERDICT: allow\nWHY: fine'}]})};
+  withReviewer(h);
+  h.ctx.modelRegistry = {find: reviewerFind, complete: async () => ({stopReason: 'stop', content: [{type: 'text', text: 'VERDICT: allow\nWHY: fine'}]})};
   assert.ok(h.asked.length === 0);
   assert.equal(await h.call('bash', {command: 'rm a.md'}), undefined, 'the new dial answers the call that was waiting');
   assert.equal(h.asked.length, 3, 'approval, pick a dial, pick how long');
@@ -392,7 +433,8 @@ test('Turn the dial changes the dial for the session and decides the pending cal
 });
 
 test('guard_rules lets the model look up why a call is blocked, without leaking the judge key', async () => {
-  const h = harness({...config, judge: {url: 'http://localhost:1', model: 'm', apiKey: 'sekret-key'}});
+  const h = harness(config);
+  setJudge({url: 'http://localhost:1', model: 'm', apiKey: 'sekret-key'});
   const run = async (params) => (await h.tools.guard_rules.execute('id', params, undefined, undefined, h.ctx)).content[0].text;
   assert.equal(await h.call('guard_rules', {}), undefined, 'the tool itself is allowed by default');
   const git = await run({command: 'git push origin main'});
@@ -415,8 +457,8 @@ test('dave-take-the-wheel: never rules become questions the model answers; prote
   let answer = 'allow', seen = '';
   const said = [];
   h.ctx.ui.notify = (s, level) => said.push([level, s]);
-  h.ctx.model = {provider: 'fake', id: 'm'};
-  h.ctx.modelRegistry = {find: () => undefined, complete: async (_m, context) => {
+  withReviewer(h);
+  h.ctx.modelRegistry = {find: reviewerFind, complete: async (_m, context) => {
     seen = context.messages[0].content;
     return {stopReason: 'stop', content: [{type: 'text', text: `VERDICT: ${answer}\nWHY: fine`}]};
   }};

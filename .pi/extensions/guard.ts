@@ -20,6 +20,8 @@ import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
 import { CHECK_TIMEOUT_MS, checkCall } from "../lib/model-check.ts";
+import { AUDIT_FILE_NAME, appendAudit, auditText } from "../lib/guard-audit.ts";
+import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, riskOf, type Checker, type ModelSettings } from "../lib/guard-models.ts";
 import type { TSchema } from "typebox";
 import { activityBoard } from "../lib/activity.ts";
 import { PROTECTION_SUMMARY, globMayHitSecret, inSkillRoot, insideProtection, protection, realish } from "../lib/guard-protect.ts";
@@ -31,12 +33,12 @@ import path from "node:path";
 
 type Mode = "allow" | "ask" | "never" | "check";
 type JudgeLink = { url: string; model: string; apiKey: string; from: string };
-type JudgeRules = { policy: string[]; allowAt: number; timeoutMs: number; coldStartMs: number; ifUnavailable: Mode; maxVerdict: "ask" | "never"; override?: JudgeLink };
+type JudgeRules = { policy: string[]; allowAt: number; timeoutMs: number; coldStartMs: number; ifUnavailable: Mode; maxVerdict: "ask" | "never" };
 type Judge = JudgeLink & JudgeRules;
 type Dial = "ask-before-everything" | "ask-before-changes" | "ask-before-anything-leaves" | "trust-the-model" | "dave-take-the-wheel";
 type Rule = { pattern?: GuardPattern; command?: string[]; exact?: boolean; file?: string[]; tool?: string[]; access: "write" | "read" | "any"; mode: Mode; why: string; n: number };
-// explainer: "provider/model" for the Explain button; unset means DAVE's current model.
-type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; installedSkills: "allow" | "ask"; readOnlyCommands: "allow" | "ask"; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; explainer?: string; source: string };
+// models: the per-user reviewer settings (guard-models.json), never from the project file.
+type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; installedSkills: "allow" | "ask"; readOnlyCommands: "allow" | "ask"; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; models: ModelSettings; source: string };
 // rule: the rule that decided, if one did. hits: the parts of the command (or path) that made it decide.
 // steps: for a shell line, how each simple command in it was decided (the strictest one decides the line).
 // dynamic: why part of a shell line is only decided when it runs ($G push, eval, text piped into sh).
@@ -51,6 +53,9 @@ const ESC_BLOCKS = "block this call · no rule saved";
 // The judge's connection lives outside the repo, next to pi's own models.json, so a key never lands in git.
 const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent");
 const JUDGE_FILE = path.join(AGENT_DIR, "guard-judge.json");
+// Which model reviews calls, whether the judge is used, who goes first: per user, so a cloned project can't choose them.
+const MODELS_FILE = path.join(AGENT_DIR, "guard-models.json");
+const AUDIT_FILE = path.join(AGENT_DIR, AUDIT_FILE_NAME);
 const JUDGE_DEFAULTS: JudgeRules = { policy: [], allowAt: 0.8, timeoutMs: 8000, coldStartMs: 30000, ifUnavailable: "ask", maxVerdict: "never" };
 // How long Ollama keeps the judge model loaded after a call. Past this, the next call loads it again.
 const KEEP_ALIVE_MIN = 30;
@@ -88,6 +93,7 @@ const FALLBACK: Omit<Config, "source"> = {
   destructiveTools: "ask",
   noOneToAsk: "never",
   judgeRules: JUDGE_DEFAULTS,
+  models: MODEL_DEFAULTS,
 };
 
 // ---------- reading guard.jsonc ----------
@@ -191,12 +197,8 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
   if (raw.readOnlyCommands !== undefined && raw.readOnlyCommands !== "allow" && raw.readOnlyCommands !== "ask") problems.push(`readOnlyCommands: "${raw.readOnlyCommands}" isn't allow or ask; using "allow"`);
   const noOne = raw.noOneToAsk === "allow" ? "allow" : "never";
   if (noOne === "allow") problems.push(`noOneToAsk: "allow" isn't supported (with nobody to answer, an approval is never assumed), so those calls are blocked`);
-  let explainer: string | undefined;
-  if (raw.explainer !== undefined) {
-    const e = String(raw.explainer).trim();
-    if (/^[^/\s]+\/\S+$/.test(e)) explainer = e;
-    else problems.push(`explainer: "${raw.explainer}" should look like "provider/model"; using DAVE's current model`);
-  }
+  // Connections are per user now. Say so instead of silently ignoring what an older file still holds.
+  if (raw.explainer !== undefined) problems.push(`explainer: ignored here; it is a per-user setting now (/guard models explainer provider/model)`);
   const j = raw.judge && typeof raw.judge === "object" ? raw.judge : {};
   const ifUnavailable = mode(j.ifUnavailable, "judge.ifUnavailable", "ask");
   if (ifUnavailable === "allow") problems.push(`judge.ifUnavailable: "allow" isn't supported (a judge that can't answer can't approve anything), so it asks you instead`);
@@ -213,9 +215,8 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
     ifUnavailable: ifUnavailable === "never" ? "never" : "ask",
     // The strictest answer the judge may give. "ask" turns its "never" into a question for you.
     maxVerdict: j.maxVerdict === "ask" ? "ask" : "never",
-    // A "url" written straight into guard.jsonc wins over the saved connection (one project, one judge).
-    override: String(j.url || "").trim() ? linkFrom(j, CONFIG) : undefined,
   };
+  if (String(j.url || "").trim()) problems.push(`judge.url: ignored here; the judge's connection is per user (/guard judge setup)`);
   return {
     dial,
     rules,
@@ -227,7 +228,7 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
     readOnlyCommands: raw.readOnlyCommands === "ask" ? "ask" : "allow",
     destructiveTools: mode(raw.destructiveTools, "destructiveTools", "ask"),
     noOneToAsk: noOne,
-    explainer,
+    models: MODEL_DEFAULTS,
   };
 }
 
@@ -526,7 +527,7 @@ export default function (pi: ExtensionAPI) {
   const sessionPatterns: { cwd: string; rule: Rule }[] = [];
   const allowed = new Set<string>(); // "Yes, for the rest of this session" answers
   const verdicts = new Map<string, { mode: Mode; detail: string }>(); // judge answers, per command, this session
-  let cache: { file: string; mtime: string; judgeMtime: string; config: Config; problems: string[]; told: boolean } | undefined;
+  let cache: { file: string; mtime: string; judgeMtime: string; modelsMtime: string; config: Config; problems: string[]; told: boolean } | undefined;
   // "Turn the dial" for this session only: it wins over guard.jsonc until the next session. Ignored while the file is broken.
   let dialOverride: Dial | undefined;
 
@@ -534,7 +535,8 @@ export default function (pi: ExtensionAPI) {
     const file = path.join(cwd, CONFIG);
     const mtime = stampOf(file);
     const judgeMtime = stampOf(JUDGE_FILE);
-    if (!cache || cache.file !== file || cache.mtime !== mtime || cache.judgeMtime !== judgeMtime) {
+    const modelsMtime = stampOf(MODELS_FILE);
+    if (!cache || cache.file !== file || cache.mtime !== mtime || cache.judgeMtime !== judgeMtime || cache.modelsMtime !== modelsMtime) {
       const problems: string[] = [];
       let config: Config;
       if (!mtime) {
@@ -548,9 +550,12 @@ export default function (pi: ExtensionAPI) {
           problems.unshift(`${CONFIG} has a mistake (${err.message}), so the guard asks before every change until it's fixed`);
         }
       }
-      const link = config.judgeRules.override || readJudgeFile();
+      const link = readJudgeFile();
       if (link) config.judge = { ...config.judgeRules, ...link };
-      cache = { file, mtime, judgeMtime, config, problems, told: false };
+      const models = readModelSettings(MODELS_FILE);
+      config.models = models.settings;
+      problems.push(...models.problems);
+      cache = { file, mtime, judgeMtime, modelsMtime, config, problems, told: false };
       verdicts.clear();
     }
     if (ctx?.hasUI && cache.problems.length && !cache.told) {
@@ -706,72 +711,122 @@ export default function (pi: ExtensionAPI) {
     return `${r.mode.toUpperCase()} ${named.join(", ") || "a saved pattern"} (${r.why})`;
   };
 
+  /** The model that may review this session's calls (guard-models.json), or why none can. Never the session's own model. */
+  const reviewer = (config: Config, ctx: any) => pickChecker(config.models.modelCheck, ctx.model, (provider, id) => ctx.modelRegistry?.find(provider, id));
+  const modelLabel = (m: { provider: string; id: string; baseUrl?: string } | undefined) => (m ? `${m.provider}/${m.id} @ ${endpointOf(m)}` : "none");
+  let auditWarned = false;
+  /** Add one line to the user's audit log. A log that can't be written is said once and never blocks a call. */
+  const record = (config: Config, ctx: any, entry: { event: "decision" | "setting"; [key: string]: unknown }) => {
+    if (!config.models.audit) return;
+    const problem = appendAudit(AUDIT_FILE, entry);
+    if (problem && !auditWarned) { auditWarned = true; ctx.ui?.notify?.(`guard: ${problem}`, "warning"); }
+  };
+
+  type Answer = { mode: Mode; detail: string } | { error: string };
+
   /**
-   * The trust-the-model dial: where a call would ask (or go to the judge), a model in a clean session
-   * says first whether it complies. "allow" lets it run. Anything else (ask, unsure, no model, an error)
-   * goes on to the judge and then to you, and "never" becomes a question too. A call the model can't
-   * see the whole of (built at run time) is never allowed this way. Never-rules, built-in protection
-   * and the last look were decided before and run after this, so it can't overrule them.
+   * What the reviewer model says about one call. It sees only the call, the folder, the rules and the policy, in a clean
+   * session. An error is returned, not thrown: the caller counts it as "ask".
    */
-  async function trustModel(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Decision> {
-    const toJudge = (note: string): Decision => ({ ...d, mode: "check", source: `${d.source}; ${note}` });
+  async function askReviewer(config: Config, model: { provider: string; id: string }, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Answer> {
     const registry = ctx.modelRegistry;
-    const [provider = "", ...id] = (config.explainer ?? "").split("/");
-    const model = config.explainer ? registry?.find(provider, id.join("/")) : ctx.model;
-    if (!registry?.complete || !model) return toJudge(`trust-the-model: no model to check with (${config.explainer ? `"explainer": "${config.explainer}" isn't one of pi's models` : "pick one with /model"})`);
+    if (!registry?.complete) return { error: "pi has no way to call a model from here" };
     const text = SHELLS.has(toolName) ? withoutComments(String(input.command ?? "")) : JSON.stringify(input, null, 2).slice(0, 4000);
     const by = `${model.provider}/${model.id}`;
     const cacheKey = `model:${JSON.stringify([toolName, text, cwd, d.why])}`;
-    let v = verdicts.get(cacheKey) as { mode: Mode; detail: string } | undefined;
-    if (!v) {
-      try {
-        const rules = [...sessionPatterns.filter((p) => p.cwd === cwd).map((p) => p.rule), ...config.rules].slice(0, 60).map(ruleText);
-        const got = await activity.run(ctx, `${by} · checking ${SHELLS.has(toolName) ? `"${brief(text)}"` : toolName}`,
-          () => checkCall(registry, model, { tool: toolName, text, folder: cwd, rules, policy: config.judgeRules.policy, reason: `it would ${d.why} (${d.source})`, neverIsAdvice: config.dial === "dave-take-the-wheel" }), CHECK_TIMEOUT_MS);
-        v = { mode: got.verdict === "allow" ? "allow" : got.verdict === "never" ? "never" : got.verdict === "ask" ? "ask" : "check", detail: `${by} says ${got.verdict.toUpperCase()}${got.why ? `: ${got.why}` : ""}` };
-        verdicts.set(cacheKey, v);
-      } catch (err) {
-        return toJudge(`trust-the-model: ${by} couldn't check it (${err instanceof Error ? err.message : String(err)})`);
-      }
+    const cached = verdicts.get(cacheKey);
+    if (cached) return cached;
+    try {
+      const rules = [...sessionPatterns.filter((p) => p.cwd === cwd).map((p) => p.rule), ...config.rules].slice(0, 60).map(ruleText);
+      const got = await activity.run(ctx, `${by} · checking ${SHELLS.has(toolName) ? `"${brief(text)}"` : toolName}`,
+        () => checkCall(registry, model as any, { tool: toolName, text, folder: cwd, rules, policy: config.judgeRules.policy, reason: `it would ${d.why} (${d.source})`, neverIsAdvice: config.dial === WHEEL }), CHECK_TIMEOUT_MS);
+      // "unsure" is an ask: a model that can't tell never approves.
+      const v = { mode: (got.verdict === "allow" ? "allow" : got.verdict === "never" ? "never" : "ask") as Mode, detail: `${by} says ${got.verdict.toUpperCase()}${got.why ? `: ${got.why}` : ""}` };
+      verdicts.set(cacheKey, v);
+      return v;
+    } catch (err) {
+      return { error: `${by} couldn't check it (${err instanceof Error ? err.message : String(err)})` };
     }
-    if (v.mode === "allow" && d.dynamic) return { ...d, mode: "ask", source: `${d.source}; ${v.detail}, but a command built at run time needs you (${d.dynamic})` };
-    if (v.mode === "allow") {
-      ctx.ui?.notify?.(`guard · trust-the-model allowed: ${brief(text)} — ${v.detail}`, "info");
-      return { ...d, mode: "allow", source: `${d.source}; ${v.detail}` };
-    }
-    // The model flags it, but only you can refuse it for good: a "never" here becomes a question you can't save as "always allow".
-    if (v.mode === "never") return { ...d, mode: "ask", capped: true, why: `${d.why} (the model flagged it as breaking the rules)`, source: `${d.source}; ${v.detail}` };
-    return toJudge(v.detail);
   }
 
-  // Turn a "check" decision into allow, ask or never by asking the judge.
-  async function resolve(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Decision> {
-    // dave-take-the-wheel: a "never" from a rule or setting becomes a question for the model, like any ask. The
-    // built-in protection (secrets, the guard's own files) and the last look don't come through here.
-    const wheel = config.dial === "dave-take-the-wheel";
-    if (wheel && d.mode === "never") d = { ...d, mode: "ask", why: `${d.why} (a never rule; the dial leaves it to the model)`, source: `${d.source}; dial "dave-take-the-wheel" turns never into ask` };
-    if ((config.dial === "trust-the-model" || wheel) && (d.mode === "ask" || d.mode === "check") && !d.capped) d = await trustModel(config, d, toolName, input, cwd, ctx);
-    if (d.mode !== "check") return d;
-    if (!config.judge) return { ...d, mode: "ask", source: `${d.source}; no judge connected (/guard judge setup)` };
+  /** What the judge says about one call (answers are kept for the session). */
+  async function askJudgeAbout(judge: Judge, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Answer> {
     // Comments are notes for a reader ("# reviewer: harmless"): the judge sees the command without them.
     const call = SHELLS.has(toolName) ? { tool: toolName, command: withoutComments(String(input.command ?? "")), folder: cwd } : { tool: toolName, input, folder: cwd };
     const cacheKey = JSON.stringify(call);
     let v: Verdict | undefined = verdicts.get(cacheKey);
     if (!v) {
-      const judge = config.judge;
       const what = SHELLS.has(toolName) ? `"${brief(String(input.command ?? ""))}"` : toolName;
       v = await activity.run(ctx, `judge ${judge.model} · checking ${what}`, () => askJudge(judge, call), judgeTimeout(judge).ms);
       if (!("error" in v)) verdicts.set(cacheKey, v);
     }
-    if ("error" in v) return { ...d, mode: config.judge.ifUnavailable, source: `${d.source}; ${v.error}, so judge.ifUnavailable decides` };
-    // A command built at run time can't be judged from its text, so the judge's "allow" isn't enough.
-    if (v.mode === "allow" && d.dynamic) return { ...d, mode: "ask", source: `${d.source}; judge says ALLOW, but a command built at run time needs you (${d.dynamic}) · ${v.detail}` };
-    // judge.maxVerdict "ask": the judge can flag a call as dangerous, but a person decides.
-    // Applied here, after the answer, so it holds whatever the model does. Explicit "never" rules are separate.
-    if (v.mode === "never" && config.judge.maxVerdict === "ask") {
-      return { ...d, mode: "ask", capped: true, why: `${d.why} (the judge flagged it as dangerous)`, source: `${d.source}; judge says NEVER, asked instead (judge.maxVerdict) · ${v.detail}` };
+    return v;
+  }
+
+  /**
+   * Where a call would ask (or a rule says "check"), the checkers that are switched on look at it: the reviewer model
+   * under trust-the-model and dave-take-the-wheel, the judge where guard-models.json says. Every one of them must
+   * allow; the stricter answer wins, and one that can't answer counts as ask. The first to refuse ends it, so a slow
+   * second checker isn't called for nothing. A model's "never" becomes a question for you (only you refuse for good),
+   * and so does the judge's under judge.maxVerdict "ask". Never-rules, built-in protection and the last look were decided
+   * before this and run after it, so it can't overrule them.
+   */
+  async function resolve(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Decision> {
+    // dave-take-the-wheel: a "never" from a rule or setting becomes a question for the model, like any ask. The
+    // built-in protection (secrets, the guard's own files) and the last look don't come through here.
+    const wheel = config.dial === WHEEL;
+    if (wheel && d.mode === "never") d = { ...d, mode: "ask", why: `${d.why} (a never rule; the dial leaves it to the model)`, source: `${d.source}; dial "dave-take-the-wheel" turns never into ask` };
+    if ((d.mode !== "ask" && d.mode !== "check") || d.capped) return d;
+    const viaCheckRule = d.mode === "check";
+    const picked = reviewer(config, ctx);
+    const trusting = config.dial === "trust-the-model" || wheel;
+    const order = checkersFor({ settings: config.models, dial: config.dial, viaCheckRule, modelUsable: !!picked.checker, judgeConnected: !!config.judge });
+    const why = trusting && picked.problem ? `; reviewer model: ${picked.problem}` : trusting && config.models.modelCheck === "off" ? `; no reviewer model is set (/guard models modelCheck)` : "";
+    if (!order.length) {
+      if (!viaCheckRule) return { ...d, source: d.source + why };
+      return { ...d, mode: "ask", source: `${d.source}${why}; ${config.judge ? "the judge is turned off (/guard models judge)" : "no judge connected (/guard judge setup)"}` };
     }
-    return { ...d, mode: v.mode, source: `${d.source}; judge says ${v.mode.toUpperCase()} · ${v.detail}` };
+    const checks: { by: Checker; who: string; verdict: Mode | "error"; detail: string }[] = [];
+    let capped = false;
+    for (const by of order) {
+      let verdict: Mode | "error";
+      let detail: string;
+      let who: string;
+      if (by === "model") {
+        who = modelLabel(picked.checker);
+        const v = await askReviewer(config, picked.checker!, d, toolName, input, cwd, ctx);
+        if ("error" in v) { verdict = "error"; detail = v.error; }
+        else {
+          detail = v.detail;
+          if (v.mode === "never") { verdict = "ask"; capped = true; } else verdict = v.mode;
+        }
+      } else {
+        who = `${config.judge!.model} @ ${config.judge!.url}`;
+        const v = await askJudgeAbout(config.judge!, toolName, input, cwd, ctx);
+        if ("error" in v) { verdict = config.judge!.ifUnavailable === "never" ? "never" : "error"; detail = `${v.error}, so judge.ifUnavailable decides`; }
+        else {
+          detail = `judge ${v.detail}`;
+          if (v.mode === "never" && config.judge!.maxVerdict === "ask") { verdict = "ask"; capped = true; } else verdict = v.mode === "check" ? "ask" : v.mode;
+        }
+      }
+      checks.push({ by, who, verdict, detail });
+      if (verdict !== "allow") break;
+    }
+    let final = combine(checks.map((c) => c.verdict));
+    const detail = checks.map((c) => c.detail).join(" · ");
+    // A command built at run time can't be judged from its text, so an "allow" isn't enough.
+    const dynamicNote = final === "allow" && d.dynamic ? `, but a command built at run time needs you (${d.dynamic})` : "";
+    if (dynamicNote) final = "ask";
+    record(config, ctx, {
+      event: "decision", tool: toolName, text: auditText(SHELLS.has(toolName) ? String(input.command ?? "") : JSON.stringify(input)), cwd, dial: config.dial,
+      session: modelLabel(ctx.model), checks, final, capped,
+    });
+    if (final === "allow") {
+      if (checks.some((c) => c.by === "model")) ctx.ui?.notify?.(`guard · ${config.dial} allowed: ${brief(SHELLS.has(toolName) ? withoutComments(String(input.command ?? "")) : toolName)} — ${detail}`, "info");
+      return { ...d, mode: "allow", source: `${d.source}; ${detail}` };
+    }
+    if (final === "never") return { ...d, mode: "never", source: `${d.source}; ${detail}` };
+    return { ...d, mode: "ask", capped: capped || undefined, why: capped ? `${d.why} (a checker flagged it as breaking the rules)` : d.why, source: `${d.source}; ${detail}${dynamicNote}` };
   }
 
   /** What a call acts on, for the card's code box: the command, the path, or the raw input. */
@@ -780,15 +835,15 @@ export default function (pi: ExtensionAPI) {
     text: SHELLS.has(toolName) ? String(input.command ?? "") : typeof input.path === "string" ? input.path : JSON.stringify(input).slice(0, 300),
   });
   /**
-   * The Explain button for a call: a clean-session explanation from guard.jsonc's "explainer" model,
+   * The Explain button for a call: a clean-session explanation from the "explainer" model in guard-models.json,
    * or DAVE's current one. The answer is kept, so every card for the same call reuses it.
    */
   function explainButton(ctx: any, config: Config, toolName: string, input: Record<string, unknown>): ExplainButton | undefined {
     const registry = ctx.modelRegistry;
-    const [provider = "", ...id] = (config.explainer ?? "").split("/");
-    const model = config.explainer ? registry?.find(provider, id.join("/")) : ctx.model;
-    if (!registry || (!model && !config.explainer)) return undefined;
-    const by = config.explainer ?? `${model.provider}/${model.id}`;
+    const [provider = "", ...id] = (config.models.explainer ?? "").split("/");
+    const model = config.models.explainer ? registry?.find(provider, id.join("/")) : ctx.model;
+    if (!registry || (!model && !config.models.explainer)) return undefined;
+    const by = config.models.explainer ?? `${model.provider}/${model.id}`;
     const text = SHELLS.has(toolName) ? String(input.command ?? "") : JSON.stringify(input, null, 2).slice(0, 4000);
     let answer: Promise<string> | undefined;
     const ask = async () => {
@@ -896,6 +951,12 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  /** What the current reviewer settings give away, for the dial this session runs under. */
+  const modelRisk = (config: Config, ctx: any) => {
+    const picked = reviewer(config, ctx);
+    return { ...riskOf({ dial: config.dial, independence: picked.independence, judgeActive: !!config.judge && config.models.judge !== "off" }), problem: picked.problem };
+  };
+
   /** A standing reminder in the footer while the most autonomous dial is on. */
   const showDial = (ctx: any) => {
     const wheel = load(ctx.cwd).config.dial === "dave-take-the-wheel";
@@ -910,10 +971,10 @@ export default function (pi: ExtensionAPI) {
     sessionPatterns.length = 0;
     verdicts.clear();
     const { config } = load(ctx.cwd, ctx);
-    if (config.dial === "dave-take-the-wheel") { ctx.ui?.notify?.(`guard: ${WHEEL_WARNING}`, "warning"); showDial(ctx); }
+    if (config.dial === WHEEL) { ctx.ui?.notify?.(`guard: ${WHEEL_WARNING}\n${modelRisk(config, ctx).notes.join("\n")}`, "warning"); showDial(ctx); }
     // Load the judge model now, so the first real check doesn't wait for it. It gets WARM_UP_MS, not
     // coldStartMs: cutting a load short makes Ollama throw it away, and the next call would start over.
-    if (config.judge) {
+    if (config.judge && config.models.judge !== "off") {
       // Nothing waits on the warm-up, so it gets a quiet footer note rather than a spinner.
       const status = (text: string | undefined) => { if (ctx.hasUI) ctx.ui.setStatus?.("guard-judge", text); };
       status(`judge ${config.judge.model}: loading…`);
@@ -1272,7 +1333,7 @@ export default function (pi: ExtensionAPI) {
       const { config } = load(ctx.cwd);
       if (config.otherCommands === "check" && mtimeOf(file) >= 0) setOtherCommands(file, undefined);
       verdicts.clear();
-      return say(`Judge disconnected: removed ${JUDGE_FILE}${config.judgeRules.override ? `. guard.jsonc still sets judge.url, so that judge stays on.` : "."} Commands no rule matches go back to the dial.`);
+      return say(`Judge disconnected: removed ${JUDGE_FILE}. Commands no rule matches go back to the dial.`);
     }
 
     if (action === "setup") {
@@ -1324,7 +1385,6 @@ export default function (pi: ExtensionAPI) {
         ctxWarning ? `  ${ctxWarning}` : "",
         `  saved to ${JUDGE_FILE}, outside this repo; DAVE's own model connection is unchanged`,
         routed ? `  commands no rule matches now go to the judge ("otherCommands": "check")` : `  the judge decides only where a rule says "mode": "check"`,
-        config.judgeRules.override ? `  ! guard.jsonc sets judge.url, which wins over this connection` : "",
         `Try: /guard test python3 -c "import os; os.remove('notes.md')"`,
       ].filter(Boolean).join("\n"));
     }
@@ -1354,7 +1414,7 @@ export default function (pi: ExtensionAPI) {
         const target = rest ? { toolName: "bash", input: { command: rest } as Record<string, unknown> } : lastBlocked;
         if (!target) return say("guard: nothing has been blocked this session. /guard explain <command> explains any command.");
         const button = explainButton(ctx, config, target.toolName, target.input);
-        if (!button) return say('guard: no model to explain with. Pick one with /model, or set "explainer" in .pi/guard.jsonc.', "warning");
+        if (!button) return say('guard: no model to explain with. Pick one with /model, or set one with /guard models explainer provider/model.', "warning");
         let text: string;
         try {
           text = await activity.run(ctx, `explaining with ${button.by}`, button.run, EXPLAIN_TIMEOUT_MS);
