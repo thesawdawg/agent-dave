@@ -73,3 +73,52 @@ test('release.mjs cuts the version, changelog, commit and tag from the commits, 
   assert.match(release(), /Nothing to release/, 'and a second run has nothing to do');
   assert.ok(existsSync(path.join(dir, 'CHANGELOG.md')));
 });
+
+test('/dave version: the installed version from git, the newest release tag, what is new, and a clear stop when GitHub cannot be read', async () => {
+  const {installedVersion, latestRelease, whatsNew, explainGitFailure} = await import('../.pi/lib/version-check.ts');
+  const {versionCard, updateAvailable, upgradeResultCard} = await import('../.pi/lib/version-card.ts');
+  const {plainPrompt} = await import('../.pi/lib/question-card.ts');
+  const root = mkdtempSync(path.join(tmpdir(), 'dave-ver-'));
+  writeFileSync(path.join(root, 'package.json'), JSON.stringify({version: '0.2.0'}));
+  const fake = (answers) => async (_cmd, args) => {
+    const key = args.slice(0, 2).join(' ');
+    const answer = answers.find(([k]) => key.startsWith(k));
+    if (!answer) throw new Error(`unexpected ${args.join(' ')}`);
+    if (answer[1] instanceof Error) throw answer[1];
+    return answer[1];
+  };
+
+  const clean = await installedVersion(root, fake([['describe --tags', 'v0.2.0-0-g1a2b3c4\n']]));
+  assert.deepEqual([clean.display, clean.ahead, clean.dirty], ['0.2.0', 0, false]);
+  const edited = await installedVersion(root, fake([['describe --tags', 'v0.2.0-4-g1a2b3c4-dirty\n']]));
+  assert.deepEqual([edited.display, edited.ahead, edited.dirty], ['0.2.0+4-dirty', 4, true]);
+  assert.equal((await installedVersion(root, fake([]))).isGit, false, 'a folder that is not a git copy still has its package.json version');
+
+  const tags = 'aaa\trefs/tags/v0.2.0\nbbb\trefs/tags/v0.10.0\nccc\trefs/tags/v0.9.1\nddd\trefs/tags/junk\n';
+  const latest = await latestRelease(root, true, fake([['remote get-url', 'https://github.com/x/y\n'], ['ls-remote --tags', tags]]));
+  assert.equal(latest.remote, 'https://github.com/x/y');
+  assert.deepEqual(latest.latest, {major: 0, minor: 10, patch: 0}, 'numbers, not text');
+  const priv = await latestRelease(root, true, fake([['remote get-url', 'x\n'], ['ls-remote --tags', new Error('fatal: could not read Username for https://github.com: terminal prompts disabled')]]));
+  assert.match(priv.problem, /wants a login for this repository \(it may be private\)/);
+  assert.match(explainGitFailure('fatal: unable to access: Could not resolve host: github.com'), /offline/);
+
+  const log = '# Changelog\n\n## [0.3.0] - 2026-11-20\n\nBetter cards.\n\n### Features\n\n- **guard:** cards (abc1234)\n\n## [0.2.0] - 2026-11-15\n\nOld.\n';
+  const news = await whatsNew(root, {major: 0, minor: 2, patch: 0}, {major: 0, minor: 3, patch: 0}, fake([['fetch --quiet', ''], ['show v0.3.0:CHANGELOG.md', log]]));
+  assert.deepEqual(news.map((e) => e.date), ['2026-11-20']);
+
+  const newer = {installed: clean, latest: {latest: {major: 0, minor: 3, patch: 0}, remote: 'https://github.com/x/y'}, news};
+  assert.deepEqual(updateAvailable(newer), {major: 0, minor: 3, patch: 0});
+  const text = plainPrompt(versionCard(newer));
+  assert.match(text, /DAVE 0\.2\.0 is installed; v0\.3\.0 is available/);
+  assert.match(text, /\[v0\.3\.0\] 2026-11-20  Better cards\./);
+  assert.match(text, /\*\*guard:\*\* cards\n/, 'the changelog bullets, without the commit hash');
+  assert.match(text, /\/dave upgrade installs it, after asking/);
+  assert.match(plainPrompt(versionCard({...newer, latest: {latest: clean.version, remote: 'r'}})), /is the newest release/);
+  assert.match(plainPrompt(versionCard({...newer, installed: edited, latest: {latest: clean.version, remote: 'r'}})), /\[EDITED\] This copy has uncommitted changes/);
+  const stopped = plainPrompt(versionCard({installed: clean, latest: priv, news: []}));
+  assert.match(stopped, /I couldn't check for a newer one/);
+  assert.match(stopped, /\[UNKNOWN\] GitHub wants a login/);
+  assert.match(stopped, /I stopped there and tried nothing else/);
+  assert.match(plainPrompt(upgradeResultCard(true, 'v0.3.0', '\x1b[32m✓\x1b[0m DAVE is now at v0.3.0')), /Restart pi, or type \/reload/);
+  assert.match(plainPrompt(upgradeResultCard(false, 'v0.3.0', 'Couldn\'t switch')), /was not upgraded/);
+});

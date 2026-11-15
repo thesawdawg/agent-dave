@@ -11,7 +11,7 @@
 # For your whole user account (what install.sh runs): DAVE loads in every project folder, not just this one.
 #   ./setup.sh --user        everything above except VS Code, then add this folder to pi as a package,
 #                            and place a default safety policy and AGENTS.md in ~/.pi/agent (never overwriting yours)
-#   ./setup.sh --update      fetch the latest DAVE into this folder (DAVE_REF=<tag> picks a version)
+#   ./setup.sh --update      move this folder to the newest release (DAVE_REF=<tag or branch> picks another)
 #   ./setup.sh --uninstall   take DAVE out of pi again (your settings and notes stay)
 #
 # Safe to run again: anything already installed is kept.
@@ -69,8 +69,11 @@ if [ "${1:-}" = "--update" ]; then
   command -v git >/dev/null 2>&1 || fail "git isn't installed, so DAVE can't be updated here."
   git rev-parse --git-dir >/dev/null 2>&1 || fail "$HERE isn't a git copy of DAVE."
   git fetch --tags --quiet || fail "Couldn't reach GitHub. Check the network."
-  if [ -n "${DAVE_REF:-}" ]; then git checkout --quiet "$DAVE_REF" || fail "No version called $DAVE_REF."
-  else git pull --ff-only --quiet || fail "Couldn't update: this folder has changes of its own or has left its branch. Fix that, or set DAVE_REF=<tag>."; fi
+  # Installs follow the newest release tag (DAVE_REF=<tag or branch> picks another; DAVE_REF=main follows main).
+  ref="${DAVE_REF:-$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)}"
+  if [ -z "$ref" ]; then git pull --ff-only --quiet || fail "Couldn't update: this folder has changes of its own or has left its branch."
+  else git checkout --quiet "$ref" || fail "Couldn't switch to $ref: this folder has changes of its own, or there is no such version."
+    git symbolic-ref -q HEAD >/dev/null && { git pull --ff-only --quiet || fail "Couldn't update branch $ref."; }; fi
   node_ok && redmine_connector || warn "Couldn't refresh the Redmine connector's packages."
   ok "DAVE is now at $(git describe --tags --always). Restart pi, or type /reload in it."
   exit 0

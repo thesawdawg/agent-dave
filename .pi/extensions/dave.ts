@@ -15,7 +15,10 @@ import { registerVerification } from '../lib/dave-verify.ts';
 import { boardNote } from '../lib/board-summary.ts';
 import { blockedCards } from '../lib/blocked-card.ts';
 import { boardCard, checkCard, refusalCard } from '../lib/board-card.ts';
-import { plainPrompt } from '../lib/question-card.ts';
+import { askCard, plainPrompt } from '../lib/question-card.ts';
+import { compareSemver, formatSemver } from '../lib/version.ts';
+import { installedVersion, latestRelease, runCommand, whatsNew } from '../lib/version-check.ts';
+import { updateAvailable, upgradeResultCard, versionCard, type VersionReport } from '../lib/version-card.ts';
 
 export default function dave(pi: ExtensionAPI): void {
   const board = new TaskBoard();
@@ -92,12 +95,36 @@ export default function dave(pi: ExtensionAPI): void {
     if (ctx.hasUI) appendCard(ctx, card);
     else ctx.ui?.notify(plainPrompt({...card, tone: card.tone ?? 'never'}), card.tone === 'info' ? 'info' : 'warning');
   };
+  /** Where this copy of DAVE lives (the package folder), for its version and its setup script. */
+  const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+  /** What is installed, what the newest release is, and what changed in between. Only ever run because the user typed /dave version or upgrade. */
+  const checkVersion = async (): Promise<VersionReport> => {
+    const installed = await installedVersion(packageRoot);
+    const latest = await latestRelease(packageRoot, installed.isGit);
+    const newer = 'latest' in latest && compareSemver(latest.latest, installed.version) > 0 ? latest.latest : undefined;
+    return {installed, latest, news: newer ? await whatsNew(packageRoot, installed.version, newer) : []};
+  };
+  const upgrade = async (ctx: ExtensionContext): Promise<void> => {
+    const report = await checkVersion();
+    const newer = updateAvailable(report);
+    if (!newer) return show(ctx, versionCard(report));
+    const tag = `v${formatSemver(newer)}`;
+    if (!report.installed.isGit || report.installed.dirty || report.installed.ahead) return show(ctx, versionCard(report));
+    const picked = await askCard(ctx as unknown as Parameters<typeof askCard>[0], {...versionCard(report), options: [{label: `Upgrade to ${tag} now`, kind: 'yes'}, {label: 'Not now', kind: 'no'}], escHint: 'not now'});
+    if (picked !== `Upgrade to ${tag} now`) return;
+    try {
+      const output = await runCommand('env', [`DAVE_REF=${tag}`, 'sh', path.join(packageRoot, 'setup.sh'), '--update'], packageRoot);
+      show(ctx, upgradeResultCard(true, tag, output));
+    } catch (error) { show(ctx, upgradeResultCard(false, tag, error instanceof Error ? error.message : String(error))); }
+  };
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop',
+    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade',
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
       try {
-        if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
+        if (action === 'version') show(ctx, versionCard(await checkVersion()));
+        else if (action === 'upgrade') await upgrade(ctx);
+        else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
         // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.
         else if (action === 'done' && words[0] === 'force') { await apply('done', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'done', savedAt})); }
         // "drop" abandons the active task (keeping the queue); the model's tool cannot send it either.

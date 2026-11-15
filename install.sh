@@ -16,14 +16,14 @@
 # Nothing here needs sudo. It never overwrites a file of yours.
 #
 # Settings (environment variables):
-#   DAVE_REF=v0.1.0   which tag or branch to install (default: main)
+#   DAVE_REF=v0.2.0   which tag or branch to install (default: the newest release tag)
 #   DAVE_DIR=...      where to put DAVE (default: ~/.pi/agent/dave)
 #   DAVE_REPO=...     where to download it from (default: the thesawdawg/agent-dave GitHub repo)
 #   DAVE_YES=1        don't ask "Continue?" (for scripts)
 set -eu
 
 REPO="${DAVE_REPO:-https://github.com/thesawdawg/agent-dave}"
-REF="${DAVE_REF:-main}"
+REF="${DAVE_REF:-}"
 DEST="${DAVE_DIR:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/dave}"
 
 say()  { printf '%s\n' "$*"; }
@@ -31,6 +31,13 @@ die()  { printf '\033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 
 command -v git  >/dev/null 2>&1 || die "git isn't installed. It needs an administrator to install (Ubuntu: sudo apt install git; macOS: xcode-select --install). Then run this again."
 command -v curl >/dev/null 2>&1 || die "curl isn't installed (Ubuntu: sudo apt install curl)."
+
+# Unless DAVE_REF says otherwise, install the newest release tag (vX.Y.Z). git never prompts for a password here.
+if [ -z "$REF" ]; then
+  tags="$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$REPO" 2>&1)" || die "Couldn't read $REPO: $(printf '%s' "$tags" | head -n 1). Is it public, and are you online? (Set DAVE_REF=main to try the main branch.)"
+  REF="$(printf '%s\n' "$tags" | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1)"
+  [ -n "$REF" ] || REF=main
+fi
 
 say "DAVE will be installed for your user account:"
 say "  - download $REPO ($REF) into $DEST"
