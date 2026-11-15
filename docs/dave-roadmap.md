@@ -51,7 +51,7 @@ session.** They stay `[~]` until Sawyer has run [acceptance-checklist.md](accept
 - [ ] **#6 Plan mode.** `/dave plan` restricts the model to read tools via `pi.setActiveTools` until Sawyer approves.
 - [ ] **#7 Background workers.** Non-blocking `dave_review` and `dave_implement` with progress and
   completion notice; a pre-approved check profile for writers; `/dave worktrees` list and prune.
-- [ ] **#8 Audit log of Guard decisions.** Append-only `.dave/audit.jsonl`
+- [~] **#8 Audit log of Guard decisions.** Model and judge decisions and setting changes are now logged per user (see #30); allow/deny decisions by rules are not. Append-only `.dave/audit.jsonl`
   (call, rule, verdict, who decided); `/guard why`; feeds the v2 "last n events" review and budget tracking (C7).
 
 ## Tier 3: local-model fit
@@ -129,3 +129,18 @@ Five prompts, 513 s. Generation 233 s (1,890 output tokens), 107 s waiting on a 
   the board was already there, and did not load the `dave` skill for "what should we work on?". L12.
 - Observation, no change proposed: the stop gate fired for a docs-only edit while the active task was an old "testing" placeholder, and the
   model attached a test run to it. It followed the nudge sensibly; the cost was one 0.7 s check.
+
+## Tier 7: model-to-model and model-to-judge settings in the guard (2026-11-14, requested by Sawyer)
+
+Decisions: a model may never review its own session (same model, same address); a single model address means no reviewer by
+default and the user is asked; both checkers must allow and the stricter answer wins; settings are per user, not per project;
+risk warnings climb and the top level needs `RUN`; every decision is audited per user. Package focus: a plugin installed in `~/.pi/`.
+
+- [~] **#30 Per-user reviewer, judge and audit settings.**
+  - [x] Library: settings file, endpoint and independence rules, risk levels, combine rule, audit writer (`guard-models.ts`, `guard-audit.ts`)
+  - [x] Wired into the guard: reviewer off by default, never the session's own model, both must allow, first-refusal ends it
+  - [x] `/guard models`, `/guard audit`, risk-based `yes` / `RUN` on `/guard dial` and the Turn the dial card
+  - [x] Project `explainer` and `judge.url` removed (reported as ignored); schema, README and example updated
+  - [ ] Hand test: checklist M1 to M10
+  - [ ] Open: a project `guard.jsonc` can still set `judge.allowAt` and `judge.maxVerdict`, which loosen the judge a little
+  - [ ] Open: package the guard and DAVE as one pi package that installs into `~/.pi/` (the next focus)

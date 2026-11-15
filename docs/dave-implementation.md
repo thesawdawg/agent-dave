@@ -89,6 +89,25 @@ GitHub endpoint and read-only header reference:
 https://github.com/github/github-mcp-server/blob/main/docs/remote-server.md
 
 
+## Guard: reviewer model, judge and audit
+
+Where a call would ask, or a rule says `check`, up to two checkers look at it: a **reviewer model** (only under the
+`trust-the-model` and `dave-take-the-wheel` dials) and the **judge** (a System One endpoint). They are chosen per user in
+`~/.pi/agent/guard-models.json` (`modelCheck`, `judge`, `first`, `audit`, `explainer`), never in a project's `guard.jsonc`.
+Code: `.pi/lib/guard-models.ts` (rules), `guard-models-command.ts` (`/guard models` and the warnings), `guard-audit.ts`
+(the log), and `resolve()` in `.pi/extensions/guard.ts`.
+
+- `checkersFor` lists who is asked and in which order; `combine` makes the stricter answer win and treats an error as ask;
+  the loop in `resolve()` stops at the first refusal.
+- `pickChecker` refuses the session's own model at the same address (`endpointOf` treats localhost, 127.0.0.1 and ::1 as one),
+  and a model pi does not know. Another model on the same server is allowed at risk level 2.
+- `riskOf` adds up what a combination gives away; level 1 needs nothing typed, 2 to 3 need `yes`, 4 needs `RUN`. Only a change that
+  raises the level asks. Under dials that do not use a reviewer the risk is 0.
+- A model's `never` and the judge's `never` under `judge.maxVerdict: "ask"` become questions you cannot save as "always allow".
+- The audit log is `~/.pi/agent/guard-audit.jsonl` (mode 600, rotated at 2 MB, text cut to 200 characters with secret-looking values
+  masked). It sits under `~/.pi/agent`, which already needs `RUN` to change. Tests use a scratch agent folder
+  (`tests/helpers/agent-dir.mjs`), never the real one.
+
 ## Reviewer and Hub tools
 
 `dave_review` is now a model-callable synchronous read-only reviewer. Guard asks

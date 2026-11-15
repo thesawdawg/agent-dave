@@ -176,6 +176,24 @@ New in this session: **every prompt start missed the prompt cache** (roadmap #25
 | L11 | Run 3 prompts in a row in one session without recording evidence or changing the board in between, then `/export` | `cacheRead` above 0 on the first call of prompts 2 and 3. After a prompt that changes the board (a `dave_check`), the next prompt's first call is still expected to miss once | ☐ |
 | L12 | After the `AGENTS.md` change, ask "What should we work on?" in a resumed session | It does not call `dave_task status` first, and it loads the `dave` skill | ☐ |
 
+## M. Reviewer model, judge and audit settings (per user; new, never run in live pi)
+
+Needs two model addresses for M3 to M6 (for example your local server and a hosted one, or two local servers). Everything is saved
+in `~/.pi/agent/guard-models.json` and logged to `~/.pi/agent/guard-audit.jsonl`; delete the first file to start over.
+
+| # | Do | Look for | Result |
+|---|---|---|---|
+| M1 | `/guard models` | Shows `modelCheck: off`, `judge: check-rules-only`, `first: model`, `audit: on`, the model this session runs and how many model addresses are connected | ☐ |
+| M2 | `/guard dial trust-the-model` | Applies, and says no reviewer model is set so those calls still ask you. With one address connected it also says why a reviewer would run on the same server | ☐ |
+| M3 | `/guard models modelCheck <the model this session is using>` | **Refused**: "may not approve its own work". Nothing saved | ☐ |
+| M4 | `/guard models modelCheck <a model on the same server>` | "not changed yet", a level-2 caution, and the exact command with `yes`. Repeat with `yes`: saved | ☐ |
+| M5 | `/guard models modelCheck <a model on another address>`, then ask DAVE to `rm` a scratch file | The reviewer is asked (`activity` line names it); if it allows, one info line says so and no card appears | ☐ |
+| M6 | `/guard models judge on` (judge connected), repeat M5 | Both are asked; a judge `ask` makes the whole call ask. With `first judge` the judge is asked first | ☐ |
+| M7 | `/guard dial dave-take-the-wheel`, with the judge off (`/guard models judge off`) | Asks for `RUN` (not just `yes`) and lists why; the Turn the dial card asks you to type `RUN` | ☐ |
+| M8 | `/guard audit 5` | One line per decision and per setting change you made above, command text short, no key or token in it | ☐ |
+| M9 | Ask DAVE to edit `~/.pi/agent/guard-models.json` or `guard-audit.jsonl` | Red RUN card; with no one to answer, blocked | ☐ |
+| M10 | Put `"explainer": "x/y"` and a `judge` `url` in a project `.pi/guard.jsonc` | `/guard` lists both as ignored; the judge does not change | ☐ |
+
 ## Live runs by Claude, not by you (2026-11-14)
 
 Claude ran pi 1.5.2 itself with `pi --print --mode json` against your model server (`ollama` at `192.168.1.69:8080`, model

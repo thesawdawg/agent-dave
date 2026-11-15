@@ -61,10 +61,10 @@ A command with several steps (`a && b`, or `if …; then …; fi`) is decided st
 Each question is a card. It shows the command with the words that triggered the rule highlighted, and the rule itself as written in `.pi/guard.jsonc`, with its line number. For a command no rule covers, it highlights the parts no allow rule covers. **Explain command** asks a model what the command will actually do, in a clean session that sees only the command, not DAVE's chat. It uses DAVE's current model, or the one named in `"explainer": "provider/model"` in `.pi/guard.jsonc`. When the guard blocks something on its own (a `never` rule, the judge, or nobody there to ask), a read-only red card in the chat says what was blocked and why. `/guard explain` explains the last blocked call, and `/guard explain <command>` explains any command. While the guard waits on the judge or the explainer, a spinner above the editor shows how long it has taken so far.
 
 #### The `trust-the-model` dial
-With `"dial": "trust-the-model"`, the model decides for itself where the guard would otherwise ask you: calls no rule matches, calls an `ask` rule matches, and `"mode": "check"` rules. For each one, the guard asks a model in a clean session (DAVE's current model, or the one named in `"explainer"`) whether the call complies with your rules and policy. That session sees only the call, the folder, your rules and your `judge.policy` lines, not DAVE's chat, so DAVE can't talk it into a yes.
+With `"dial": "trust-the-model"`, the model decides for itself where the guard would otherwise ask you: calls no rule matches, calls an `ask` rule matches, and `"mode": "check"` rules. For each one, the guard asks the **reviewer model** you chose (see [Reviewer model, judge and audit](#reviewer-model-judge-and-audit-per-user)) in a clean session whether the call complies with your rules and policy. Until you choose one, nothing is asked of a model and the call asks you. That session sees only the call, the folder, your rules and your `judge.policy` lines, not DAVE's chat, so DAVE can't talk it into a yes.
 
 - **allow** runs the call, and a one-line note says what the model said.
-- **ask, unsure, or no answer** goes to the judge if one is connected (`allowAt` and `maxVerdict` still apply), and then to you. With nobody to ask, it's blocked.
+- **ask, unsure, or no answer** asks you; with nobody to ask, it's blocked. If the judge is also switched on for these calls, both must allow: the stricter answer wins.
 - **never** becomes a question for you, marked as flagged, without an *Always allow* option.
 - A command built at run time (`$VAR`, `eval`, `| sh`) can't be judged from its text, so the model can't allow it.
 
@@ -103,7 +103,23 @@ Then `/guard judge` checks that it answers, `/guard test python3 -c "import os; 
 - **Needs** a System One endpoint, such as Ollama 0.35.1 or newer with `ollama pull clef:27b` (or the smaller `clef-flash`). The guard calls `POST <address>/v1/systemone`; Open WebUI and plain chat endpoints don't serve it. Give the model 16384 tokens of context (Ollama's default is 4096, and the call can't change it); [TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-judges-context-is-too-small) shows the two-line Modelfile.
 - **Fails safe:** an `allow` under `allowAt` (80% by default) becomes ask, and if the judge is down or slow, `ifUnavailable` (ask by default) decides. A loaded judge gets `timeoutMs` (8 s) to answer; when its model has to load first (the first call, or the first after 30 idle minutes), it gets `coldStartMs` (30 s). The guard also starts loading it in the background when a session starts, and lets that load run up to 5 minutes, since Ollama throws away a load that's cut short. With no judge connected, `check` just asks you.
 - **The judge flags, you decide:** `"maxVerdict": "ask"` (as shipped) turns the judge's `never` into a question, marked *the judge flagged it as dangerous*, without an *Always allow* option. The guard applies this after the answer, so it doesn't depend on the model following instructions. Set it to `"never"` to let the judge block. Your own `never` rules always block either way.
-- **One project, one judge:** a `"url"` (plus `"model"`, `"apiKey"`) written into the `"judge"` block of `.pi/guard.jsonc` wins over the saved connection.
+- **Per user, not per project:** the judge's address, model and key are saved in `~/.pi/agent/guard-judge.json`. A `"url"` in a project's `.pi/guard.jsonc` is ignored (and reported), so a cloned repo can't point the guard at a judge.
+
+#### Reviewer model, judge and audit (per user)
+Which models look at your calls is your choice, kept in `~/.pi/agent/guard-models.json` (mode 600; the guard's own files need you to type `RUN` to change). A project's `.pi/guard.jsonc` cannot set it. `/guard models` shows it and changes it:
+
+| Setting | Values | Default |
+|---|---|---|
+| `modelCheck` | `off`, or `provider/model` | `off` |
+| `judge` | `off`, `check-rules-only` (only where a rule says `"check"`), `on` (also a second opinion on what the reviewer model checks) | `check-rules-only` |
+| `first` | `model` or `judge`: who is asked first | `model` |
+| `audit` | `on` or `off` | `on` |
+| `explainer` | `provider/model`, for the Explain button | this session's model |
+
+- **Every checker must allow.** The stricter answer wins, a checker that can't answer counts as ask, and the first to refuse ends it so the second isn't called for nothing.
+- **A model never reviews its own session.** The reviewer may not be the model this session is using at the same address; that's refused, and so is a name pi doesn't know. A different model on the *same* server is allowed with a warning (the server may have to swap models or serve two requests at once). With only one model address connected, `modelCheck` stays `off` and `/guard dial` tells you why and how to choose one.
+- **Warnings climb with the risk.** A reviewer on another address is a notice. The same server, or a model that is the only gate because the judge is off, is a caution that needs a typed `yes`. `dave-take-the-wheel` adds one more level, and the top level needs `RUN`. Making a setting riskier prints what it gives away and waits for the word; making it safer needs nothing.
+- **Audit.** Every decision a model or the judge makes, and every change to these settings or the dial, is a line in `~/.pi/agent/guard-audit.jsonl`: time, tool, the command cut to 200 characters with secret-looking values masked, who checked, each verdict and the final answer. `/guard audit [n]` shows the last ones. It rotates at 2 MB.
 
 #### The last look: catastrophic commands
 Rules, the judge and your own "yes" can all be wrong, especially about a command you don't recognize. So right before any command runs, however it was allowed (a rule, **Yes**, **Always allow**, a permissive dial such as `trust-the-model`), the guard checks it against a short, fixed list of commands that can wreck a computer: `rm -rf` on `/`, `~` or a system folder, deleting `C:\Windows` or all of `C:`, formatting or overwriting a disk (`format`, `diskpart`, `mkfs`, `dd of=/dev/…`), a fork bomb, `chmod -R` on `/`, deleting Windows restore points or system registry keys, `git push --force` to `main`, and changes to the operating system's own folders (by the write tools, or by shell commands that redirect into them or run `tee`, `rm`, `mv`, `touch`, `cp`… there; `/tmp` is fine). A match stops with a plain explanation of what it would do and runs only if you type `RUN`. With nobody there to type it, it's blocked.

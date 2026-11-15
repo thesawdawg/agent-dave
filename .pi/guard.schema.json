@@ -17,7 +17,7 @@
         "Run it without asking.",
         "Ask you first: Yes once, Yes for the rest of this session, or No.",
         "Block it. You can't approve it from pi.",
-        "Send it to the judge model, which answers allow, ask or never. Needs `judge.url`."
+        "Send it to the judge model, which answers allow, ask or never. Needs a judge connected with `/guard judge setup`."
       ]
     },
     "words": {
@@ -185,11 +185,6 @@
       ],
       "description": "What \"ask\" becomes when nobody can answer (print mode, or a crew worker). Always \"never\": with nobody to answer, an approval is never assumed."
     },
-    "explainer": {
-      "type": "string",
-      "pattern": "^[^/\\s]+/\\S+$",
-      "description": "The model behind \"Explain command\" and /guard explain, as \"provider/model\" from /model. It sees only the call, in a clean session. Leave out to use DAVE's current model."
-    },
     "otherCommands": {
       "$ref": "#/definitions/mode",
       "description": "Shell commands no rule matched. Leave out to let the dial decide; \"check\" sends them to the judge."
@@ -197,21 +192,8 @@
     "judge": {
       "type": "object",
       "additionalProperties": false,
-      "description": "How the decision model judges \"check\" calls. Its connection is usually set with /guard judge setup, outside the repo.",
+      "description": "How the decision model judges \"check\" calls. Its address, model and key are per user (/guard judge setup), and whether it is used is /guard models judge; neither is set in a project file.",
       "properties": {
-        "url": {
-          "type": "string",
-          "markdownDescription": "Pins a judge for this project, winning over the connection saved by `/guard judge setup` in `~/.pi/agent/guard-judge.json`. A System One endpoint such as Ollama, e.g. `http://localhost:11434`. The guard calls `<url>/v1/systemone`."
-        },
-        "model": {
-          "type": "string",
-          "default": "clef:27b",
-          "description": "A System One model Ollama serves: clef:27b, clef-flash ..."
-        },
-        "apiKey": {
-          "type": "string",
-          "markdownDescription": "Bearer key, only if needed. `$NAME` reads an environment variable."
-        },
         "policy": {
           "type": "array",
           "items": {

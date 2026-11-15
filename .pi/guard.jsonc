@@ -16,8 +16,9 @@
   //   "ask-before-everything"       ask before every tool call, even reading a file
   //   "ask-before-changes"          ask before commands, file edits and MCP tools that aren't read-only
   //   "ask-before-anything-leaves"  only the rules below (recommended)
-  //   "trust-the-model"             where a call would ask, a model in a clean session checks it against
-  //                                 the rules and can allow it; unsure goes to the judge, then to you
+  //   "trust-the-model"             where a call would ask, the reviewer model you chose (/guard models;
+  //                                 none by default) checks it in a clean session and can allow it. Never
+  //                                 the model DAVE itself is using. Unsure or no reviewer: you are asked
   //   "dave-take-the-wheel"         MORE AUTONOMOUS, MORE RISK: also turns every "never" into a question
   //                                 that model answers, so it can do what you blocked. Secrets, the guard's
   //                                 own files and catastrophic commands still stop it. Supervised work only.
@@ -122,10 +123,10 @@
   // with nobody to answer, an approval is never assumed.
   "noOneToAsk": "never",
 
-  // The "Explain command" button on approval cards, and /guard explain for blocked calls, ask a
-  // model what a call will actually do. It sees only the call (a clean session, not DAVE's chat).
-  // Leave this out to use DAVE's current model, or name another one from /model:
-  // "explainer": "ollama/qwen3:8b",
+  // Which models look at calls is a per-user choice, not a project one, so a cloned repo can't make it:
+  // /guard models shows it and ~/.pi/agent/guard-models.json holds it (reviewer model, whether the judge
+  // is used, who goes first, the audit log, the Explain button's model). Every decision a model or the
+  // judge makes is logged to ~/.pi/agent/guard-audit.jsonl (/guard audit shows the last ones).
 
   // The judge (advanced): a decision model checks what no rule expected. It has its own
   // connection, separate from the model DAVE chats with. Connect it in pi with
@@ -135,8 +136,8 @@
   // It needs a System One endpoint, e.g. Ollama 0.35.1+ with ollama pull clef:27b (POST <url>/v1/systemone).
   // Until a judge is connected, "check" asks you instead.
   "judge": {
-    // To pin a judge for this project only, add "url", "model" and (optional) "apiKey" here.
-    // They win over the saved connection. Use "$NAME" for a key from an environment variable.
+    // The judge's address, model and key are per user (/guard judge setup); whether it is used at all is
+    // /guard models judge. This block says only how it judges.
 
     // The policy the judge applies. Plain sentences work best.
     "policy": [
