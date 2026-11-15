@@ -194,6 +194,23 @@ in `~/.pi/agent/guard-models.json` and logged to `~/.pi/agent/guard-audit.jsonl`
 | M9 | Ask DAVE to edit `~/.pi/agent/guard-models.json` or `guard-audit.jsonl` | Red RUN card; with no one to answer, blocked | ☐ |
 | M10 | Put `"explainer": "x/y"` and a `judge` `url` in a project `.pi/guard.jsonc` | `/guard` lists both as ignored; the judge does not change | ☐ |
 
+## N. Install on a clean machine (user-level; new)
+
+Run on a machine, or a fresh user account, that has never had DAVE. Needs `git` and `curl`. After the first line, `~/.pi/agent/dave` is DAVE's
+home; everything else is in `~/.pi/agent`.
+
+| # | Do | Look for | Result |
+|---|---|---|---|
+| N1 | `curl -fsSL https://raw.githubusercontent.com/thesawdawg/agent-dave/main/install.sh \| sh` | Lists what it will do and asks "Continue?"; then six green checks, a model prompt, and "Done". No sudo prompt | ☐ |
+| N2 | Run N1 again | "Updating the copy…", "already in pi's package list", "Kept your safety policy", "Your AGENTS.md is already DAVE's"; nothing duplicated (`pi list` shows DAVE once) | ☐ |
+| N3 | `mkdir ~/try && cd ~/try && pi`, then ask "Who are you, and which skills can you load?" | It names DAVE and lists `dave`, `coding-task`, `memory` (the skills come from the package, not from `~/.agents`) | ☐ |
+| N4 | Ask it to create `hello.txt` containing `hi` | Allowed without a card (the default policy allows ordinary changes in the folder). `/guard` says rules come from `~/.pi/agent/guard.jsonc` | ☐ |
+| N5 | Ask it to `git push` somewhere | A card asks first (the default policy) | ☐ |
+| N6 | Ask "What should we work on?" | It loads the `dave` skill (K1/L12 now work on a clean machine) | ☐ |
+| N7 | Put your own `~/.pi/agent/AGENTS.md` in first, then install | Yours is untouched and `AGENTS.dave.md` appears beside it | ☐ |
+| N8 | In a project with its own `.pi/guard.jsonc`, `/guard` | Rules come from the project file only | ☐ |
+| N9 | `~/.pi/agent/dave/setup.sh --update`, then `--uninstall`, then `pi list` | Update prints the version; uninstall removes DAVE from pi and lists what it left | ☐ |
+
 ## Live runs by Claude, not by you (2026-11-14)
 
 Claude ran pi 1.5.2 itself with `pi --print --mode json` against your model server (`ollama` at `192.168.1.69:8080`, model

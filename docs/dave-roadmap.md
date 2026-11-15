@@ -143,4 +143,17 @@ risk warnings climb and the top level needs `RUN`; every decision is audited per
   - [x] Project `explainer` and `judge.url` removed (reported as ignored); schema, README and example updated
   - [ ] Hand test: checklist M1 to M10
   - [ ] Open: a project `guard.jsonc` can still set `judge.allowAt` and `judge.maxVerdict`, which loosen the judge a little
-  - [ ] Open: package the guard and DAVE as one pi package that installs into `~/.pi/` (the next focus)
+
+## Tier 8: install as a user-level pi package (2026-11-14, requested by Sawyer)
+
+- [~] **#31 One-command, user-level install.**
+  - [x] `package.json` pi manifest: DAVE's extensions and the `dave`, `coding-task`, `memory` skills (tested loading from an empty folder)
+  - [x] The `dave` skill vendored into `skills/dave` with its NOTICE (MIT, from NousResearch/hermes-agent); scanned for personal data first. Upstream copy: thesawdawg/agent-skills (not compared)
+  - [x] Guard falls back to `~/.pi/agent/guard.jsonc` when a folder has no `.pi/guard.jsonc`; a project file replaces it entirely
+  - [x] `install.sh` (the copy-and-paste bootstrap) and `setup.sh --user | --update | --uninstall`; `templates/guard.jsonc`; default model set in `~/.pi/agent/settings.json`
+  - [x] Tested in a throwaway home folder: fresh install, second run changes nothing, the prompt pi builds lists the package skills and `~/.pi/agent/AGENTS.md`
+  - [ ] Hand test on a clean machine: checklist N1 to N9. Not yet run with a live model (the LAN server was unreachable); the guard and skills were checked without one
+  - [ ] Tag a release (`v0.1.0`) after the clean-machine test; make `install.sh` default to it and put the tagged URL in the README
+  - [ ] `AGENTS.md` is Sawyer's personal baseline (names, GitHub accounts, Redmine); a public install gets it as is. Decide whether to ship a generic one
+  - [x] Checked: pi inside a folder with its own `.pi/extensions` while the package comes from another copy refuses the package copy (`Tool "dave_task" conflicts with …`); documented in TROUBLESHOOTING. A cleaner answer (the extensions noticing each other) is open
+  - [ ] Windows: `install.ps1` / `setup.ps1 -User`

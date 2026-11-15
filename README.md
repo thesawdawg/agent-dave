@@ -150,7 +150,32 @@ Want it tighter? Each of these is enforced by pi, not by the model:
 
 Setup installs everything else in your home folder, with no sudo or administrator password: [pi](https://pi.dev) (with its own Node.js), [uv](https://docs.astral.sh/uv/) for the fetch server, and, on Windows, a private copy of Git Bash for pi.
 
-## Quick start
+## Install for your whole account (Linux and macOS)
+
+One command puts DAVE in your user-level pi, so it works in **every** project folder, not just this one:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/thesawdawg/agent-dave/main/install.sh | sh
+```
+
+To read the script before it runs (a good habit with any `curl | sh`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/thesawdawg/agent-dave/main/install.sh -o install.sh
+less install.sh && sh install.sh
+```
+
+It tells you what it will do and asks to continue (`DAVE_YES=1` skips the question). Then it:
+
+1. downloads DAVE into `~/.pi/agent/dave` (`DAVE_REF=<tag>` picks a version, `DAVE_DIR` another folder);
+2. installs pi, Node.js and uv into your home folder if they're missing (no sudo; it needs `git` and `curl`);
+3. adds that folder to pi as a package, which loads DAVE's extensions and its `dave`, `coding-task` and `memory` skills in every project;
+4. puts a default safety policy in `~/.pi/agent/guard.jsonc` and DAVE's instructions in `~/.pi/agent/AGENTS.md`, **only if you don't already have them** (if you have an `AGENTS.md`, DAVE's is saved beside it as `AGENTS.dave.md`);
+5. asks for your model endpoint and sets a default model.
+
+Then `cd` into any project and run `pi`. A project's own `.pi/guard.jsonc` replaces the default policy entirely (they are never merged); copy `~/.pi/agent/guard.jsonc` into the project to start from it. Update with `~/.pi/agent/dave/setup.sh --update`, remove with `~/.pi/agent/dave/setup.sh --uninstall` (your policy, instructions, notes and model settings stay). GitHub, Redmine and the judge are optional: `~/.pi/agent/dave/setup.sh --integrations` and `--judge`.
+
+## Quick start (working inside this repo)
 
 Linux or macOS:
 

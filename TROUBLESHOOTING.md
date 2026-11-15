@@ -27,6 +27,13 @@ Quick fixes for the things that most often go wrong with setup and with DAVE.
 | Answers are very slow | A shared or large model can be slow. Give it a moment. If it stalls, press Esc and ask again, or try another model with `/model`. |
 | DAVE seems confused after a long session | Start fresh with `/new`, or shrink the conversation with `/compact`. |
 
+### `Tool "dave_task" conflicts with …` when pi starts
+
+You installed DAVE for your account (`install.sh`), and you started pi in a folder that has its own copy of DAVE's extensions in `.pi/extensions/` (a clone of this repo, or the example project). pi loads the folder's copy and refuses the installed one, so you see one error per tool and the folder's copy runs. Nothing is lost, but it isn't what you installed.
+
+- **To use the installed copy here:** remove the folder's `.pi/extensions` copy, or work in a different folder.
+- **To work on DAVE itself in the clone:** that's expected. `pi remove ~/.pi/agent/dave` stops the message, or install the package from the clone you're editing with `./setup.sh --user` run in it.
+
 ## Skills, drones and upgrades
 
 | What you see | Fix |
