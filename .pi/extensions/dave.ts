@@ -13,6 +13,9 @@ import { BOARD_FILE, loadBoardFile, saveBoardFile } from '../lib/board-store.ts'
 import { treeFingerprint } from '../lib/tree-fingerprint.ts';
 import { registerVerification } from '../lib/dave-verify.ts';
 import { boardNote } from '../lib/board-summary.ts';
+import { blockedCards } from '../lib/blocked-card.ts';
+import { boardCard, checkCard, refusalCard } from '../lib/board-card.ts';
+import { plainPrompt } from '../lib/question-card.ts';
 
 export default function dave(pi: ExtensionAPI): void {
   const board = new TaskBoard();
@@ -83,18 +86,24 @@ export default function dave(pi: ExtensionAPI): void {
     return result;
   };
   const verification = registerVerification(pi, board, apply);
+  const appendCard = blockedCards(pi, 'dave-card');
+  /** Show a card for a /dave command: in the transcript when there is a terminal UI, else as a plain-text notice. */
+  const show = (ctx: ExtensionContext, card: Parameters<typeof appendCard>[1]): void => {
+    if (ctx.hasUI) appendCard(ctx, card);
+    else ctx.ui?.notify(plainPrompt({...card, tone: card.tone ?? 'never'}), card.tone === 'info' ? 'info' : 'warning');
+  };
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force]',
+    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop',
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
       try {
-        if (action === 'check') ctx.ui.notify(await verification.runVerify(ctx), 'info');
+        if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
         // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.
-        else if (action === 'done' && words[0] === 'force') ctx.ui.notify(await apply('done', '', ctx, {force: true}), 'info');
+        else if (action === 'done' && words[0] === 'force') { await apply('done', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'done', savedAt})); }
         // "drop" abandons the active task (keeping the queue); the model's tool cannot send it either.
-        else if (action === 'drop') ctx.ui.notify(await apply('drop', '', ctx, {force: true}), 'info');
-        else ctx.ui.notify(await apply(action || 'status', words.join(' '), ctx), 'info');
-      } catch (error) { ctx.ui.notify(String(error), 'warning'); }
+        else if (action === 'drop') { await apply('drop', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'drop', savedAt})); }
+        else { await apply(action || 'status', words.join(' '), ctx); show(ctx, boardCard(board.state, {action: action || 'status', savedAt})); }
+      } catch (error) { show(ctx, refusalCard(action, error instanceof Error ? error.message : String(error))); }
     },
   });
   pi.registerTool({

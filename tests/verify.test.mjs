@@ -68,7 +68,7 @@ function session(cwd, branch = []) {
   let command;
   const pi = {
     on: (name, fn) => { handlers[name] = fn; }, registerTool: (t) => { tools[t.name] = t; },
-    registerCommand: (_n, c) => { command = c; }, appendEntry: (customType, data) => entries.push({type: 'custom', customType, data}),
+    registerCommand: (_n, c) => { command = c; }, registerEntryRenderer() {}, appendEntry: (customType, data) => entries.push({type: 'custom', customType, data}),
   };
   dave(pi);
   const ctx = {cwd, ui: {notify: (t) => said.push(t)}, sessionManager: {getBranch: () => branch}};
@@ -158,4 +158,24 @@ test('the board note tells the model what the state means, how old it is, and no
   assert.match(note, /Evidence is stale: the session was resumed.*not a request for a code review/);
   assert.match(note, /Queue \(1\): "Rename the android extension"/);
   assert.match(note, /Raw state: \{"task":"testing"/);
+});
+
+test('/dave cards: the board reads as grouped, badged rows; a failing check and a refusal say so in words', async () => {
+  const {boardCard, checkCard, refusalCard} = await import('../.pi/lib/board-card.ts');
+  const {plainPrompt} = await import('../.pi/lib/question-card.ts');
+  const state = {task: 'Fix parse', queue: ['Tag release'], evidence: ['[ran tree 3a071cd18d84] tests -> exit 0'], decisions: [], plan: ['write a test'], questions: ['Which locale?'],
+    needsReview: false, startTree: '', evidenceTree: '3a071cd18d84', checksFailing: false};
+  const board = plainPrompt(boardCard(state, {savedAt: new Date().toISOString()}));
+  assert.match(board, /Active task: Fix parse \(last saved today\)/);
+  assert.match(board, /\[FRESH\]/);
+  assert.match(board, /\[OPEN\] 1  Which locale\?/);
+  assert.match(board, /\[RAN\] 3a071cd18d84  tests -> exit 0/);
+  assert.match(plainPrompt(boardCard({...state, needsReview: true})), /\[STALE\]/);
+  assert.match(plainPrompt(boardCard({...state, checksFailing: true})), /\[FAILING\]/);
+  assert.equal(boardCard({...state, checksFailing: true}).tone, 'never');
+  const checks = plainPrompt(checkCard('PASS a -> exit 0 in 1s\n\nFAIL b -> exit 1 in 2s; boom\nline\n\n1 of 2 checks failed. Fix it.\n\nBoard now: x', {...state, checksFailing: true}));
+  assert.match(checks, /\[PASS\] a/);
+  assert.match(checks, /\[FAIL\] b/);
+  assert.match(checks, /1 of 2 checks failed/);
+  assert.match(plainPrompt(refusalCard('done', 'Cannot finish: nothing.')), /done refused[\s\S]*Cannot finish: nothing\./);
 });

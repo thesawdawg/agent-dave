@@ -157,3 +157,12 @@ risk warnings climb and the top level needs `RUN`; every decision is audited per
   - [ ] `AGENTS.md` is Sawyer's personal baseline (names, GitHub accounts, Redmine); a public install gets it as is. Decide whether to ship a generic one
   - [x] Checked: pi inside a folder with its own `.pi/extensions` while the package comes from another copy refuses the package copy (`Tool "dave_task" conflicts with …`); documented in TROUBLESHOOTING. A cleaner answer (the extensions noticing each other) is open
   - [ ] Windows: `install.ps1` / `setup.ps1 -User`
+
+## Tier 9: readable command output (2026-11-15, requested by Sawyer)
+
+- [~] **#32 `/guard` and `/dave` as colour-coded cards.** `/guard` status, dial, test, models, judge, audit, on/off and `/dave` status,
+  every board action, `check` and refusals now draw framed cards with headed sections and badged rows (word plus glyph, so colour is never the
+  only signal); hosts without the terminal UI get the same text. Cards are session entries: they stay in the transcript and never reach the model.
+  - [x] Section rows in the card renderer; builders in `guard-cards.ts` and `board-card.ts`; tests updated
+  - [ ] Hand test: checklist O1 to O10
+  - [ ] Not converted: the one-line warnings and prompts inside `/guard judge setup`, `/guard explain`'s answer (already a card), and the approval cards themselves

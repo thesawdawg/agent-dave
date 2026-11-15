@@ -211,6 +211,24 @@ home; everything else is in `~/.pi/agent`.
 | N8 | In a project with its own `.pi/guard.jsonc`, `/guard` | Rules come from the project file only | ☐ |
 | N9 | `~/.pi/agent/dave/setup.sh --update`, then `--uninstall`, then `pi list` | Update prints the version; uninstall removes DAVE from pi and lists what it left | ☐ |
 
+## O. `/guard` and `/dave` as cards (new, never run in live pi)
+
+Run these in pi's terminal UI, in a terminal about 100 columns wide, then once at 60 columns. Colour is a bonus: every badge also
+spells its meaning in words (ALLOW, ASK, NEVER, RUN, ON, OFF, FRESH, STALE, FAILING, RAN, PASS, FAIL).
+
+| # | Do | Look for | Result |
+|---|---|---|---|
+| O1 | `/guard` | A framed card in the chat (not a one-line toast): "Dial", "Your rules", "When no rule matches", "Always on", "Models that look at calls". ALLOW green, ASK amber, NEVER red | ☐ |
+| O2 | `/guard` in a narrow terminal (about 60 columns) | Nothing runs off the right edge; long rules wrap under their badge | ☐ |
+| O3 | `/guard test git push origin main && rm -rf build`, then `/guard test cat ~/.ssh/id_rsa` | The call in its own box, one DECISION row, a "Step by step" list for the first; the second is a red NEVER card | ☐ |
+| O4 | `/guard dial`, then `/guard dial dave-take-the-wheel` | The first marks the current dial with NOW; the second does not change anything and shows the risk rows and the exact `yes`/`RUN` command to repeat | ☐ |
+| O5 | `/guard models`, `/guard audit 5`, `/guard judge` | Each is a card; models says OFF for a judge that is not connected, not ON | ☐ |
+| O6 | `/guard off`, then `/guard on` | A red OFF card says what still protects you; ON confirms | ☐ |
+| O7 | `/dave start Try the cards`, then `/dave` | A "task board" card: the task, an Evidence row (STALE until a check ran), plan/questions/decisions/queue only when there are any | ☐ |
+| O8 | `/dave done` with no evidence | A red "done refused" card with the reason, not a raw error line | ☐ |
+| O9 | `/dave check` (in the example project: one pass, one seeded failure) | A "checks run" card: a PASS row and a FAIL row with its output under it, then "Board now" | ☐ |
+| O10 | Run `/guard` in a host without pi's terminal UI (VS Code's pi panel, if you use it) | The same content as plain text, readable, with `[ALLOW]`-style badges | ☐ |
+
 ## Live runs by Claude, not by you (2026-11-14)
 
 Claude ran pi 1.5.2 itself with `pi --print --mode json` against your model server (`ollama` at `192.168.1.69:8080`, model

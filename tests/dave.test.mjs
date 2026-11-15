@@ -8,7 +8,7 @@ test('one active task, evidence gate, and restart recovery', async () => {
   const pi = {
     on: (name, fn) => { if (name === "session_start") start = fn; },
     registerTool() {},
-    registerCommand: (_name, command) => { commands = command; },
+    registerCommand: (_name, command) => { commands = command; }, registerEntryRenderer() {},
     appendEntry: (customType, data) => { if (customType === 'dave-board') entries.push({type: 'custom', customType, data}); },
   };
   const messages = [];
