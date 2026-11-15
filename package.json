@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "description": "DAVE: a coding co-pilot for pi, with a safety guard, a task board and verification checks",
   "private": true,
-  "keywords": ["pi-package"],
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
   "pi": {
     "extensions": [
       ".pi/extensions/dave.ts",

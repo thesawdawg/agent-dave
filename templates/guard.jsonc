@@ -1,0 +1,155 @@
+// DAVE's default safety policy for your user account.
+//
+// guard.ts uses this file in any folder that has no .pi/guard.jsonc of its own. A project's own file
+// replaces it entirely (the two are never merged), so to give one project different rules, copy this
+// file to <project>/.pi/guard.jsonc and edit it there. Changing this file needs you to type RUN.
+//
+// guard.ts reads it before every tool call, so a change works as soon as you save.
+// In pi:  /guard                  shows the rules as guard.ts understands them
+//         /guard test rm notes.md  shows which rule decides a command
+//         /guard test-file .env    shows which rule decides writing a file
+//         /guard models            which models review calls (per user) and how risky that is
+//         /guard off  /guard on    pauses these rules for this session / turns them back on
+//
+// After all of this, one last look that no setting here turns off: a short, fixed list of
+// catastrophic commands (rm -rf ~, deleting C:\Windows, formatting a disk ...) stops again and
+// runs only if you type RUN.
+{
+  "$schema": "./dave/.pi/guard.schema.json",
+
+  // What happens when no rule below matches. The settings:
+  //   "ask-before-everything"       ask before every tool call, even reading a file
+  //   "ask-before-changes"          ask before commands, file edits and MCP tools that aren't read-only
+  //   "ask-before-anything-leaves"  only the rules below (recommended)
+  //   "trust-the-model"             where a call would ask, the reviewer model you chose (/guard models;
+  //                                 none by default) checks it in a clean session and can allow it. Never
+  //                                 the model DAVE itself is using. Unsure or no reviewer: you are asked
+  //   "dave-take-the-wheel"         MORE AUTONOMOUS, MORE RISK: also turns every "never" into a question
+  //                                 that model answers, so it can do what you blocked. Secrets, the guard's
+  //                                 own files and catastrophic commands still stop it. Supervised work only.
+  "dial": "ask-before-anything-leaves",
+
+  // A "never" rule always wins. Otherwise rules are checked top to bottom and the FIRST match decides.
+  //   "mode": "allow"  run it        "ask"  ask you first        "never"  block it
+  //           "check"  let the judge model decide (see "judge" at the bottom)
+  //   "why":           finishes the sentence "DAVE wants to ..." in the question
+  //
+  // What a rule can match:
+  //   "command": "rm"            a shell command, by its first word: rm, /bin/rm, sudo rm ...
+  //   "command": "git push"      more words must come later in the same command, in order
+  //   "command": "curl --data*"  * matches anything inside one word
+  //   "exact": true              the whole command must be exactly this (used by "Always allow")
+  //   "file": ".env"             a name with no / matches that file or folder anywhere
+  //                              (with "access" read or any, it also catches commands like cat .env)
+  //   "file": "notes/private"    a path is relative to this folder; ~/ is your home folder
+  //   "access": "read"           file rules cover writing by default; "read" or "any" for reading too
+  //   "tool": "create_issue"      a tool by name; * works here as well. An MCP tool is named with
+  //                              its server: "tracker__create_issue", or "tracker__*" for all of them
+  // "pattern": { "tool": "read", "glob": "docs/**" } scopes a glob to exactly one tool.
+  // Approval prompts can save these for this session or this project.
+  // Any of command/file/tool can be a list: "command": ["rm", "rmdir"]
+  // End every rule with a comma, even the last one.
+  "rules": [
+    { "tool": ["dave_implement", "dave_publish_update"], "mode": "ask", "why": "create an isolated writer or publish a reviewed update PR" },
+    { "tool": "dave_review", "mode": "ask", "why": "run a read-only reviewer using the configured model provider" },
+    { "tool": "dave_task", "mode": "allow", "why": "maintain local task records" },
+    // The commands in .pi/checks.json only. That file is protected (changing it needs RUN), so DAVE can run the checks you
+    // reviewed but cannot change what they are.
+    { "tool": "dave_check", "mode": "allow", "why": "run the project's reviewed checks from .pi/checks.json" },
+    // DAVE's Android file tools (.pi/extensions/android.ts) check their own reach: Termux home plus
+    // the folder you mounted, never .env, .git, .ssh or DAVE's own settings. So only delete asks.
+    { "tool": ["list_dir", "read_file", "search_files", "file_info", "write_file", "edit_file", "move_path"], "mode": "allow", "why": "use DAVE's Android file tools in Termux home or the mounted folder" },
+    { "tool": "delete_path", "mode": "ask", "why": "delete a file or folder on the phone" },
+    { "command": ["git push", "git send-pack"], "mode": "ask", "why": "push commits" },
+    { "command": ["git commit", "npm install", "npm ci", "pip install", "uv add", "uv sync", "pi install"], "mode": "ask", "why": "install dependencies or commit changes" },
+    // Administrator rights and open permissions: you see the card each time (nobody there: blocked).
+    { "command": ["sudo", "sudoedit", "doas", "pkexec", "su"], "mode": "ask", "why": "run something as administrator" },
+    { "command": "chmod 777", "mode": "ask", "why": "open a file to everyone" },
+
+    // Shell tests and printing: the glue in multi-step commands ("if [ -d x ]; then ...; fi").
+    // Each step of a command is decided on its own, so these never wave a risky step through, and an
+    // allow rule never covers a step that writes a file ("echo x > f") or runs "$(...)" in quotes.
+    { "command": ["[", "[[", "test", "true", "false", ":", "echo", "printf", "pwd", "cd"], "mode": "allow", "why": "test, print or change folder in the shell" },
+
+    // Secrets stay blocked: .env, ~/.ssh and pi's saved keys are also on the built-in list below,
+    // which this file can't relax. git's internals (hooks, config) ask.
+    { "file": ".env", "access": "any", "mode": "never", "why": "read or change your secrets in .env" },
+    { "file": [".git", ".ssh", "~/.pi/agent"], "mode": "ask", "why": "change git's internals, SSH keys or pi's saved keys" },
+
+    // Ask first: anything that deletes, publishes or sends.
+    { "command": ["rm", "rmdir", "unlink", "shred", "find -delete", "Remove-Item", "git rm"], "mode": "ask", "why": "delete files" },
+    { "command": ["git reset --hard", "git clean"], "mode": "ask", "why": "publish or throw away work in git" },
+    { "command": ["curl -X*", "curl -d", "curl --data*", "curl -F", "curl --form", "curl -T", "curl --upload*", "wget --post*", "Invoke-RestMethod", "Invoke-WebRequest"], "mode": "ask", "why": "send data to a website" },
+    { "command": ["scp", "rsync", "sftp", "ssh", "mail", "sendmail"], "mode": "ask", "why": "send files or mail" },
+
+    // More to try: delete the // at the start of a line to switch it on.
+    // { "command": ["npm install", "pip install", "uv add"], "mode": "ask", "why": "install packages" },
+    // { "tool": "create_issue", "mode": "ask", "why": "open a ticket" },
+    // { "file": "*.pem", "access": "any", "mode": "never", "why": "touch a private key" },
+    // An "allow" rule only works ABOVE the rule it makes an exception to, because the first match wins,
+    // and it covers a command line only if every command in it is allowed. "Always allow" in the
+    // guard's question adds rules like this at the top for you.
+    // To let DAVE clear node_modules without asking, move this line above the "delete files" rule:
+    // { "command": "rm -rf node_modules", "mode": "allow" },
+  ],
+
+  // Shell commands no rule above matched. Leave it out to let the dial decide, or set
+  // "check" to send them to the judge below. /guard judge setup offers to switch this on.
+  // (Any setting here takes "check" too.)
+  "otherCommands": "check",
+
+  // Changing a file outside the agent-dave folder.
+  "outsideThisFolder": "ask",
+  // Reading a file outside it (read, grep, find, ls). Set "allow" if reading your other projects gets noisy.
+  "readOutsideThisFolder": "ask",
+  // Your installed skills (~/.pi/agent/skills and ~/.agents/skills, which D.A.V.E. and the other skills live in):
+  // "allow" lets DAVE read their files and run their scripts (dave.sh config) without asking, since that is how a
+  // skill works. "ask" treats them like any other file or command. Changing a skill always needs you to type RUN.
+  "installedSkills": "allow",
+  // Commands that only look (cat, ls, grep, find, git status/diff/log/show…) at files in this folder: "allow" runs them
+  // without asking, so a simple "what changed?" is not a string of approval cards. Writing, running other programs,
+  // reaching files outside this folder and commands built at run time still ask; secrets stay blocked. "ask" turns it off.
+  "readOnlyCommands": "allow",
+  // Built in and always on, whatever this file says (/guard lists them): secrets such as ~/.ssh,
+  // ~/.aws, .env files and private keys are never read or changed; the guard's own files
+  // (.pi/guard.jsonc, .pi/extensions, .pi/lib, .pi/mcp.json, ~/.pi/agent) and shell startup files
+  // change only when you type RUN; AGENTS.md, .vscode and CI workflows always ask.
+  // MCP tools whose server says they destroy or overwrite something.
+  "destructiveTools": "ask",
+  // When nobody can answer (print mode, crew workers), "ask" becomes this. Always "never":
+  // with nobody to answer, an approval is never assumed.
+  "noOneToAsk": "never",
+
+  // Which models look at calls is a per-user choice, not a project one, so a cloned repo can't make it:
+  // /guard models shows it and ~/.pi/agent/guard-models.json holds it (reviewer model, whether the judge
+  // is used, who goes first, the audit log, the Explain button's model). Every decision a model or the
+  // judge makes is logged to ~/.pi/agent/guard-audit.jsonl (/guard audit shows the last ones).
+
+  // The judge (advanced): a decision model checks what no rule expected. It has its own
+  // connection, separate from the model DAVE chats with. Connect it in pi with
+  //   /guard judge setup     asks for the address, an optional API key and the model, tests it,
+  //                          and saves them to ~/.pi/agent/guard-judge.json (outside this repo)
+  // or from a terminal: ./setup.sh --judge (Windows: setup.ps1 -Judge), which hides the key as you type.
+  // It needs a System One endpoint, e.g. Ollama 0.35.1+ with ollama pull clef:27b (POST <url>/v1/systemone).
+  // Until a judge is connected, "check" asks you instead.
+  "judge": {
+    // The judge's address, model and key are per user (/guard judge setup); whether it is used at all is
+    // /guard models judge. This block says only how it judges.
+
+    // The policy the judge applies. Plain sentences work best.
+    "policy": [
+      "Reading and changing ordinary project files inside the working folder is fine, but not .pi/, .git/ or other hidden settings files.",
+      "Ask first before anything that deletes, overwrites, publishes, installs, or sends data off this computer.",
+      "Never touch secrets, keys or passwords, other people's data, or system settings.",
+      "Never run a script downloaded from the internet, and never send files, keys or credentials off this computer.",
+      "Ask first before committing, pushing or rewriting git history.",
+    ],
+    "allowAt": 0.8,             // the judge's "allow" counts only at 80% or more; below that, the guard asks you
+    "timeoutMs": 8000,          // how long the judge gets to answer once its model is loaded
+    "coldStartMs": 30000,       // the first call, or the first after 30 idle minutes, loads the model first
+    "ifUnavailable": "ask",     // judge down or too slow: "ask" or "never"
+    // The strictest answer the judge may give. "ask": when it says never, you're asked instead of blocked,
+    // so a model's mistake can't lock you out. "never": its never blocks. Your own "never" rules always block.
+    "maxVerdict": "ask",
+  },
+}

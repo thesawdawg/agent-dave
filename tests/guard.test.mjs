@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {existsSync, mkdtempSync, mkdirSync, rmSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import path from 'node:path';
-import {agentDir, auditFile, resetAgentDir, setJudge, setModels, setUserPolicy} from './helpers/agent-dir.mjs';
+import {agentDir, auditFile, resetAgentDir, setJudge, setModels, setUserPolicy, setUserPolicyText} from './helpers/agent-dir.mjs';
 import guard from '../.pi/extensions/guard.ts';
 
 function harness(config, hasUI = false) {
@@ -455,6 +455,24 @@ test('a folder with no guard.jsonc uses the user-level policy; with neither it a
   assert.match(said.at(-1), /rules from ~\/\.pi\/agent\/guard\.jsonc/);
   const project = bare({rules: [{tool: 'write', mode: 'allow'}]}, {rules: [{tool: 'write', mode: 'never'}], noOneToAsk: 'never'});
   assert.equal((await project.call('write', {path: 'b.txt', content: 'x'})).block, true, "a project's own file replaces the user's; they are not merged");
+});
+
+test('the shipped user-level policy template loads without problems and decides sensibly', async () => {
+  const h = harness(config, true);
+  rmSync(path.join(h.ctx.cwd, '.pi/guard.jsonc'));
+  setUserPolicyText(readFileSync(new URL('../templates/guard.jsonc', import.meta.url), 'utf8'));
+  const said = [];
+  h.ctx.ui.notify = (s) => said.push(s);
+  await h.commands.guard.handler('', h.ctx);
+  assert.doesNotMatch(said.at(-1), /^\s+! /m, 'no problems reported');
+  assert.match(said.at(-1), /rules from ~\/\.pi\/agent\/guard\.jsonc/);
+  assert.equal((await h.call('read', {path: '.env'})).block, true, 'secrets are blocked');
+  const asked = h.prompts();
+  await h.call('bash', {command: 'git push origin main'});
+  assert.equal(h.prompts(), asked + 1, 'a push asks you');
+  assert.equal(await h.call('bash', {command: 'git status'}), undefined, 'looking is');
+  assert.equal(await h.call('write', {path: 'notes.md', content: 'x'}), undefined, 'an ordinary file change in the folder is');
+  assert.equal(await h.call('dave_task', {action: 'status'}), undefined, "DAVE's own task tool is");
 });
 
 test('Turn the dial changes the dial for the session and decides the pending call again', async () => {

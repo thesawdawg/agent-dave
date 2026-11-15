@@ -7,6 +7,12 @@
 #   ./setup.sh --judge       connect the guard's judge, a separate decision model (advanced)
 #   ./setup.sh --forget-judge  remove the judge connection
 #
+# For your whole user account (what install.sh runs): DAVE loads in every project folder, not just this one.
+#   ./setup.sh --user        everything above except VS Code, then add this folder to pi as a package,
+#                            and place a default safety policy and AGENTS.md in ~/.pi/agent (never overwriting yours)
+#   ./setup.sh --update      fetch the latest DAVE into this folder (DAVE_REF=<tag> picks a version)
+#   ./setup.sh --uninstall   take DAVE out of pi again (your settings and notes stay)
+#
 # Safe to run again: anything already installed is kept.
 # On Windows, use setup.ps1 instead.
 set -euo pipefail
@@ -49,6 +55,29 @@ case "${1:-}" in --judge|--forget-judge)
   node_ok || fail "Run ./setup.sh first; the judge setup needs its Node.js."
   exec node scripts/connect.mjs "$1"
 esac
+
+AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+HERE="$(pwd -P)"
+redmine_connector() { npm install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error >/dev/null 2>&1; }
+
+if [ "${1:-}" = "--update" ]; then
+  command -v git >/dev/null 2>&1 || fail "git isn't installed, so DAVE can't be updated here."
+  git rev-parse --git-dir >/dev/null 2>&1 || fail "$HERE isn't a git copy of DAVE."
+  git fetch --tags --quiet || fail "Couldn't reach GitHub. Check the network."
+  if [ -n "${DAVE_REF:-}" ]; then git checkout --quiet "$DAVE_REF" || fail "No version called $DAVE_REF."
+  else git pull --ff-only --quiet || fail "Couldn't update: this folder has changes of its own or has left its branch. Fix that, or set DAVE_REF=<tag>."; fi
+  node_ok && redmine_connector || warn "Couldn't refresh the Redmine connector's packages."
+  ok "DAVE is now at $(git describe --tags --always). Restart pi, or type /reload in it."
+  exit 0
+fi
+if [ "${1:-}" = "--uninstall" ]; then
+  command -v pi >/dev/null 2>&1 || fail "pi isn't installed, so there's nothing to remove."
+  pi remove "$HERE" >/dev/null 2>&1 && ok "DAVE removed from pi." || warn "pi didn't list DAVE from $HERE."
+  printf '  Left in place (delete by hand if you want them gone):\n    %s/guard.jsonc  %s/AGENTS.md  %s/guard-models.json  %s/guard-audit.jsonl  %s/dave.json\n    this folder: %s\n' "$AGENT_DIR" "$AGENT_DIR" "$AGENT_DIR" "$AGENT_DIR" "$AGENT_DIR" "$HERE"
+  exit 0
+fi
+USER_MODE=0
+[ "${1:-}" = "--user" ] && USER_MODE=1
 
 printf '\033[1mSetting up DAVE\033[0m\n'
 
@@ -137,12 +166,38 @@ else warn "Couldn't download the fetch server. DAVE will still work; web pages w
 
 # ---------- 5. DAVE's Redmine connector packages ----------
 step "5. Redmine connector"
-if npm install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error >/dev/null 2>&1; then
+if redmine_connector; then
   ok "Redmine connector installed"
 elif [ -d mcp/redmine/node_modules/@modelcontextprotocol/sdk ]; then
   ok "Redmine connector already installed (no network, using the copy in this folder)"
 else
   warn "Couldn't install the Redmine connector's packages. Check the network, or use the offline bundle, then run ./setup.sh again."
+fi
+
+# ---------- 6. (user account) DAVE in every project ----------
+if [ "$USER_MODE" = 1 ]; then
+  step "6. Adding DAVE to pi for your account"
+  # pi loads the package from this folder without copying it, so updating this folder updates DAVE.
+  if pi list 2>/dev/null | grep -Fq "$HERE"; then ok "DAVE is already in pi's package list"
+  else pi install "$HERE" >/dev/null 2>&1 || fail "pi couldn't add DAVE from $HERE. Try:  pi install $HERE"; ok "DAVE added to pi (extensions and skills from $HERE)"; fi
+  mkdir -p "$AGENT_DIR"
+  # Your own files are never overwritten.
+  if [ -e "$AGENT_DIR/guard.jsonc" ]; then ok "Kept your safety policy ($AGENT_DIR/guard.jsonc)"
+  else sed "s|\./dave/\.pi/guard\.schema\.json|$HERE/.pi/guard.schema.json|" templates/guard.jsonc > "$AGENT_DIR/guard.jsonc" &&
+    ok "Default safety policy for folders without their own: $AGENT_DIR/guard.jsonc"; fi
+  if [ ! -e "$AGENT_DIR/AGENTS.md" ]; then cp AGENTS.md "$AGENT_DIR/AGENTS.md" && ok "DAVE's instructions: $AGENT_DIR/AGENTS.md (edit it to make DAVE yours)"
+  elif cmp -s AGENTS.md "$AGENT_DIR/AGENTS.md"; then ok "Your AGENTS.md is already DAVE's"
+  else cp AGENTS.md "$AGENT_DIR/AGENTS.dave.md"; warn "You already have an AGENTS.md, so DAVE's is saved beside it as AGENTS.dave.md. Merge what you want."; fi
+
+  step "7. Connect to a model endpoint"
+  node scripts/connect.mjs
+
+  step "Done"
+  printf '\nStart DAVE in any project folder:\n\n  cd <your project> && pi\n\n'
+  printf 'Say yes when pi asks to trust the folder. The first change DAVE wants to make shows you a card.\n'
+  printf 'More:  %s/setup.sh --integrations (GitHub, Redmine) · --judge · --update · --uninstall\n' "$HERE"
+  printf 'Using this terminal instead? Run  source %s  first, so it can find pi.\n' "$profile"
+  exit 0
 fi
 
 # ---------- 6. VS Code (where you edit DAVE and run pi) ----------
