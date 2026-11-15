@@ -245,6 +245,21 @@ Needs a published release newer than the one you have installed, so run P2 onwar
 | P8 | Edit a file in `~/.pi/agent/dave`, then `/dave version` and `/dave upgrade` | Shows `-dirty`, says an upgrade would have to move off your changes, and does not upgrade | ☐ |
 | P9 | In a clone: `git commit --allow-empty -m "updated stuff"` | Rejected with the format and examples; `git commit --allow-empty -m "chore: test"` is accepted | ☐ |
 
+## Q. DAVE over Telegram (new; roadmap #36; needs a Linux server, a bot token and your Telegram user id)
+
+See [telegram.md](telegram.md). Claude live-checked a fake Telegram against the real `pi --mode rpc` on 2026-11-15: `/status`, `/dave status`, `/guard status`, an approval card with all options, **No** blocked the command (no file made), **Yes, once** ran it. Not run with real Telegram, systemd or a reboot.
+
+| # | Do | Look for | Result |
+|---|---|---|---|
+| Q1 | `bash scripts/telegram-setup.sh`, then send `/start` to the bot | Checks pass, "DAVE is online" arrives, `/help` lists the commands. From a second Telegram account: no reply at all | ☐ |
+| Q2 | Ask DAVE to run `git status`, then to `touch x.txt` | The first runs with no card. The second sends a card with the **full command** and buttons; **No** blocks it, then ask again and tap **Yes, once** and the file exists | ☐ |
+| Q3 | Ask for something long (a long file listing) | The text arrives in several messages with nothing cut off | ☐ |
+| Q4 | Start a long answer, then send `/stop` | "Stopped." and the run ends; an open card is gone (cancelled) | ☐ |
+| Q5 | `/dave status` and `/guard status` | Readable plain messages with the same content as the terminal cards | ☐ |
+| Q6 | `/project`, then `/project nope` | Lists only `workspace`; the unknown name is refused. Then `--add-project` a folder, and it appears | ☐ |
+| Q7 | Reboot the server (with linger enabled) | "DAVE is online" arrives without anyone logging in | ☐ |
+| Q8 | Open a card, then `systemctl --user stop dave-telegram`; start it again | The old card does nothing; the call was blocked, not run | ☐ |
+
 ## Live runs by Claude, not by you (2026-11-14)
 
 Claude ran pi 1.5.2 itself with `pi --print --mode json` against your model server (`ollama` at `192.168.1.69:8080`, model

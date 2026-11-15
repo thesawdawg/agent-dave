@@ -28,6 +28,7 @@ check failed or files changed after it. See [Verification and the saved board](d
 | Black box | Every session, step by step | `/tree`, `/export` in pi |
 | Fleet antenna | Worker DAVEs for a crew | `.pi/agents/*.md` (needs pi-subagents) |
 | Pocket mode | DAVE on an Android phone with a local model | `.pi/extensions/android.ts`, see [docs/android.md](docs/android.md) |
+| Remote mode | DAVE from your phone over Telegram, running on a Linux server | `.pi/lib/telegram/`, see [docs/telegram.md](docs/telegram.md) |
 
 ### Skills
 Everything in `.pi/skills/` is listed in the model's prompt on every request, which a small local model pays for each time, so keep only what the project uses there. Skills that only some projects need live in [skill-packs/](skill-packs/README.md) (the 14 AWS skills are there, off by default) and are switched on in `.pi/settings.json`.

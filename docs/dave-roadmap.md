@@ -180,3 +180,13 @@ risk warnings climb and the top level needs `RUN`; every decision is audited per
   - [x] Tested with a fake git, and end to end against a scratch origin: install the newest tag, cut a release, detect it, upgrade, re-run
   - [ ] Hand test: checklist P3 to P8 (needs two published releases)
   - [ ] Not done: the old `/dave-update` prompt (a model-led dependency review that ends in a source PR) is unchanged and still unimplemented as an automatic flow
+
+## Tier 11: remote use (2026-11-15, requested by Sawyer)
+
+- [~] **#36 DAVE over Telegram.** A bridge process on pi's RPC mode: allowlisted user, guard approvals as buttons, `/stop`, `/new`, `/status`, `/project`. Linux server, text only. See [telegram.md](telegram.md).
+  - [x] Decisions: Linux server v1; model = whatever provider is connected; folders configurable, one empty workspace by default; guard unchanged; text only
+  - [x] Modules in `.pi/lib/telegram/`, `scripts/dave-telegram.mjs`, `scripts/telegram-setup.sh`; two tests; strict type check clean
+  - [x] Live-checked with a fake Telegram against real pi: commands, approval card, deny blocks, allow runs
+  - [ ] Hand test on the server: checklist Q1 to Q8
+  - [ ] Not in v1: voice, photos, files, group chats, non-Linux hosts; streaming edits
+  - [ ] Open: "Always allow" is one tap from "Yes, once" on a phone; consider a confirm step for the save-a-rule options in Telegram sessions
