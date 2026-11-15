@@ -22,7 +22,7 @@ Quick fixes for the things that most often go wrong with setup and with DAVE.
 
 | What you see | Fix |
 |---|---|
-| DAVE doesn't know he's DAVE, or `/mcp` shows nothing | You started pi outside the `agent-dave` folder, or said no to trust. Quit (Ctrl + C twice), `cd` into `agent-dave`, run `pi` again and say yes. Already said no? Type `/trust` in pi, then restart it. |
+| DAVE doesn't know he's DAVE, or `/mcp` shows nothing | You started pi outside the `agent-dave` folder (not needed if you used `install.sh`, which loads DAVE in every folder), or said no to trust. Quit (Ctrl + C twice), `cd` into `agent-dave`, run `pi` again and say yes. Already said no? Type `/trust` in pi, then restart it. |
 | *No API key* or *401* errors in pi | The saved key is wrong or was removed. Quit pi, run `./setup.sh` again and re-enter the key. |
 | Answers are very slow | A shared or large model can be slow. Give it a moment. If it stalls, press Esc and ask again, or try another model with `/model`. |
 | DAVE seems confused after a long session | Start fresh with `/new`, or shrink the conversation with `/compact`. |
