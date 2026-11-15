@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, mkdirSync, rmSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import path from 'node:path';
-import {agentDir, auditFile, resetAgentDir, setJudge, setModels} from './helpers/agent-dir.mjs';
+import {agentDir, auditFile, resetAgentDir, setJudge, setModels, setUserPolicy} from './helpers/agent-dir.mjs';
 import guard from '../.pi/extensions/guard.ts';
 
 function harness(config, hasUI = false) {
@@ -434,6 +434,27 @@ test('/guard models shows and changes the per-user settings; riskier ones need y
   assert.match(await guardCmd('models audit off'), /audit is now off/);
   const log = readFileSync(auditFile, 'utf8').trim().split('\n').map(l => JSON.parse(l));
   assert.ok(log.some(l => l.event === 'setting' && l.what === 'modelCheck'), 'changes to the settings are audited');
+});
+
+test('a folder with no guard.jsonc uses the user-level policy; with neither it asks; a project file replaces it entirely', async () => {
+  // harness() starts from an empty agent folder, so the user-level policy is set after it, before the first call.
+  const bare = (userPolicy, project) => {
+    const h = harness(project ?? config);
+    if (!project) rmSync(path.join(h.ctx.cwd, '.pi/guard.jsonc'));
+    setUserPolicy(userPolicy);
+    return h;
+  };
+  const noPolicy = bare(undefined);
+  assert.equal((await noPolicy.call('write', {path: 'a.txt', content: 'x'})).block, true, 'no policy anywhere: a change asks, and with nobody there is blocked');
+  const user = bare({dial: 'ask-before-anything-leaves', rules: [{tool: 'write', mode: 'allow', why: 'user policy'}, {command: 'git push', mode: 'never'}], noOneToAsk: 'never'});
+  assert.equal(await user.call('write', {path: 'a.txt', content: 'x'}), undefined, "the user's own policy allows it");
+  assert.equal((await user.call('bash', {command: 'git push'})).block, true, 'and its never rule blocks');
+  const said = [];
+  user.ctx.ui.notify = (s) => said.push(s);
+  await user.commands.guard.handler('', user.ctx);
+  assert.match(said.at(-1), /rules from ~\/\.pi\/agent\/guard\.jsonc/);
+  const project = bare({rules: [{tool: 'write', mode: 'allow'}]}, {rules: [{tool: 'write', mode: 'never'}], noOneToAsk: 'never'});
+  assert.equal((await project.call('write', {path: 'b.txt', content: 'x'})).block, true, "a project's own file replaces the user's; they are not merged");
 });
 
 test('Turn the dial changes the dial for the session and decides the pending call again', async () => {

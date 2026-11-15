@@ -56,6 +56,9 @@ const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".p
 const JUDGE_FILE = path.join(AGENT_DIR, "guard-judge.json");
 // Which model reviews calls, whether the judge is used, who goes first: per user, so a cloned project can't choose them.
 const MODELS_FILE = path.join(AGENT_DIR, "guard-models.json");
+// The policy for a folder that has no .pi/guard.jsonc of its own. A project file, when there is one, replaces it entirely.
+const USER_CONFIG = path.join(AGENT_DIR, "guard.jsonc");
+const USER_SOURCE = "~/.pi/agent/guard.jsonc";
 const AUDIT_FILE = path.join(AGENT_DIR, AUDIT_FILE_NAME);
 const JUDGE_DEFAULTS: JudgeRules = { policy: [], allowAt: 0.8, timeoutMs: 8000, coldStartMs: 30000, ifUnavailable: "ask", maxVerdict: "never" };
 // How long Ollama keeps the judge model loaded after a call. Past this, the next call loads it again.
@@ -533,8 +536,11 @@ export default function (pi: ExtensionAPI) {
   let dialOverride: Dial | undefined;
 
   function load(cwd: string, ctx?: any): { config: Config; problems: string[] } {
-    const file = path.join(cwd, CONFIG);
-    const mtime = stampOf(file);
+    let file = path.join(cwd, CONFIG);
+    let mtime = stampOf(file);
+    let source = CONFIG;
+    // No project policy: use the user's own, if they have one, before falling back to asking about everything.
+    if (!mtime && stampOf(USER_CONFIG)) { file = USER_CONFIG; mtime = stampOf(file); source = USER_SOURCE; }
     const judgeMtime = stampOf(JUDGE_FILE);
     const modelsMtime = stampOf(MODELS_FILE);
     if (!cache || cache.file !== file || cache.mtime !== mtime || cache.judgeMtime !== judgeMtime || cache.modelsMtime !== modelsMtime) {
@@ -542,13 +548,13 @@ export default function (pi: ExtensionAPI) {
       let config: Config;
       if (!mtime) {
         config = { ...FALLBACK, source: "built-in fallback" };
-        problems.push(`${CONFIG} not found, so the guard asks before every change`);
+        problems.push(`${CONFIG} not found and no ${USER_SOURCE}, so the guard asks before every change`);
       } else {
         try {
-          config = { ...validate(parseJsonc(readFileSync(file, "utf8")), problems), source: CONFIG };
+          config = { ...validate(parseJsonc(readFileSync(file, "utf8")), problems), source };
         } catch (err: any) {
           config = { ...FALLBACK, source: "built-in fallback" };
-          problems.unshift(`${CONFIG} has a mistake (${err.message}), so the guard asks before every change until it's fixed`);
+          problems.unshift(`${source} has a mistake (${err.message}), so the guard asks before every change until it's fixed`);
         }
       }
       const link = readJudgeFile();
@@ -563,7 +569,7 @@ export default function (pi: ExtensionAPI) {
       cache.told = true;
       ctx.ui.notify("guard: " + cache.problems.join("\n  "), "warning");
     }
-    return dialOverride && cache.config.source === CONFIG ? { config: { ...cache.config, dial: dialOverride }, problems: cache.problems } : cache;
+    return dialOverride && cache.config.source !== "built-in fallback" ? { config: { ...cache.config, dial: dialOverride }, problems: cache.problems } : cache;
   }
 
   // Which rule or setting decides this tool call.
@@ -906,10 +912,10 @@ export default function (pi: ExtensionAPI) {
 
   /** The rule that decided, as written in guard.jsonc (comments and line number included), for the approval card. */
   function ruleBlock(config: Config, r: Rule, cwd: string): CodeBlock {
-    if (r.n > 0 && config.source === CONFIG) {
+    if (r.n > 0 && (config.source === CONFIG || config.source === USER_SOURCE)) {
       try {
-        const found = arrayElementSource(readFileSync(path.join(cwd, CONFIG), "utf8"), "rules", r.n - 1);
-        if (found) return { label: `rule ${r.n} · ${CONFIG}:${found.line}`, text: found.text };
+        const found = arrayElementSource(readFileSync(config.source === CONFIG ? path.join(cwd, CONFIG) : USER_CONFIG, "utf8"), "rules", r.n - 1);
+        if (found) return { label: `rule ${r.n} · ${config.source}:${found.line}`, text: found.text };
       } catch { /* unreadable now: show the rule as the guard loaded it */ }
     }
     const { pattern, command, exact, file, tool, mode, why } = r;
@@ -1067,7 +1073,7 @@ export default function (pi: ExtensionAPI) {
   // so it applies wherever that step turns up again. Returns like promptPattern.
   async function saveRuleFromPrompt(ctx: any, d: Decision, command: string, mode: "allow" | "never", explain?: ExplainButton): Promise<SaveResult> {
     const file = path.join(ctx.cwd, CONFIG);
-    if (mtimeOf(file) < 0) { ctx.ui.notify(`guard: ${CONFIG} not found, so nothing was saved.`, "warning"); return "back"; }
+    if (mtimeOf(file) < 0) { ctx.ui.notify(`guard: this folder has no ${CONFIG}, so nothing was saved. Saving here would create one that replaces your ${USER_SOURCE}; answer "Yes, for the rest of this session", or add the rule to that file (it needs RUN).`, "warning"); return "back"; }
     const risky = (d.steps ?? []).filter((s) => s.mode !== "allow");
     const targets: Array<{ text: string; rule?: Rule }> = risky.length ? risky : [{ text: command, rule: d.rule }];
     const offers = new Map<string, { command: string; exact: boolean; what: string }>();

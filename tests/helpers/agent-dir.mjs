@@ -12,4 +12,5 @@ const put = (name, value) => value ? writeFileSync(file(name), JSON.stringify(va
 export const auditFile = file('guard-audit.jsonl');
 export const setJudge = link => put('guard-judge.json', link);
 export const setModels = settings => put('guard-models.json', settings);
-export const resetAgentDir = () => { setJudge(undefined); setModels(undefined); rmSync(auditFile, {force: true}); };
+export const setUserPolicy = policy => put('guard.jsonc', policy);
+export const resetAgentDir = () => { setJudge(undefined); setModels(undefined); setUserPolicy(undefined); rmSync(auditFile, {force: true}); };
