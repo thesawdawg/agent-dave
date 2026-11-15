@@ -109,3 +109,25 @@ test('a long command never hides its highlighted lines', () => {
   assert.ok(lines.some(l => /… \d+ lines …/.test(l)), 'and the lines left out are counted');
   assert.ok(lines.length < 40);
 });
+
+test('a report card draws headed sections of badged rows, in colour, within the width, and reads as plain text too', () => {
+  const report = {
+    title: 'guard · ON', tone: 'info', lead: 'Rules from .pi/guard.jsonc',
+    sections: [{heading: 'Your rules (2)', rows: [
+      {badge: 'ALLOW', tone: 'good', label: '3', text: 'tool: dave_task', sub: 'maintain local task records'},
+      {badge: 'NEVER', tone: 'bad', label: '12', text: 'file (any): .env ' + 'x'.repeat(120)},
+    ]}, {heading: 'Settings', rows: [{label: 'dial', text: 'ask-before-anything-leaves'}]}],
+    note: 'Try /guard test git push',
+  };
+  for (const width of [100, 60, 32]) {
+    const lines = renderCard(report, -1, width, theme, plainMeasure).map(plain);
+    for (const line of lines) assert.ok([...line].length <= width, `${width}: "${line}"`);
+    assert.ok(lines.some(l => /Your rules \(2\) ─+/.test(l)), 'heading with its rule');
+    assert.ok(lines.some(l => /✔ ALLOW\s+3\s+tool: dave_task/.test(l)) || width < 40, 'badge, label and text on one line');
+    assert.ok(lines.some(l => /maintain local task records/.test(l)) || width < 40, 'the quieter line');
+  }
+  const coloured = renderCard(report, -1, 80, theme, plainMeasure);
+  assert.ok(coloured.some(l => l.includes('\x1b[1m\x1b[32m✔ ALLOW')), 'allow is bold green');
+  assert.ok(coloured.some(l => l.includes('\x1b[1m\x1b[31m✖ NEVER')), 'never is bold red');
+  assert.match(plainPrompt(report), /Your rules \(2\):\n  \[ALLOW\] 3  tool: dave_task\n      maintain local task records/);
+});

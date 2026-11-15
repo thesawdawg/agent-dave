@@ -9,7 +9,7 @@ import { lazyMeasure, plainPrompt, renderCard, type CardTone, type QuestionCard 
 /** What a transcript card holds: a question card with nothing to choose. The tone defaults to "never". */
 export type BlockedCard = Omit<QuestionCard, "tone" | "options" | "escHint"> & { tone?: CardTone };
 /** The subset of pi's extension context that showing a card needs. */
-interface BlockedContext { hasUI?: boolean; mode?: string; ui: { notify(message: string, level: "warning"): void } }
+interface BlockedContext { hasUI?: boolean; mode?: string; ui: { notify(message: string, level: "info" | "warning"): void } }
 
 const asCard = (card: BlockedCard): QuestionCard => ({ ...card, tone: card.tone ?? "never" });
 
@@ -26,6 +26,6 @@ export function blockedCards(pi: Pick<ExtensionAPI, "appendEntry" | "registerEnt
   });
   return (ctx: BlockedContext, card: BlockedCard): void => {
     pi.appendEntry(customType, card);
-    if (ctx.hasUI && ctx.mode !== "tui") ctx.ui.notify(plainPrompt(asCard(card)), "warning");
+    if (ctx.hasUI && ctx.mode !== "tui") ctx.ui.notify(plainPrompt(asCard(card)), asCard(card).tone === "info" ? "info" : "warning");
   };
 }

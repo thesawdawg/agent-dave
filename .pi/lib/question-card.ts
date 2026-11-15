@@ -30,6 +30,25 @@ export interface CodeBlock {
   prose?: boolean;
 }
 
+/** How a badge is coloured: good (green), warn (amber), bad (red), info (accent), muted (grey). Each also has its own glyph and word, so colour is never the only signal. */
+export type BadgeTone = "good" | "warn" | "bad" | "info" | "muted";
+
+/** One line of a section: an optional coloured badge ("ALLOW"), an optional label, the text, and an optional quieter line under it. */
+export interface CardRow {
+  badge?: string;
+  tone?: BadgeTone;
+  label?: string;
+  text: string;
+  /** A second, muted line under the text (a reason, a hint). */
+  sub?: string;
+}
+
+/** A headed group of rows, for a card that is a report (a status) rather than a question. */
+export interface CardSection {
+  heading: string;
+  rows: ReadonlyArray<CardRow>;
+}
+
 export interface CardOption {
   label: string;
   kind?: OptionKind;
@@ -44,6 +63,8 @@ export interface QuestionCard {
   blocks?: ReadonlyArray<CodeBlock>;
   /** Label/value rows under the code boxes, e.g. ["why", "rule 3 in guard.jsonc"]. */
   details?: ReadonlyArray<readonly [string, string]>;
+  /** Headed groups of badged rows, between the details and the note. */
+  sections?: ReadonlyArray<CardSection>;
   /** An extra paragraph between the details and the options. */
   note?: string;
   /** The choices. Leave out for a read-only card. */
@@ -107,6 +128,7 @@ function shown(card: QuestionCard): QuestionCard {
     ...card, title: v(card.title), lead: v(card.lead), note: card.note && v(card.note), escHint: card.escHint && v(card.escHint),
     blocks: card.blocks?.map(b => ({ ...b, label: v(b.label), text: v(b.text) })),
     details: card.details?.map(([label, value]) => [v(label), v(value)] as const),
+    sections: card.sections?.map(sec => ({ heading: v(sec.heading), rows: sec.rows.map(r => ({ ...r, badge: r.badge && v(r.badge), label: r.label && v(r.label), text: v(r.text), sub: r.sub && v(r.sub) })) })),
     options: card.options?.map(o => ({ ...o, label: v(o.label) })),
   };
 }
@@ -115,6 +137,12 @@ const MAX_WIDTH = 96;
 const MAX_CODE_LINES = 12;
 const TONE: Record<CardTone, CardColor> = { ask: "warning", danger: "error", never: "error", info: "accent" };
 const GLYPH: Record<CardTone, string> = { ask: "◆", danger: "▲", never: "✖", info: "●" };
+const BADGE: Record<BadgeTone, readonly [glyph: string, color: CardColor]> = {
+  good: ["✔", "success"], warn: ["▲", "warning"], bad: ["✖", "error"], info: ["●", "accent"], muted: ["·", "muted"],
+};
+/** The widest a badge or a label column may grow before the text beside it is squeezed. */
+const MAX_BADGE = 10;
+const MAX_LABEL = 22;
 const ICON: Record<OptionKind, readonly [string, CardColor]> = {
   yes: ["✔", "success"], no: ["✖", "error"], always: ["★", "warning"], more: ["⋯", "muted"], explain: ["?", "accent"],
 };
@@ -201,6 +229,27 @@ export function renderCard(card: QuestionCard, selected: number, width: number, 
     const pad = Math.max(...card.details.map(([label]) => measure.width(label))) + 2;
     for (const [label, value] of card.details) {
       lines.push(...hanging(value, inner - pad, [[label.padEnd(pad), muted]], [[" ".repeat(pad)]], muted));
+    }
+  }
+
+  for (const section of card.sections ?? []) {
+    lines.push(blank());
+    const head = measure.wrap(section.heading, inner - 4)[0] ?? "";
+    lines.push(row([head, s => theme.bold(theme.fg("accent", s))], [" " + "─".repeat(Math.max(0, inner - measure.width(head) - 1)), muted]));
+    const badges = section.rows.map(r => (r.badge ? measure.width(`${BADGE[r.tone ?? "muted"][0]} ${r.badge}`) : 0));
+    const badgeW = Math.min(MAX_BADGE, Math.max(0, ...badges));
+    const labelW = Math.min(MAX_LABEL, Math.max(0, ...section.rows.map(r => (r.label ? measure.width(r.label) : 0))));
+    const lead = badgeW ? badgeW + 1 : 0;
+    const gutter = lead + (labelW ? labelW + 1 : 0);
+    const room = Math.max(10, inner - gutter);
+    for (const r of section.rows) {
+      const [glyph, color] = BADGE[r.tone ?? "muted"];
+      const badgeText = r.badge ? `${glyph} ${r.badge}` : "";
+      const first: Seg[] = [];
+      if (badgeW) first.push([badgeText + " ".repeat(Math.max(0, badgeW - measure.width(badgeText)) + 1), s => (r.badge ? theme.bold(theme.fg(color, s)) : s)]);
+      if (labelW) first.push([(r.label ?? "") + " ".repeat(Math.max(0, labelW - measure.width(r.label ?? "")) + 1), muted]);
+      lines.push(...hanging(r.text, room, first, [[" ".repeat(gutter)]]));
+      if (r.sub) lines.push(...hanging(r.sub, room, [[" ".repeat(gutter)]], [[" ".repeat(gutter)]], muted));
     }
   }
 
@@ -296,6 +345,10 @@ export function plainPrompt(card: QuestionCard): string {
   const parts = [`${card.title}\n\n${card.lead}`];
   for (const block of card.blocks ?? []) parts.push(plainBlock(block));
   if (card.details?.length) parts.push(card.details.map(([label, value]) => (label ? `  ${label}: ${value}` : `    ${value}`)).join("\n"));
+  for (const section of card.sections ?? []) {
+    const rows = section.rows.map(r => [`  ${r.badge ? `[${r.badge}] ` : ""}${r.label ? `${r.label}  ` : ""}${r.text}`, ...(r.sub ? [`      ${r.sub}`] : [])].join("\n"));
+    parts.push([`${section.heading}:`, ...rows].join("\n"));
+  }
   if (card.note) parts.push(card.note);
   if (card.escHint) parts.push(`Esc: ${card.escHint}.`);
   return parts.join("\n\n");

@@ -3,6 +3,8 @@
  * against the rules (a reviewer may not be the session's own model; riskier settings need an explicit word), and say what
  * to do next. It decides and words things; guard.ts saves the file and writes the audit line.
  */
+import type { BlockedCard } from "./blocked-card.ts";
+import type { CardRow } from "./question-card.ts";
 import { endpointCount, endpointOf, pickChecker, riskOf, WHEEL, type Confirm, type ModelRef, type ModelSettings, type Risk } from "./guard-models.ts";
 
 export type ModelsView = {
@@ -18,7 +20,7 @@ export type ModelsView = {
   file: string;
   auditFile: string;
 };
-export type ModelsResult = { text: string; warn?: boolean; next?: ModelSettings; changed?: { what: string; from: string; to: string; level: number } };
+export type ModelsResult = { card: BlockedCard; next?: ModelSettings; changed?: { what: string; from: string; to: string; level: number } };
 
 const LABELS = ["none", "notice", "caution", "warning", "danger"];
 const KEYS = ["modelCheck", "judge", "first", "audit", "explainer"] as const;
@@ -65,62 +67,80 @@ export function reviewerHint(view: ModelsView, dial: string = view.dial): string
   ].join("\n");
 }
 
+const toneOf = (level: number): BlockedCard["tone"] => (level >= 3 ? "danger" : level >= 1 ? "ask" : "info");
+const note = (title: string, lead: string, tone: BlockedCard["tone"], rows: CardRow[] = [], foot?: string): BlockedCard =>
+  ({ title, tone, lead, sections: rows.length ? [{ heading: "Details", rows }] : undefined, note: foot });
+/** The words of a risk, as rows: its level and what each part of it gives away. */
+const riskRows = (risk: Risk): CardRow[] => (risk.level ? [{ badge: `LEVEL ${risk.level}`, tone: risk.level >= 3 ? "bad" : "warn", text: LABELS[risk.level], sub: risk.notes.join(" ") }] : []);
+
 function show(view: ModelsView): ModelsResult {
   const { settings: s } = view;
   const picked = pickChecker(s.modelCheck, view.working, view.find);
   const risk = riskFor(view, s);
-  const status = s.modelCheck === "off" ? "off: no model reviews calls" : picked.problem ? `NOT USED: ${picked.problem}` : `${picked.independence === "different-endpoint" ? "on another address" : "on the same server as this session"} (${endpointOf(picked.checker!)})`;
-  const lines = [
-    `guard models · per user, in ${view.file}`,
-    `  modelCheck: ${s.modelCheck} · ${status}`,
-    `  judge: ${s.judge}${view.judgeConnected ? "" : " (none connected: /guard judge setup)"} · first asked: ${s.first} · every checker must allow; the stricter answer wins`,
-    `  audit: ${s.audit ? `on, in ${view.auditFile}` : "off"} · explainer: ${s.explainer ?? "this session's model"}`,
-    `  this session runs ${view.working ? `${view.working.provider}/${view.working.id} (${endpointOf(view.working)})` : "no known model"} on dial ${view.dial}; ${endpointCount(view.available)} model address(es) connected`,
-    risk.level ? `  ${describeRisk(risk)}` : "",
-    reviewerHint(view),
-    `Change one: ${USAGE}`,
-  ];
-  return { text: lines.filter(Boolean).join("\n"), warn: risk.level >= 3 };
+  const hint = reviewerHint(view);
+  const reviewer: CardRow = s.modelCheck === "off"
+    ? { badge: "OFF", tone: "muted", text: "no model reviews calls", sub: "/guard models modelCheck <provider/model> chooses one" }
+    : picked.problem
+      ? { badge: "NOT USED", tone: "bad", text: s.modelCheck, sub: picked.problem }
+      : { badge: "ON", tone: "good", text: s.modelCheck, sub: `${picked.independence === "different-endpoint" ? "on another address" : "on the same server as this session"} (${endpointOf(picked.checker!)})` };
+  const card: BlockedCard = {
+    title: "guard · models", tone: toneOf(risk.level),
+    lead: `Which models look at your calls. Per user, in ${view.file}. Every checker that is on must allow; the stricter answer wins.`,
+    sections: [
+      { heading: "Reviewer model (trust-the-model and dave-take-the-wheel dials only)", rows: [reviewer, ...(hint ? [{ badge: "NOTE", tone: "info" as const, text: hint }] : [])] },
+      { heading: "Judge and order", rows: [
+        view.judgeConnected && s.judge !== "off"
+          ? { badge: "ON", tone: "good", label: "judge", text: s.judge, sub: "off · check-rules-only (where a rule says check) · on (also a second opinion)" }
+          : { badge: "OFF", tone: "muted", label: "judge", text: view.judgeConnected ? "off" : `${s.judge}, but none is connected`, sub: view.judgeConnected ? "/guard models judge check-rules-only turns it back on" : "/guard judge setup connects one" },
+        { badge: "SET", tone: "muted", label: "first", text: `${s.first} is asked first`, sub: "the second is skipped once the first refuses" },
+        { badge: s.audit ? "ON" : "OFF", tone: s.audit ? "good" : "muted", label: "audit", text: s.audit ? `on, in ${view.auditFile}` : "off", sub: "/guard audit shows the last entries" },
+        { badge: "SET", tone: "muted", label: "explainer", text: s.explainer ?? "this session's model", sub: "the Explain button" },
+      ] },
+      { heading: "This session", rows: [{ badge: "NOW", tone: "info", text: view.working ? `${view.working.provider}/${view.working.id} (${endpointOf(view.working)})` : "no known model", sub: `dial ${view.dial} · ${endpointCount(view.available)} model address(es) connected` }, ...riskRows(risk)] },
+    ],
+    note: `Change one: ${USAGE}`,
+  };
+  return { card };
 }
 
 /** Run `/guard models <words>`. */
 export function modelsCommand(words: string[], view: ModelsView): ModelsResult {
   const [key, value, word] = words;
+  const refuse = (lead: string, rows: CardRow[] = [], foot?: string): ModelsResult => ({ card: note("guard · models", lead, "ask", rows, foot) });
   if (!key) return show(view);
-  if (!(KEYS as readonly string[]).includes(key)) return { text: `guard: "${key}" isn't a model setting.\n${USAGE}`, warn: true };
+  if (!(KEYS as readonly string[]).includes(key)) return refuse(`"${key}" isn't a model setting.`, [], USAGE);
   if (value === undefined) {
-    if (key === "modelCheck") return { text: `${reviewerHint({ ...view, dial: "trust-the-model" }) || "A reviewer model is set."}\n(Showing options for the trust-the-model dial.)` };
-    return { text: `guard: ${key} needs a value.\n${USAGE}`, warn: true };
+    if (key === "modelCheck") return { card: note("guard · models", "Choosing a reviewer model.", "info", [{ badge: "NOTE", tone: "info", text: reviewerHint({ ...view, dial: "trust-the-model" }) || "A reviewer model is set." }], "Showing options for the trust-the-model dial.") };
+    return refuse(`${key} needs a value.`, [], USAGE);
   }
   const next: ModelSettings = { ...view.settings };
   const from = String(view.settings[key as keyof ModelSettings] ?? "unset");
   if (key === "modelCheck") {
     if (value !== "off") {
       const picked = pickChecker(value, view.working, view.find);
-      if (picked.problem) return { text: `guard: refused. ${picked.problem}.`, warn: true };
+      if (picked.problem) return { card: note("guard · models", "Refused.", "never", [{ badge: "NEVER", tone: "bad", text: picked.problem }]) };
     }
     next.modelCheck = value;
   } else if (key === "judge") {
-    if (value !== "off" && value !== "check-rules-only" && value !== "on") return { text: `guard: judge should be off, check-rules-only or on.`, warn: true };
+    if (value !== "off" && value !== "check-rules-only" && value !== "on") return refuse("judge should be off, check-rules-only or on.");
     next.judge = value;
   } else if (key === "first") {
-    if (value !== "model" && value !== "judge") return { text: `guard: first should be "model" or "judge".`, warn: true };
+    if (value !== "model" && value !== "judge") return refuse(`first should be "model" or "judge".`);
     next.first = value;
   } else if (key === "audit") {
-    if (value !== "on" && value !== "off") return { text: `guard: audit should be on or off.`, warn: true };
+    if (value !== "on" && value !== "off") return refuse("audit should be on or off.");
     next.audit = value === "on";
   } else if (value === "off") delete next.explainer;
   else if (/^[^/\s]+\/\S+$/.test(value)) next.explainer = value;
-  else return { text: `guard: explainer should look like provider/model, or off.`, warn: true };
+  else return refuse("explainer should look like provider/model, or off.");
 
   const before = riskFor(view, view.settings);
   const after = riskFor(view, next);
   const needed = confirmNeeded(before, after);
   if (!accepted(needed, word)) {
     const say = needed === "RUN" ? "RUN" : "yes";
-    return { text: `guard: not changed yet. This is ${describeRisk(after)}\nTo accept it, repeat with ${say}: /guard models ${key} ${value} ${say}`, warn: true };
+    return { card: note("guard · models", "Not changed yet: this makes the setup riskier.", toneOf(after.level), riskRows(after), `To accept it, repeat with ${say}: /guard models ${key} ${value} ${say}`) };
   }
   const to = key === "audit" ? String(next.audit ? "on" : "off") : String(next[key as keyof ModelSettings] ?? "unset");
-  const lines = [`guard: ${key} is now ${to} (saved in ${view.file}).`, describeRisk(after)];
-  return { text: lines.filter(Boolean).join("\n"), warn: after.level >= 3, next, changed: { what: key, from, to, level: after.level } };
+  return { card: note("guard · models", `${key} is now ${to}.`, toneOf(after.level), [...riskRows(after), { badge: "SAVED", tone: "good", text: view.file }]), next, changed: { what: key, from, to, level: after.level } };
 }

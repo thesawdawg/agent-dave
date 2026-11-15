@@ -14,13 +14,14 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { patternMatches, recommendPatterns, simpleWords, validPattern, type GuardPattern } from "../lib/guard-pattern.ts";
-import { askCard, hiddenCount, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
+import { askCard, hiddenCount, plainPrompt, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
 import { allowable, baseWord, commandRuleHits, globRe, readOnlyStep, shellSteps, squash, stepRuleHits, withoutComments, type Span, type Step } from "../lib/guard-command.ts";
 import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
 import { CHECK_TIMEOUT_MS, checkCall } from "../lib/model-check.ts";
 import { AUDIT_FILE_NAME, appendAudit, auditText } from "../lib/guard-audit.ts";
+import { auditCard, dialCard, judgeCard, noticeCard, statusCard, testCard } from "../lib/guard-cards.ts";
 import { accepted, confirmNeeded, describeRisk, modelsCommand, reviewerHint, riskFor, type ModelsView } from "../lib/guard-models-command.ts";
 import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, type Checker, type ModelSettings } from "../lib/guard-models.ts";
 import type { TSchema } from "typebox";
@@ -515,6 +516,11 @@ function setOtherCommands(file: string, value: Mode | undefined) {
 export default function (pi: ExtensionAPI) {
   // Every automatic block leaves a read-only card in the transcript, so the user sees it too.
   const appendCard = blockedCards(pi, "guard-blocked");
+  /** Show a card for a /guard command: in the transcript when there is a terminal UI, else as a plain-text notice. */
+  const show = (ctx: any, card: Parameters<typeof appendCard>[1]) => {
+    if (ctx.hasUI) appendCard(ctx, card);
+    else ctx.ui.notify(plainPrompt({ ...card, tone: card.tone ?? "never" }), card.tone === "info" ? "info" : "warning");
+  };
   // A spinner above the editor while the guard waits on a model, so a pause never looks like a hang.
   const activity = activityBoard("guard-activity");
   /** A command, shortened for a one-line spinner label. */
@@ -1348,7 +1354,7 @@ export default function (pi: ExtensionAPI) {
       const { config } = load(ctx.cwd);
       if (config.otherCommands === "check" && mtimeOf(file) >= 0) setOtherCommands(file, undefined);
       verdicts.clear();
-      return say(`Judge disconnected: removed ${JUDGE_FILE}. Commands no rule matches go back to the dial.`);
+      return show(ctx, noticeCard("guard · judge", "Judge disconnected.", "info", [{ badge: "OFF", tone: "muted", text: `Removed ${JUDGE_FILE}`, sub: "Commands no rule matches go back to the dial." }]));
     }
 
     if (action === "setup") {
@@ -1394,26 +1400,24 @@ export default function (pi: ExtensionAPI) {
         const yes = await ctx.ui.select("Send shell commands that no rule matches to the judge?", ["Yes, check them", "Not now (use mode \"check\" in rules yourself)"]);
         if (yes?.startsWith("Yes")) { setOtherCommands(file, "check"); routed = true; }
       }
-      return say([
-        `Judge connected: ${model} at ${url}${apiKey ? (apiKey.startsWith("$") ? ` (key from ${apiKey})` : " (with key)") : ""}`,
-        `  ${result}`,
-        ctxWarning ? `  ${ctxWarning}` : "",
-        `  saved to ${JUDGE_FILE}, outside this repo; DAVE's own model connection is unchanged`,
-        routed ? `  commands no rule matches now go to the judge ("otherCommands": "check")` : `  the judge decides only where a rule says "mode": "check"`,
-        `Try: /guard test python3 -c "import os; os.remove('notes.md')"`,
-      ].filter(Boolean).join("\n"));
+      return show(ctx, noticeCard("guard · judge", `Judge connected: ${model} at ${url}${apiKey ? (apiKey.startsWith("$") ? ` (key from ${apiKey})` : " (with key)") : ""}`, result.startsWith("✗") ? "ask" : "info", [
+        { badge: result.startsWith("✗") ? "FAIL" : "OK", tone: result.startsWith("✗") ? "bad" : "good", label: "check", text: result.slice(2) },
+        ...(ctxWarning ? [{ badge: "NOTE", tone: "warn" as const, text: ctxWarning }] : []),
+        { badge: "SAVED", tone: "good", text: `${JUDGE_FILE}, outside this repo`, sub: "DAVE's own model connection is unchanged" },
+        { badge: routed ? "ON" : "OFF", tone: routed ? "good" as const : "muted" as const, text: routed ? `commands no rule matches now go to the judge ("otherCommands": "check")` : `the judge decides only where a rule says "mode": "check"` },
+      ], `Try: /guard test python3 -c "import os; os.remove('notes.md')"`));
     }
 
     // /guard judge: status and a live check
     const { config } = load(ctx.cwd);
-    if (!config.judge) return say("No judge connected. /guard judge setup connects a decision model (an Ollama address, an optional key, and a model).");
+    if (!config.judge) return show(ctx, judgeCard({ connected: false }));
     say(`Checking ${config.judge.model} at ${config.judge.url} …`);
-    say([
-      `judge: ${config.judge.model} at ${config.judge.url}${config.judge.apiKey ? " (with key)" : ""}, from ${config.judge.from}`,
-      `  ${await probe(config.judge)}`,
-      `  otherCommands: ${config.otherCommands ?? "not set (the dial decides)"} · allow only at ${Math.round(config.judge.allowAt * 100)}%+ · if unreachable: ${config.judge.ifUnavailable} · strictest verdict: ${config.judge.maxVerdict}`,
-      `/guard judge setup changes it · /guard judge off disconnects it`,
-    ].join("\n"));
+    const result = await probe(config.judge);
+    return show(ctx, judgeCard({
+      connected: true, model: config.judge.model, url: config.judge.url, withKey: !!config.judge.apiKey, from: config.judge.from,
+      answered: result.slice(2), failed: result.startsWith("✗"),
+      settings: `otherCommands: ${config.otherCommands ?? "not set (the dial decides)"} · allow only at ${Math.round(config.judge.allowAt * 100)}%+ · if unreachable: ${config.judge.ifUnavailable} · strictest verdict: ${config.judge.maxVerdict}`,
+    }));
   }
 
   pi.registerCommand("guard", {
@@ -1444,29 +1448,34 @@ export default function (pi: ExtensionAPI) {
       }
       if (sub === "dial") {
         const want = restWords[0];
-        const list = DIALS.map((x) => `  ${x === config.dial ? "▸" : " "} ${x}: ${DIAL_HELP[x as Dial]}`).join("\n");
-        if (!want) return say(`guard: dial is ${config.dial}${dialOverride ? " (this session only)" : ""}. /guard dial <setting> [save]:\n${list}`);
-        if (!DIALS.includes(want)) return say(`guard: "${want}" isn't a dial setting:\n${list}`, "warning");
+        if (!want) return show(ctx, dialCard(config.dial, DIALS.map((x) => ({ name: x, help: DIAL_HELP[x as Dial] })), !!dialOverride));
+        if (!DIALS.includes(want)) return show(ctx, noticeCard("guard · dial", `"${want}" isn't a dial setting.`, "ask", [], `Choose one of: ${DIALS.join(", ")}`));
         const view = modelsView(config, ctx);
         const after = riskFor(view, config.models, want);
         let needed = confirmNeeded(riskFor(view, config.models), after);
         if (want === WHEEL && (needed === "none" || needed === "enter")) needed = "yes";
         const word = restWords.find((w) => w === "yes" || w === "RUN");
+        const hint = reviewerHint(view, want);
+        const riskRows = [
+          ...(want === WHEEL ? [{ badge: "RISK", tone: "bad" as const, text: WHEEL_WARNING }] : []),
+          ...(after.level ? [{ badge: `LEVEL ${after.level}`, tone: (after.level >= 3 ? "bad" : "warn") as "bad" | "warn", text: after.notes.join(" ") }] : []),
+          ...(hint ? [{ badge: "NOTE", tone: "info" as const, text: hint }] : []),
+        ];
         if (!accepted(needed, word)) {
           const say2 = needed === "RUN" ? "RUN" : "yes";
-          return say(`guard: ${[want === WHEEL ? WHEEL_WARNING : "", describeRisk(after), reviewerHint(view, want)].filter(Boolean).join("\n")}\nTo turn it on anyway, add "${say2}": /guard dial ${want} ${say2} [save]`, "warning");
+          return show(ctx, noticeCard("guard · dial", `Not changed: ${want} needs your OK first.`, needed === "RUN" ? "danger" : "ask", riskRows, `To turn it on anyway, add "${say2}": /guard dial ${want} ${say2} [save]`));
         }
-        const hint = reviewerHint(view, want);
         const saving = restWords.includes("save");
         record(config, ctx, { event: "setting", what: "dial", from: config.dial, to: want, scope: saving ? "saved" : "session", level: after.level });
+        const tone = want === WHEEL ? "danger" : "info";
         if (saving) {
-          try { setDial(path.join(ctx.cwd, CONFIG), want as Dial); dialOverride = undefined; cache = undefined; verdicts.clear(); showDial(ctx); return say(`guard: dial is now ${want} (saved in ${CONFIG}).${hint ? `\n${hint}` : ""}`, want === WHEEL ? "warning" : "info"); }
+          try { setDial(path.join(ctx.cwd, CONFIG), want as Dial); dialOverride = undefined; cache = undefined; verdicts.clear(); showDial(ctx); return show(ctx, noticeCard("guard · dial", `Dial is now ${want} (saved in ${CONFIG}).`, tone, riskRows)); }
           catch (err) { return say(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}).`, "warning"); }
         }
         dialOverride = want as Dial;
         verdicts.clear();
         showDial(ctx);
-        return say(`guard: dial is now ${want} for this session. Add "save" to keep it in ${CONFIG}.${want === WHEEL ? `\n${WHEEL_WARNING}` : ""}${hint ? `\n${hint}` : ""}`, want === WHEEL ? "warning" : "info");
+        return show(ctx, noticeCard("guard · dial", `Dial is now ${want} for this session.`, tone, riskRows, `Add "save" to keep it in ${CONFIG}.`));
       }
       if (sub === "models") {
         const result = modelsCommand(restWords, modelsView(config, ctx));
@@ -1478,36 +1487,37 @@ export default function (pi: ExtensionAPI) {
             if (config.models.audit || result.next.audit) appendAudit(AUDIT_FILE, { event: "setting", ...result.changed, scope: "saved" });
           } catch (err) { return say(`guard: couldn't save ${MODELS_FILE} (${err instanceof Error ? err.message : String(err)}); nothing changed.`, "warning"); }
         }
-        return say(result.text, result.warn ? "warning" : "info");
+        return show(ctx, result.card);
       }
       if (sub === "audit") {
         const n = Math.min(50, Math.max(1, Number(restWords[0]) || 10));
-        let rows: string[];
-        try { rows = readFileSync(AUDIT_FILE, "utf8").trim().split("\n").slice(-n); } catch { return say(`guard: no audit log yet (${AUDIT_FILE}). ${config.models.audit ? "It starts with the first model or judge decision." : "Auditing is off: /guard models audit on."}`); }
-        const show = rows.map((line) => {
+        let raw: string[];
+        try { raw = readFileSync(AUDIT_FILE, "utf8").trim().split("\n").slice(-n); }
+        catch { return show(ctx, noticeCard("guard · audit", "No audit log yet.", "info", [{ ...(config.models.audit ? { badge: "ON", tone: "good" as const } : { badge: "OFF", tone: "muted" as const }), text: config.models.audit ? "It starts with the first model or judge decision." : "Auditing is off: /guard models audit on." }], AUDIT_FILE)); }
+        const rows = raw.map((line) => {
           try {
             const e = JSON.parse(line);
-            const when = String(e.ts ?? "").replace("T", " ").slice(0, 19);
-            if (e.event === "setting") return `${when}  setting ${e.what}: ${e.from} → ${e.to} (level ${e.level ?? 0}, ${e.scope ?? ""})`;
-            return `${when}  ${String(e.final).toUpperCase().padEnd(5)} ${e.tool}: ${e.text}  [${(e.checks ?? []).map((c: any) => `${c.by}:${c.verdict}`).join(" + ")}]`;
-          } catch { return line.slice(0, 120); }
+            const when = String(e.ts ?? "").replace("T", " ").slice(5, 16);
+            if (e.event === "setting") return { when, event: "setting", text: `${e.what}: ${e.from} → ${e.to}`, sub: `level ${e.level ?? 0} · ${e.scope ?? ""}` };
+            return { when, event: "decision", badge: String(e.final), text: `${e.tool}: ${e.text}`, sub: (e.checks ?? []).map((c: any) => `${c.by} said ${c.verdict}`).join(" · ") };
+          } catch { return { when: "", event: "decision", badge: "ask", text: line.slice(0, 120), sub: "unreadable line" }; }
         });
-        return say(`guard audit · last ${show.length} of ${AUDIT_FILE}\n${show.join("\n")}`);
+        return show(ctx, auditCard(AUDIT_FILE, rows));
       }
       if (sub === "clear-patterns") {
         sessionPatterns.length = 0;
-        return say("guard: session patterns cleared. Project patterns remain in .pi/guard.jsonc.");
+        return show(ctx, noticeCard("guard · patterns", "Session patterns cleared.", "info", [], "Project patterns remain in .pi/guard.jsonc."));
       }
       if (sub === "off") {
         on = false;
-        return say(`guard is OFF for this session: rules in ${config.source} and the judge are skipped. The last look for catastrophic commands still runs. /guard on turns it back on.`, "warning");
+        return show(ctx, noticeCard("guard · OFF", `Rules in ${config.source} and the judge are skipped for this session.`, "danger", [{ badge: "RUN", tone: "warn", text: "The last look for catastrophic commands still runs, and so does the built-in protection of secrets." }], "/guard on turns the rules back on."));
       }
       if (sub === "on") {
         on = true;
         allowed.clear();
         sessionPatterns.length = 0;
         verdicts.clear();
-        return say(`guard is ON. Rules from ${config.source} apply again; session approvals and judge answers were cleared.`);
+        return show(ctx, noticeCard("guard · ON", `Rules from ${config.source} apply again.`, "info", [], "Session approvals and judge answers were cleared."));
       }
       if (sub === "judge") return judgeCommand(restWords[0] || "", ctx);
       if ((sub === "test" || sub === "test-file" || sub === "test-read") && restWords.length) {
@@ -1515,39 +1525,36 @@ export default function (pi: ExtensionAPI) {
         const [toolName, input]: [string, Record<string, unknown>] = sub === "test" ? ["bash", { command: rest }] : [sub === "test-read" ? "read" : "write", { path: rest }];
         const label = sub === "test" ? rest : `${toolName} ${rest}`;
         const hits = protectedTouches(toolName, input, ctx.cwd);
-        const lastLine = (l?: string) => (l ? `\n  → then the LAST LOOK stops it: it could ${l}. It runs only if you type RUN.` : "");
         const secret = hits.find((h) => h.level === "secret");
-        if (secret) return say(`${label}\n  → NEVER: use ${secret.what} (${secret.text})\n  decided by built-in protection; guard.jsonc can't change it`);
+        if (secret) return show(ctx, testCard({ label, verdict: "never", why: `use ${secret.what} (${secret.text})`, source: "built-in protection; guard.jsonc can't change it", off: !on }));
         const guarded = hits.find((h) => h.level === "guard" && h.access === "write");
-        if (guarded) return say(`${label}\n  → RUN: change ${guarded.what} (${guarded.text})\n  decided by built-in protection: runs only if you type RUN; blocked when nobody is there` + lastLine(catastropheIn(toolName, input, ctx.cwd)));
+        if (guarded) return show(ctx, testCard({ label, verdict: "run", why: `change ${guarded.what} (${guarded.text})`, source: "built-in protection: runs only if you type RUN; blocked when nobody is there", lastLook: catastropheIn(toolName, input, ctx.cwd), off: !on }));
         let d = await resolve(config, decide(config, toolName, input, ctx.cwd), toolName, input, ctx.cwd, ctx);
         const sensitive = hits.find((h) => h.level === "sensitive" && h.access === "write");
         if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive.what} (${sensitive.text})`, source: "built-in protection: always asks" };
-        const mode = d.mode;
-        const last = catastropheIn(toolName, input, ctx.cwd);
-        const stepLines = d.steps && d.steps.length > 1 ? d.steps.map((st) => `\n    ${STEP_ICON[st.mode]} ${brief(st.text)} · ${stepVerdict(st)}`).join("") : "";
-        return say(`${label}\n  → ${mode.toUpperCase()}: ${d.why}\n  decided by ${d.source}${stepLines}` +
-          (last && mode !== "never" ? `\n  → then the LAST LOOK stops it: it could ${last}. It runs only if you type RUN.` : "") +
-          (on ? "" : `\n  ! guard is OFF, so only the last look applies right now. /guard on turns the rules back on.`));
+        return show(ctx, testCard({
+          label, verdict: d.mode, why: d.why, source: d.source, off: !on, lastLook: catastropheIn(toolName, input, ctx.cwd),
+          steps: d.steps && d.steps.length > 1 ? d.steps.map((st) => ({ mode: st.mode, text: brief(st.text), verdict: stepVerdict(st) })) : undefined,
+        }));
       }
-      const lines = [
-        `guard is ${on ? "ON" : "OFF"} · rules from ${config.source} · dial: ${config.dial}`,
-        ...config.rules.map((r) => `  ${String(r.n).padStart(2)}. ${r.mode.padEnd(6)} ${r.command ? (r.exact ? "exact command" : "command") : r.file ? `file (${r.access === "write" ? "changes only" : r.access})` : r.pattern ? "pattern" : "tool"}: ${(r.pattern ? [`${r.pattern.tool} ${r.pattern.glob}`] : (r.command || r.file || r.tool)!).join(", ")}  · ${r.why}`),
-        `  other commands: ${config.otherCommands ?? "the dial decides"} · changes outside this folder: ${config.outsideThisFolder} · reads outside this folder: ${config.readOutsideThisFolder} · installed skills (read, run): ${config.installedSkills} · read-only commands here: ${config.readOnlyCommands} · destructive MCP tools: ${config.destructiveTools} · nobody to ask: ${config.noOneToAsk}`,
-        `  built-in, always on (guard.jsonc can't change these):`,
-        `    never read or changed: ${PROTECTION_SUMMARY.secret.join(", ")}`,
-        `    changes need you to type RUN: ${PROTECTION_SUMMARY.guard.join(", ")}`,
-        `    changes always ask: ${PROTECTION_SUMMARY.sensitive.join(", ")}`,
-        config.judge
-          ? `  judge: ${config.judge.model} at ${config.judge.url}${config.judge.apiKey ? " (with key)" : ""}, from ${config.judge.from} · allow only at ${Math.round(config.judge.allowAt * 100)}%+ · if unreachable: ${config.judge.ifUnavailable} · strictest verdict: ${config.judge.maxVerdict}`
-          : `  judge: not connected. /guard judge setup connects one`,
-        `  models (per user, /guard models): reviewer ${config.models.modelCheck} · judge ${config.models.judge} · first ${config.models.first} · audit ${config.models.audit ? "on" : "off"}`,
-        ...(allowed.size ? [`  allowed this session: ${[...allowed].map((k) => { const [, tool, input] = JSON.parse(k) as [string, string, Record<string, unknown>]; return subject(tool, input).text; }).join(" · ")}`] : []),
-        ...sessionPatterns.filter(p => p.cwd === ctx.cwd).map(p => `  session ${p.rule.mode}: ${p.rule.pattern!.tool} ${p.rule.pattern!.glob}`),
-        ...problems.map((p) => `  ! ${p}`),
-        `Edit ${CONFIG} to change project patterns; /guard clear-patterns clears session patterns. Try: /guard test git push · /guard judge`,
-      ];
-      say(lines.join("\n"), problems.length ? "warning" : "info");
+      show(ctx, statusCard({
+        on, source: config.source, dial: config.dial, dialHelp: DIAL_HELP[config.dial], dialThisSessionOnly: !!dialOverride,
+        rules: config.rules.map((r) => ({
+          n: r.n, mode: r.mode,
+          kind: r.command ? (r.exact ? "exact command" : "command") : r.file ? `file (${r.access === "write" ? "changes only" : r.access})` : r.pattern ? "pattern" : "tool",
+          targets: (r.pattern ? [`${r.pattern.tool} ${r.pattern.glob}`] : (r.command || r.file || r.tool)!).join(", "), why: r.why,
+        })),
+        settings: [
+          ["other commands", config.otherCommands ?? "decided by the dial"], ["changes outside this folder", config.outsideThisFolder], ["reads outside this folder", config.readOutsideThisFolder],
+          ["installed skills (read, run)", config.installedSkills], ["read-only commands here", config.readOnlyCommands], ["destructive MCP tools", config.destructiveTools], ["when nobody can answer", config.noOneToAsk],
+        ],
+        builtin: PROTECTION_SUMMARY,
+        judge: config.judge && { model: config.judge.model, url: config.judge.url, withKey: !!config.judge.apiKey, from: config.judge.from, allowAt: config.judge.allowAt, ifUnavailable: config.judge.ifUnavailable, maxVerdict: config.judge.maxVerdict },
+        models: { modelCheck: config.models.modelCheck, judge: config.models.judge, first: config.models.first, audit: config.models.audit },
+        sessionAllowed: [...allowed].map((k) => { const [, tool, input] = JSON.parse(k) as [string, string, Record<string, unknown>]; return subject(tool, input).text; }),
+        sessionPatterns: sessionPatterns.filter((p) => p.cwd === ctx.cwd).map((p) => `${p.rule.mode}: ${p.rule.pattern!.tool} ${p.rule.pattern!.glob}`),
+        problems,
+      }));
     },
   });
 }
