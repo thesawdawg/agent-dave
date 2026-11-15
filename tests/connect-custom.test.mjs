@@ -62,3 +62,39 @@ test('connect.mjs --custom --current offers the saved endpoint as the defaults',
   const providers = JSON.parse(readFileSync(path.join(agent, 'models.json'), 'utf8')).providers;
   assert.equal(providers['home-lab'].apiKey, 'sekret', 'the saved key is kept');
 });
+
+test('connect.mjs keeps a saved connection: no questions on a re-run, refreshed when reachable, kept when not', async (t) => {
+  const server = createServer((req, res) => {
+    if (req.url !== '/v1/models') { res.statusCode = 404; return res.end(); }
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({data: [{id: 'new-model'}]}));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const agent = mkdtempSync(path.join(tmpdir(), 'dave-connect-'));
+  const file = path.join(agent, 'models.json');
+  const env = {...process.env, PI_CODING_AGENT_DIR: agent, DAVE_MODEL_URL: '', DAVE_MODEL_API_KEY: ''};
+  const model = (id) => ({id, name: id, reasoning: false, input: ['text'], contextWindow: 32768, maxTokens: 4096, cost: {input: 0, output: 0, cacheRead: 0, cacheWrite: 0}});
+
+  // Any provider that lists models counts, whatever it is called; nothing is asked and nothing is rewritten.
+  const mine = {providers: {ollama: {baseUrl: 'http://192.168.1.69:8080', api: 'openai-completions', apiKey: 'local', models: [model('qwen')]}}};
+  writeFileSync(file, JSON.stringify(mine));
+  const first = await run(process.execPath, ['scripts/connect.mjs'], {env});
+  assert.match(first.stdout, /Using your saved model connection: ollama \(1 model at http:\/\/192\.168\.1\.69:8080\)/);
+  assert.doesNotMatch(first.stdout, /Model endpoint address/);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), mine);
+
+  // Our own "endpoint" provider is refreshed from the endpoint when it answers...
+  const base = `http://127.0.0.1:${server.address().port}/v1`;
+  writeFileSync(file, JSON.stringify({providers: {endpoint: {name: 'Model endpoint', baseUrl: base, api: 'openai-completions', apiKey: 'k', models: [model('old-model')]}}}));
+  const refreshed = await run(process.execPath, ['scripts/connect.mjs'], {env});
+  assert.match(refreshed.stdout, /answered; 1 model listed/);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).providers.endpoint.models.map((m) => m.id), ['new-model']);
+
+  // ...and kept exactly as saved when it can't be reached.
+  const down = {providers: {endpoint: {name: 'Model endpoint', baseUrl: 'http://127.0.0.1:1/v1', api: 'openai-completions', apiKey: 'k', models: [model('old-model')]}}};
+  writeFileSync(file, JSON.stringify(down));
+  const offline = await run(process.execPath, ['scripts/connect.mjs'], {env});
+  assert.match(offline.stdout, /Couldn't reach http:\/\/127\.0\.0\.1:1\/v1 just now, so I kept what was saved/);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), down);
+});

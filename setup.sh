@@ -4,6 +4,7 @@
 #   ./setup.sh               install pi, Node.js and uv, connect to a model endpoint, then open VS Code
 #   ./setup.sh --forget-key  remove the saved model key (run it on shared machines afterward)
 #   ./setup.sh --integrations  configure GitHub, Redmine and worker limits
+#   ./setup.sh --reconfigure ask for the model endpoint again (a saved connection is otherwise kept)
 #   ./setup.sh --judge       connect the guard's judge, a separate decision model (advanced)
 #   ./setup.sh --forget-judge  remove the judge connection
 #
@@ -50,6 +51,10 @@ fi
 if [ "${1:-}" = "--integrations" ]; then
   node_ok || fail "Run ./setup.sh first; integration setup needs Node.js."
   exec node scripts/configure-dave.mjs
+fi
+if [ "${1:-}" = "--reconfigure" ]; then
+  node_ok || fail "Run ./setup.sh first; this needs Node.js."
+  exec node scripts/connect.mjs --reconfigure
 fi
 case "${1:-}" in --judge|--forget-judge)
   node_ok || fail "Run ./setup.sh first; the judge setup needs its Node.js."

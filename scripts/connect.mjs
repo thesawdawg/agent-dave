@@ -2,6 +2,8 @@
 // Connect pi to a model endpoint. setup.sh and setup.ps1 run this for you.
 //
 //   node scripts/connect.mjs               ask for the address and key, then write the models
+//                                          (a model connection already saved in models.json is kept, not asked for again)
+//   node scripts/connect.mjs --reconfigure ask again, even though a connection is saved
 //   node scripts/connect.mjs --forget-key  remove the saved model connection (shared machines)
 //   node scripts/connect.mjs --judge       connect the guard's judge: a separate decision model
 //   node scripts/connect.mjs --forget-judge  remove the saved judge connection
@@ -105,13 +107,13 @@ function candidates(raw) {
   return [`${url}/api`, `${url}/v1`, url];
 }
 
-async function listModels(raw, key, who = "The endpoint") {
+async function listModels(raw, key, who = "The endpoint", timeoutMs = 15000) {
   if (!/^https?:\/\//i.test(raw.trim())) return { problem: "address", message: "The address should start with http:// or https://" };
   let last = "";
   for (const base of candidates(raw)) {
     let res;
     try {
-      res = await fetch(`${base}/models`, { headers: { authorization: `Bearer ${key}`, accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+      res = await fetch(`${base}/models`, { headers: { authorization: `Bearer ${key}`, accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
       last = `couldn't reach ${base} (${err.cause?.code || err.name})`;
       continue;
@@ -379,7 +381,32 @@ async function forget() {
   ok(`Removed the model address and key from ${MODELS_FILE}`);
 }
 
+/**
+ * A re-run (an update, a second install) must not make you type the address and key again. Any provider in models.json that
+ * lists models counts as a connection. Our own "endpoint" provider is also refreshed from the endpoint, quietly: if it can't
+ * be reached right now (a laptop off the network, a server that is down) what was saved stays exactly as it is.
+ */
+async function reuseSaved() {
+  const config = await readJson(MODELS_FILE);
+  const saved = Object.entries(config.providers || {}).filter(([, p]) => Array.isArray(p?.models) && p.models.length);
+  if (!saved.length) return false;
+  ok(`Using your saved model connection: ${saved.map(([id, p]) => `${id} (${p.models.length} model${p.models.length === 1 ? "" : "s"}${p.baseUrl ? ` at ${p.baseUrl}` : ""})`).join(", ")}`);
+  const ours = config.providers?.[PROVIDER];
+  if (ours?.baseUrl && ours.models?.length) {
+    const got = await listModels(ours.baseUrl, ours.apiKey || "", "The saved endpoint", 5000);
+    const models = got.models?.filter(usable).map(toPiModel).sort((a, b) => a.id.localeCompare(b.id));
+    if (models?.length) {
+      config.providers[PROVIDER] = { ...ours, models };
+      await saveModels(config);
+      ok(`${ours.baseUrl} answered; ${models.length} model${models.length === 1 ? "" : "s"} listed`);
+    } else warn(`Couldn't reach ${ours.baseUrl} just now, so I kept what was saved. Re-enter it with ./setup.sh --reconfigure.`);
+    if (process.argv.includes("--user")) await setUserDefault(config.providers[PROVIDER].models);
+  }
+  return true;
+}
+
 async function connect() {
+  if (!process.argv.includes("--reconfigure") && !process.env.DAVE_MODEL_URL && await reuseSaved()) return;
   let url = (process.env.DAVE_MODEL_URL || "").trim();
   let key = (process.env.DAVE_MODEL_API_KEY || "").trim();
   const interactive = !(url && key);
