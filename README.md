@@ -175,6 +175,12 @@ It tells you what it will do and asks to continue (`DAVE_YES=1` skips the questi
 
 Then `cd` into any project and run `pi`. A project's own `.pi/guard.jsonc` replaces the default policy entirely (they are never merged); copy `~/.pi/agent/guard.jsonc` into the project to start from it. Update with `~/.pi/agent/dave/setup.sh --update`, remove with `~/.pi/agent/dave/setup.sh --uninstall` (your policy, instructions, notes and model settings stay). GitHub, Redmine and the judge are optional: `~/.pi/agent/dave/setup.sh --integrations` and `--judge`.
 
+### Versions and updates
+
+DAVE has [real versions](docs/versioning.md): every release is a `vX.Y.Z` tag, and [CHANGELOG.md](CHANGELOG.md) says what changed and why it matters. In pi, `/dave version` shows what you have and whether GitHub has something newer, with what is new; `/dave upgrade` asks, then updates. Nothing checks in the background. Commit messages follow Conventional Commits, and a hook checks them in a clone.
+
+Running setup again keeps the model connection you already saved (`./setup.sh --reconfigure` asks again).
+
 ## Quick start (working inside this repo)
 
 Linux or macOS:

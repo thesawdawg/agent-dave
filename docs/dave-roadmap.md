@@ -166,3 +166,17 @@ risk warnings climb and the top level needs `RUN`; every decision is audited per
   - [x] Section rows in the card renderer; builders in `guard-cards.ts` and `board-card.ts`; tests updated
   - [ ] Hand test: checklist O1 to O10
   - [ ] Not converted: the one-line warnings and prompts inside `/guard judge setup`, `/guard explain`'s answer (already a card), and the approval cards themselves
+
+## Tier 10: versions and updates (2026-11-15, requested by Sawyer)
+
+- [~] **#33 Setup keeps a saved model connection.** Any provider in `models.json` that lists models counts; our `endpoint` provider is refreshed quietly when it answers and kept untouched when it doesn't. `--reconfigure` asks again.
+  - [x] Done, tested with a fake endpoint, and re-run end to end in a scratch home
+  - [ ] Hand test: checklist P1, P2
+- [~] **#34 Semver and Conventional Commits.** `scripts/release.mjs` (version from the commits since the last tag, `CHANGELOG.md` with a written summary, commit, tag), a `commit-msg` hook that enforces the format, tags for every version, `v0.1.0` baseline. See [versioning.md](versioning.md).
+  - [x] Release script, hook and rules tested; first release cut as part of the push that added them
+  - [ ] Hand test: checklist P9
+  - [ ] Version 1.0.0 criteria are written down in versioning.md; Sawyer's personal task list is still to be added there
+- [~] **#35 `/dave version` and `/dave upgrade`.** Compares the installed version with the newest `vX.Y.Z` tag (read with `git ls-remote`, no token), lists what is new, runs only when typed, stops with a reason if GitHub can't be read; `upgrade` asks, then runs `setup.sh --update`. `install.sh` and `--update` follow the newest tag.
+  - [x] Tested with a fake git, and end to end against a scratch origin: install the newest tag, cut a release, detect it, upgrade, re-run
+  - [ ] Hand test: checklist P3 to P8 (needs two published releases)
+  - [ ] Not done: the old `/dave-update` prompt (a model-led dependency review that ends in a source PR) is unchanged and still unimplemented as an automatic flow

@@ -229,6 +229,22 @@ spells its meaning in words (ALLOW, ASK, NEVER, RUN, ON, OFF, FRESH, STALE, FAIL
 | O9 | `/dave check` (in the example project: one pass, one seeded failure) | A "checks run" card: a PASS row and a FAIL row with its output under it, then "Board now" | ☐ |
 | O10 | Run `/guard` in a host without pi's terminal UI (VS Code's pi panel, if you use it) | The same content as plain text, readable, with `[ALLOW]`-style badges | ☐ |
 
+## P. Versions, updates and saved model connection (new)
+
+Needs a published release newer than the one you have installed, so run P2 onward after the maintainer pushes a release.
+
+| # | Do | Look for | Result |
+|---|---|---|---|
+| P1 | Run the install again (or `~/.pi/agent/dave/setup.sh --user`) on a machine that already ran it | "Using your saved model connection: …"; no address or key is asked; your default model is unchanged | ☐ |
+| P2 | `./setup.sh --reconfigure` | It asks for the address and key again | ☐ |
+| P3 | `/dave version` when up to date | A card: "DAVE 0.x.y is the newest release", no network password prompt | ☐ |
+| P4 | `/dave version` when a newer release exists | "update available", the new version, and a "What's new" list with the written summary first | ☐ |
+| P5 | Turn the network off (or point `origin` at a private repo), then `/dave version` | A card that says it couldn't check and why (offline, or a login is needed), and stops. No hang over about 15 seconds | ☐ |
+| P6 | `/dave upgrade`, choose "Not now" | Nothing changes. Then `/dave upgrade` again and accept | ☐ |
+| P7 | After the upgrade, `/reload` (or restart pi), then `/dave version` | The new version; `/guard` and `/dave` still work; your model connection, policy and `AGENTS.md` are untouched | ☐ |
+| P8 | Edit a file in `~/.pi/agent/dave`, then `/dave version` and `/dave upgrade` | Shows `-dirty`, says an upgrade would have to move off your changes, and does not upgrade | ☐ |
+| P9 | In a clone: `git commit --allow-empty -m "updated stuff"` | Rejected with the format and examples; `git commit --allow-empty -m "chore: test"` is accepted | ☐ |
+
 ## Live runs by Claude, not by you (2026-11-14)
 
 Claude ran pi 1.5.2 itself with `pi --print --mode json` against your model server (`ollama` at `192.168.1.69:8080`, model
