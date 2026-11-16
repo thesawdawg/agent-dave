@@ -1,5 +1,5 @@
 import path from "node:path";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 
 export type GuardPattern = { tool: "bash" | "read" | "edit" | "write"; glob: string };
 
@@ -12,7 +12,7 @@ export function validPattern(value: unknown): value is GuardPattern {
 }
 
 /** Match path globs: * and ? stay within a directory; ** crosses directories. */
-function globMatches(glob: string, value: string): boolean {
+export function globMatches(glob: string, value: string): boolean {
   let expression = "";
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
@@ -64,41 +64,5 @@ export function patternMatches(pattern: GuardPattern, tool: string, input: Recor
     if (word.startsWith("-")) return word === arg;
     if (arg.startsWith("-")) return false;
     return matchPath(word, arg);
-  });
-}
-
-export type PatternSuggestion = { label: string; glob: string };
-
-/** Suggest progressively broader paths while preserving the command and other arguments. */
-export function recommendPatterns(tool: string, input: Record<string, unknown>, cwd: string): PatternSuggestion[] {
-  const words = tool === "bash" ? simpleWords(String(input.command ?? "")) : undefined;
-  let target = typeof input.path === "string" ? input.path : "";
-  if (tool === "bash") {
-    // These commands accept a final file operand. Avoid guessing at scripts,
-    // subcommands, search expressions, or flag values in arbitrary commands.
-    if (!words || words.length < 2 || !["cat", "head", "tail", "less", "more", "wc", "stat", "file", "ls"].includes(path.basename(words[0]))) return [];
-    target = words[words.length - 1];
-    if (!target || target.startsWith("-") || /[?*\[\]]/.test(target)) return [];
-    if (words.length > 2 && words[words.length - 2].startsWith("-")) return [];
-    if (!existsSync(path.resolve(cwd, target))) return [];
-  }
-  if (!target) return [];
-  let directory = false;
-  try { directory = statSync(path.resolve(cwd, target)).isDirectory(); } catch { /* New file: use its parent. */ }
-  // A directory operand stays exact: broadening it would omit the pending call.
-  if (directory) return [];
-  const parent = path.dirname(target);
-  const extension = path.extname(target);
-  const candidates: PatternSuggestion[] = [];
-  if (extension) candidates.push({ label: `Same file type in this directory (recommended)`, glob: path.join(parent, `*${extension}`) });
-  candidates.push({ label: `Any file in this directory${extension ? "" : " (recommended)"}`, glob: path.join(parent, "*") });
-  candidates.push({ label: "This directory and subdirectories (broader)", glob: path.join(parent, "**", "*") });
-  const quote = (word: string): string => /\s/.test(word) ? `"${word}"` : word;
-  return candidates.map(candidate => ({
-    ...candidate,
-    glob: words ? [...words.slice(0, -1), candidate.glob].map(quote).join(" ") : candidate.glob,
-  })).filter(candidate => {
-    const pattern = { tool, glob: candidate.glob };
-    return validPattern(pattern) && patternMatches(pattern, tool, input, cwd);
   });
 }

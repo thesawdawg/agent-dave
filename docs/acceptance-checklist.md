@@ -332,6 +332,18 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | U3 | **Always allow** in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` with no extra question; in a folder with both files, a "Save the rule where?" card | ☐ |
 | U4 | `/guard dial …` and save, in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` (before, it quietly fell back to this session) | ☐ |
 
+## V. Making patterns (roadmap #46)
+
+| # | Do this | Expect | Done |
+|---|---|---|---|
+| V1 | Get `cat docs/<some file>.md` asked, choose **Allow a pattern…** | Plain choices (exact, same file type, any file here, any file below) with the pattern after each; the same-type one is marked Recommended | ☐ |
+| V2 | Same with `rm <some file>` | The exact call is the recommended one; picking a wider one shows a heads-up on the review card | ☐ |
+| V3 | Pick a wide choice | The review card says in words what it allows, shows the pattern, and lists how many real files it covers with examples. **Change the pattern** goes back to the choices | ☐ |
+| V4 | Choose **Suggest one for me (AI)…** | A spinner, then the review card marked "suggested by … AI-written, can be wrong". A suggestion that doesn't fit the call is refused with a message and you are back at the choices | ☐ |
+| V5 | **Type my own…**, enter a pattern that doesn't match | A plain message, then back to the choices (it no longer drops to the approval card) | ☐ |
+| V6 | Save for this session, run another matching call | No question. Then save "everywhere" and try in a folder with no policy of its own | ☐ |
+| V7 | Ask about a command with `&&` or a pipe, choose **Allow a pattern…** | A message saying a pattern can't cover it and pointing to Always allow | ☐ |
+
 ## T. Setup finish (roadmap #43)
 
 | # | Do this | Expect | Done |

@@ -155,11 +155,12 @@ test('Always allow on a multi-step command saves a rule for the risky step that 
   assert.equal(h.asked.length, 2);
 });
 
-test('a pattern that cannot be saved goes back to the card instead of blocking', async () => {
-  const h = scripted(steps, ['Allow a pattern…', 'Edit the current command/path…', 'Yes, once'], 'rm -r -- other');
+test('a pattern that does not fit the call goes back to the choices instead of blocking', async () => {
+  const h = scripted(steps, ['Allow a pattern…', 'Type my own…', 'Back', 'Yes, once'], 'rm -r -- other');
   assert.equal(await h.call('bash', {command: script}), undefined);
   assert.ok(h.asked[1].prompt.includes('rm -r -- tests'), 'the pattern is for the risky step');
-  assert.ok(h.asked[2].labels.includes('Yes, once'), 'back on the approval card');
+  assert.ok(h.asked[2].labels.includes('Type my own…'), 'back on the choices after the bad pattern');
+  assert.ok(h.asked[3].labels.includes('Yes, once'), 'Back returns to the approval card');
   const blocked = scripted(steps, ['Allow a pattern…', 'Back', undefined]);
   assert.equal((await blocked.call('bash', {command: script})).block, true, 'Esc on the card still blocks');
   assert.equal(blocked.asked.length, 3);
@@ -168,14 +169,14 @@ test('a folder with no policy of its own saves patterns and "Always allow" rules
   const userFile = path.join(agentDir, 'guard.jsonc');
   const offers = [];
   // No project policy: the user's applies, so that is where a saved pattern has to go (it used to fail with ENOENT).
-  const h = scripted(steps, ['Allow a pattern…', 'Edit the current command/path…', labels => { offers.push(labels); return 'Everywhere'; }, 'Save pattern'], 'rm notes.md');
+  const h = scripted(steps, ['Allow a pattern…', labels => labels.find(l => l.startsWith('Recommended: Only this exact')), labels => { offers.push(labels); return 'Save everywhere'; }]);
   rmSync(path.join(h.ctx.cwd, '.pi/guard.jsonc'));
   setUserPolicyText(JSON.stringify(steps, null, 2));
   assert.equal(await h.call('bash', {command: 'rm notes.md'}), undefined);
-  assert.ok(offers[0].includes('Everywhere') && !offers[0].includes('This project'), 'no project policy to save to');
+  assert.ok(offers[0].includes('Save everywhere') && !offers[0].includes('Save in this project'), 'no project policy to save to');
   assert.match(readFileSync(userFile, 'utf8'), /"glob":"rm notes\.md"/);
   assert.equal(await h.call('bash', {command: 'rm notes.md'}), undefined, 'allowed next time, with no new question');
-  assert.equal(h.asked.length, 4);
+  assert.equal(h.asked.length, 3, 'approval, choices, review: nothing asked the second time');
 
   const always = scripted(steps, ['Always allow (save a rule)', labels => labels.find(l => l.startsWith('Only "rm -r -- tests"'))]);
   rmSync(path.join(always.ctx.cwd, '.pi/guard.jsonc'));

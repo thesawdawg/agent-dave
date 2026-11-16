@@ -117,7 +117,7 @@ Which models look at your calls is your choice, kept in `~/.pi/agent/guard-model
 | `judge` | `off`, `check-rules-only` (only where a rule says `"check"`), `on` (also a second opinion on what the reviewer model checks) | `check-rules-only` |
 | `first` | `model` or `judge`: who is asked first | `model` |
 | `audit` | `on` or `off` | `on` |
-| `explainer` | `provider/model`, for the Explain button | this session's model |
+| `explainer` | `provider/model`, for the Explain button and *Suggest one for me (AI)* | this session's model |
 
 - **Every checker must allow.** The stricter answer wins, a checker that can't answer counts as ask, and the first to refuse ends it so the second isn't called for nothing.
 - **A model never reviews its own session.** The reviewer may not be the model this session is using at the same address; that's refused, and so is a name pi doesn't know. A different model on the *same* server is allowed with a warning (the server may have to swap models or serve two requests at once). With only one model address connected, `modelCheck` stays `off` and `/guard dial` tells you why and how to choose one.
@@ -242,20 +242,18 @@ for scope and user-testing requirements. These latest additions are untested.
 
 ### Guard pattern approvals
 
-When Guard asks, choose **Allow a pattern…** or **Deny a pattern…** for Bash,
-read, edit, or write. Guard suggests patterns based on the pending file:
-for `cat docs/guide.md`, choose `cat docs/*.md` (recommended), `cat docs/*`,
-or the broader `cat docs/**/*`. The selected suggestion opens in an editor,
-so you can change any part of the path before saving. You can also start with
-the exact current command/path. Shell suggestions preserve the program and
-other arguments, and only infer file operands for familiar file-reading commands;
-ambiguous commands and directory operands use the custom editor instead.
-Choose how long to keep it, then confirm the preview: **This session** (first choice), **This project** (saved in the folder's own `.pi/guard.jsonc`, offered only when the folder has one) or **Everywhere** (saved in your `~/.pi/agent/guard.jsonc`, offered when you have one). Each pattern applies only to its selected tool and working folder.
+When Guard asks, choose **Allow a pattern…** or **Deny a pattern…** for Bash, read, edit, or write. You never have to write a wildcard:
+
+1. **Pick how wide**, from choices written in plain words, narrowest first. For `cat docs/guide.md`: *Only this exact command*, *Any .md file in `docs`* (recommended for a command that only reads), *Any file in `docs`*, *Any file in `docs` and every folder below it*. For a command that changes files (`rm`, `mv`, `cp`…) or for edit and write, the recommended choice is the exact call, and wider ones come with a warning. Shell commands are widened only for familiar file tools and only in their last file argument, which must exist.
+2. **Or ask for a suggestion.** *Suggest one for me (AI)…* asks a model, in a clean session that sees only this call and its folder (the `explainer` model, or the session's), to propose a pattern. It is only a proposal: Guard checks that it is a valid pattern that really matches this call, shows it in its own words, and nothing is saved without your yes. Or choose *Type my own…* to write it yourself, with examples in the editor.
+3. **Review, then save.** One card shows what the pattern means in words, the pattern itself, and which real files it would cover right now (with examples), plus a heads-up when it is broad. Then choose **Save for this session**, **Save in this project** or **Save everywhere**, or **Change the pattern**.
+
+Secrets, Guard's own files and explicit never-rules stay protected whatever you save. A command with several steps or special characters (`|`, `&&`, `$`, redirects) can't be covered by a pattern; use **Always allow** (a rule) instead. In the review card, **Save in this project** is offered when the folder has its own `.pi/guard.jsonc`, and **Save everywhere** when you have a `~/.pi/agent/guard.jsonc`. Each pattern applies only to its selected tool and working folder.
 
 **Which policy applies, and where saves go.** A folder's own `.pi/guard.jsonc` replaces your `~/.pi/agent/guard.jsonc` in that folder; they are never merged. With neither, the guard asks before every change. A rule or pattern is saved to the file that applies in the folder you are in; when both files exist, **Always allow** asks which one (and says that a rule saved to your user file does not apply in a folder that has its own). Saving never creates a project policy, because a new one would replace your user policy and drop its rules.
 Read, edit, write, and Bash permissions are independent.
 
-`*` matches within one directory; `**` includes subdirectories; `?` matches one
+The rules behind it: `*` matches within one directory; `**` includes subdirectories; `?` matches one
 character within a directory. Shell patterns require the same program, flags,
 and argument count. Compound commands, shell expansions, and symlink paths
 retain normal approval handling. Existing explicit deny rules take precedence.

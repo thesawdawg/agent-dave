@@ -14,12 +14,14 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { yieldToLoadedCopy } from "../lib/single-copy.ts";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { patternMatches, recommendPatterns, simpleWords, validPattern, type GuardPattern } from "../lib/guard-pattern.ts";
+import { patternMatches, simpleWords, validPattern, type GuardPattern } from "../lib/guard-pattern.ts";
 import { askCard, hiddenCount, plainPrompt, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
 import { allowable, baseWord, commandRuleHits, globRe, readOnlyStep, shellSteps, squash, stepRuleHits, withoutComments, type Span, type Step } from "../lib/guard-command.ts";
 import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
+import { GUIDE_TIMEOUT_MS, guidePattern } from "../lib/pattern-guide.ts";
+import { describePattern, patternChoices, previewMatches, riskNote } from "../lib/guard-pattern-help.ts";
 import { CHECK_TIMEOUT_MS, checkCall } from "../lib/model-check.ts";
 import { AUDIT_FILE_NAME, appendAudit, auditText } from "../lib/guard-audit.ts";
 import { auditCard, dialCard, judgeCard, noticeCard, statusCard, testCard } from "../lib/guard-cards.ts";
@@ -885,12 +887,18 @@ export default function (pi: ExtensionAPI) {
    * The Explain button for a call: a clean-session explanation from the "explainer" model in guard-models.json,
    * or DAVE's current one. The answer is kept, so every card for the same call reuses it.
    */
-  function explainButton(ctx: any, config: Config, toolName: string, input: Record<string, unknown>): ExplainButton | undefined {
+  /** The model that explains calls and suggests patterns: "explainer" in guard-models.json, or DAVE's current one. */
+  function helperModel(ctx: any, config: Config): { registry: any; model: any; by: string } | undefined {
     const registry = ctx.modelRegistry;
     const [provider = "", ...id] = (config.models.explainer ?? "").split("/");
     const model = config.models.explainer ? registry?.find(provider, id.join("/")) : ctx.model;
     if (!registry || (!model && !config.models.explainer)) return undefined;
-    const by = config.models.explainer ?? `${model.provider}/${model.id}`;
+    return { registry, model, by: config.models.explainer ?? `${model.provider}/${model.id}` };
+  }
+  function explainButton(ctx: any, config: Config, toolName: string, input: Record<string, unknown>): ExplainButton | undefined {
+    const helper = helperModel(ctx, config);
+    if (!helper) return undefined;
+    const { registry, model, by } = helper;
     const text = SHELLS.has(toolName) ? String(input.command ?? "") : JSON.stringify(input, null, 2).slice(0, 4000);
     let answer: Promise<string> | undefined;
     const ask = async () => {
@@ -1034,58 +1042,109 @@ export default function (pi: ExtensionAPI) {
   // Returns the saved mode, "back" to return to the approval card, or undefined when the user pressed Esc.
   async function promptPattern(ctx: any, tool: string, input: Record<string, unknown>, mode: "allow" | "never", explain?: ExplainButton): Promise<SaveResult> {
     const initial = tool === "bash" ? String(input.command ?? "") : String(input.path ?? "");
-    const suggestions = recommendPatterns(tool, input, ctx.cwd);
-    const labels = suggestions.map(suggestion => `${suggestion.label}: ${suggestion.glob}`);
-    const selected = await askCard(ctx, approval({
-      lead: `Choose a starting pattern for ${tool}. You can edit it next.`,
-      blocks: [{ label: tool, text: initial }],
-      options: [...labels.map(label => ({ label, kind: "more" as const })), { label: "Edit the current command/path…", kind: "more" }, BACK],
-    }), { explain });
-    if (!selected) return undefined;
-    if (selected === "Back") return "back";
-    const index = labels.indexOf(selected);
-    const prefill = index >= 0 ? suggestions[index].glob : initial;
-    const glob = await ctx.ui.editor(`Edit the ${tool} pattern — * stays in one directory; ** includes subdirectories\n\nEsc: ${ESC_BLOCKS}.`, prefill);
-    if (!glob) return undefined;
-    const pattern = { tool, glob: glob.trim() };
-    if (!validPattern(pattern) || !patternMatches(pattern, tool, input, ctx.cwd)) {
-      ctx.ui.notify("Pattern must match this call. Shell patterns require a simple command, fixed program and flags, and the same number of arguments. Shell expansions and symlink paths are not covered.", "warning");
+    const verb = mode === "allow" ? "Allow" : "Deny";
+    if (tool === "bash" && !simpleWords(initial)) {
+      ctx.ui.notify("A pattern can't cover this command: it has several steps or special characters (|, &&, ;, $, redirects). Use \"Always allow\" for a rule instead, or answer once.", "warning");
       return "back";
     }
-    const files = policyFiles(ctx.cwd);
-    const scope = await askCard(ctx, approval({
-      lead: "Keep this pattern for how long?",
-      blocks: [{ label: `${tool} pattern`, text: pattern.glob }],
-      note: files.project && files.user ? `"${SCOPE_EVERYWHERE}" saves to ${USER_SOURCE}, which folders without their own ${CONFIG} use. This folder has its own, so it would not apply here.`
-        : files.user ? `This folder has no ${CONFIG}, so ${USER_SOURCE} applies here. "${SCOPE_EVERYWHERE}" saves there, for every folder that uses it.`
-        : !files.project ? `There is no policy file (${CONFIG} or ${USER_SOURCE}) to save to, so only this session can keep it.` : undefined,
-      options: [{ label: SCOPE_SESSION, kind: "yes" }, ...(files.project ? [{ label: SCOPE_PROJECT, kind: "always" as const }] : []), ...(files.user ? [{ label: SCOPE_EVERYWHERE, kind: "always" as const }] : []), BACK],
-    }), { explain });
-    if (!scope) return undefined;
-    if (scope === "Back") return "back";
-    const target = scope === SCOPE_PROJECT ? files.project : scope === SCOPE_EVERYWHERE ? files.user : undefined;
-    const confirm = await askCard(ctx, approval({
-      lead: `${mode === "allow" ? "Allow" : "Deny"} ${tool} calls matching this pattern?`,
-      blocks: [{ label: `${tool} pattern`, text: pattern.glob }],
-      details: [["folder", ctx.cwd], ["scope", scope], ...(target ? [["saved in", target === USER_CONFIG ? USER_SOURCE : CONFIG]] as [string, string][] : [])],
-      note: "Other tools are unaffected. Explicit deny rules still win.",
-      options: [{ label: "Save pattern", kind: "yes" }, BACK],
-    }), { explain });
-    if (confirm !== "Save pattern") return confirm ? "back" : undefined;
-    const rule: Rule = { pattern, mode, access: "any", n: 0, why: `use ${tool} matching ${pattern.glob} (${scope === SCOPE_EVERYWHERE ? "everywhere" : scope.toLowerCase()} pattern)` };
-    if (!target) sessionPatterns.unshift({ cwd: ctx.cwd, rule });
-    else {
-      try {
-        insertPatternRule(target, JSON.stringify({ pattern, mode, why: rule.why }));
-        cache = undefined;
-      } catch (error) {
-        ctx.ui.notify(`guard: pattern was not saved to ${target === USER_CONFIG ? USER_SOURCE : CONFIG}: ${error instanceof Error ? error.message : String(error)}`, "warning");
-        return "back";
+    const choices = patternChoices(tool, input, ctx.cwd);
+    const helper = helperModel(ctx, load(ctx.cwd).config);
+    const GUIDE = "Suggest one for me (AI)…", OWN = "Type my own…";
+    let proposal: { glob: string; by?: string; why?: string } | undefined;
+    for (;;) {
+      // 1. How wide? Plain choices first, then an AI suggestion, then typing it yourself.
+      if (!proposal) {
+        const selected = await askCard(ctx, approval({
+          lead: `${verb} more than just this one ${tool === "bash" ? "command" : `${tool} call`}? Pick how wide the pattern should be.`,
+          blocks: [{ label: tool, text: initial }],
+          note: "A pattern is the call written out, with * standing for \"any\" in a file name. You'll see exactly what it covers before anything is saved.",
+          options: [...choices.map(c => ({ label: c.label, kind: "more" as const })), ...(helper ? [{ label: GUIDE, kind: "more" as const }] : []), { label: OWN, kind: "more" }, BACK],
+        }), { explain });
+        if (!selected) return undefined;
+        if (selected === "Back") return "back";
+        if (selected === GUIDE && helper) {
+          try {
+            const suggestion = await activity.run(ctx, `suggesting a pattern with ${helper.by}`, () => helper.model
+              ? guidePattern(helper.registry, helper.model, { tool, text: tool === "bash" ? initial : JSON.stringify(input).slice(0, 2000), folder: ctx.cwd })
+              : Promise.reject(new Error(`"explainer": "${helper.by}" isn't one of pi's models (see /model)`)), GUIDE_TIMEOUT_MS);
+            const candidate = { tool, glob: suggestion.glob };
+            if (!validPattern(candidate) || !patternMatches(candidate, tool, input, ctx.cwd)) {
+              ctx.ui.notify(`The suggestion (${suggestion.glob}) doesn't fit the pattern rules or this call, so it was not used. Pick another way.`, "warning");
+              continue;
+            }
+            proposal = { glob: suggestion.glob, by: helper.by, why: suggestion.why };
+          } catch (error) {
+            ctx.ui.notify(`Couldn't get a suggestion: ${error instanceof Error ? error.message : String(error)}`, "warning");
+            continue;
+          }
+        } else if (selected === OWN) {
+          const typed = await ctx.ui.editor(`Type the pattern. Write the call exactly, and use * only inside file names:\n  *.md      any file ending in .md in that folder\n  docs/*    any file in docs\n  docs/**/* any file in docs or below\nThe program, the -flags and the number of arguments must stay the same as in this call.\n\nEsc: go back.`, initial);
+          if (!typed?.trim()) continue;
+          const candidate = { tool, glob: typed.trim() };
+          if (!validPattern(candidate) || !patternMatches(candidate, tool, input, ctx.cwd)) {
+            ctx.ui.notify("That pattern doesn't match this call. Shell patterns need the same program, flags and number of arguments; only file names may use *. Shell expansions and symlink paths aren't covered.", "warning");
+            continue;
+          }
+          proposal = { glob: candidate.glob };
+        } else {
+          const picked = choices.find(c => c.label === selected);
+          if (!picked) return "back";
+          proposal = { glob: picked.glob };
+        }
       }
+
+      // 2. Review: what it means in words, which real files it covers, then save for how long (or change it).
+      const pattern = { tool: tool as GuardPattern["tool"], glob: proposal.glob };
+      const files = policyFiles(ctx.cwd);
+      const preview = previewMatches(pattern, ctx.cwd);
+      const risk = riskNote(pattern, mode);
+      const examples = !preview.wildcard ? "Only this one call: no wildcard."
+        : preview.count === 0 ? "No files match right now; it would cover matching files created later."
+        : `${preview.count} file${preview.count === 1 ? "" : "s"} match here right now, for example:\n${preview.examples.map(e => `  ${e}`).join("\n")}`;
+      const scope = await askCard(ctx, approval({
+        lead: `${verb} calls like this, and keep that for how long?`,
+        blocks: [
+          { label: "in plain words", text: `${verb}: ${describePattern(pattern)}`, prose: true },
+          { label: `${tool} pattern`, text: pattern.glob },
+          { label: "it would cover", text: examples, prose: true },
+          ...(proposal.why ? [{ label: `suggested by ${proposal.by} · AI-written, can be wrong`, text: proposal.why, prose: true }] : []),
+          ...(risk ? [{ label: "heads-up", text: risk, prose: true }] : []),
+        ],
+        details: [["folder", ctx.cwd]],
+        note: [
+          "Secrets, the guard's own files and explicit never-rules stay protected whatever you save.",
+          files.project && files.user ? `"${SCOPE_EVERYWHERE}" saves to ${USER_SOURCE}, which folders without their own ${CONFIG} use. This folder has its own, so it would not apply here.`
+            : files.user ? `This folder has no ${CONFIG}, so ${USER_SOURCE} applies here. "${SCOPE_EVERYWHERE}" saves there, for every folder that uses it.`
+            : !files.project ? `There is no policy file (${CONFIG} or ${USER_SOURCE}) to save to, so only this session can keep it.` : "",
+        ].filter(Boolean).join("\n"),
+        options: [
+          { label: `Save for ${SCOPE_SESSION.toLowerCase()}`, kind: "yes" },
+          ...(files.project ? [{ label: `Save in ${SCOPE_PROJECT.toLowerCase()}`, kind: "always" as const }] : []),
+          ...(files.user ? [{ label: `Save ${SCOPE_EVERYWHERE.toLowerCase()}`, kind: "always" as const }] : []),
+          { label: "Change the pattern", kind: "more" },
+          BACK,
+        ],
+      }), { explain });
+      if (!scope) return undefined;
+      if (scope === "Back") return "back";
+      if (scope === "Change the pattern") { proposal = undefined; continue; }
+      const target = scope === `Save in ${SCOPE_PROJECT.toLowerCase()}` ? files.project : scope === `Save ${SCOPE_EVERYWHERE.toLowerCase()}` ? files.user : undefined;
+      const words = !target ? "this session" : target === USER_CONFIG ? "everywhere" : "this project";
+      const rule: Rule = { pattern, mode, access: "any", n: 0, why: `use ${tool} matching ${pattern.glob} (${words} pattern)` };
+      if (!target) sessionPatterns.unshift({ cwd: ctx.cwd, rule });
+      else {
+        try {
+          insertPatternRule(target, JSON.stringify({ pattern, mode, why: rule.why }));
+          cache = undefined;
+        } catch (error) {
+          ctx.ui.notify(`guard: pattern was not saved to ${target === USER_CONFIG ? USER_SOURCE : CONFIG}: ${error instanceof Error ? error.message : String(error)}`, "warning");
+          return "back";
+        }
+      }
+      verdicts.clear();
+      ctx.ui.notify(`guard: saved ${words} ${mode} pattern for ${tool}${target ? ` in ${target === USER_CONFIG ? USER_SOURCE : CONFIG}` : ""}.`, "info");
+      return mode;
     }
-    verdicts.clear();
-    ctx.ui.notify(`guard: saved ${scope === SCOPE_EVERYWHERE ? "everywhere" : scope.toLowerCase()} ${mode} pattern for ${tool}${target ? ` in ${target === USER_CONFIG ? USER_SOURCE : CONFIG}` : ""}.`, "info");
-    return mode;
   }
 
   /**
