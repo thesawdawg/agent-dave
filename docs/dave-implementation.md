@@ -106,7 +106,9 @@ Code: `.pi/lib/guard-models.ts` (rules), `guard-models-command.ts` (`/guard mode
   raises the level asks. Under dials that do not use a reviewer the risk is 0.
 - A model's `never` and the judge's `never` under `judge.maxVerdict: "ask"` become questions you cannot save as "always allow".
 - The audit log is `~/.pi/agent/guard-audit.jsonl` (mode 600, rotated at 2 MB, text cut to 200 characters with secret-looking values
-  masked). It sits under `~/.pi/agent`, which already needs `RUN` to change. Tests use a scratch agent folder
+  masked). Besides model and judge decisions it holds one `call` line per tool call (`.pi/lib/guard-trail.ts`: the layer that settled it,
+  what the rulebook or pattern clerk said first, each checker's verdict, your answers). `/dave world` (`.pi/lib/world-data.ts`,
+  `world-launch.ts`, the page in `world/`) reads those lines and pi's session files. It sits under `~/.pi/agent`, which already needs `RUN` to change. Tests use a scratch agent folder
   (`tests/helpers/agent-dir.mjs`), never the real one.
 
 ## Reviewer and Hub tools

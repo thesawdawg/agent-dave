@@ -462,7 +462,7 @@ test('the reviewer model is off until chosen, is never the session\'s own, must 
     await h.call('bash', {command: 'rm e.md'});
     assert.deepEqual([h.prompts(), modelCalls], [4, 2], 'the judge went first and refused, so the model was not called');
   } finally { globalThis.fetch = real; }
-  const log = readFileSync(auditFile, 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  const log = readFileSync(auditFile, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(l => l.event === 'decision');
   assert.deepEqual(log.map(l => l.checks.map(c => `${c.by}:${c.verdict}`).join('+')), ['model:allow', 'model:allow+judge:ask', 'judge:ask']);
   assert.deepEqual(log.map(l => l.final), ['allow', 'ask', 'ask']);
 });
@@ -623,4 +623,16 @@ test('commands that only look at this folder run unasked; anything that writes, 
   assert.equal((await strict.call('bash', {command: 'git status'}))?.block, true);
   const never = harness({rules: [{command: 'cat', mode: 'never'}], otherCommands: 'ask'});
   assert.equal((await never.call('bash', {command: 'cat README.md'}))?.block, true, 'a rule still wins');
+});
+
+test('every call leaves one audit line saying which layer settled it', async () => {
+  const h = scripted({rules: [{command: 'ls', mode: 'allow'}, {command: 'git push', mode: 'never'}, {command: 'rm', mode: 'ask'}], noOneToAsk: 'never'}, ['Yes, once']);
+  h.ctx.sessionManager = {getSessionId: () => 'sess-1'};
+  await h.call('bash', {command: 'ls -la'});
+  await h.call('bash', {command: 'git push'});
+  await h.call('bash', {command: 'rm a.txt'});
+  const log = readFileSync(auditFile, 'utf8').trim().split('\n').map(l => JSON.parse(l)).filter(l => l.event === 'call');
+  assert.deepEqual(log.map(l => [l.text, l.final, l.by, l.session]), [['ls -la', 'allow', 'rules', 'sess-1'], ['git push', 'block', 'rules', 'sess-1'], ['rm a.txt', 'allow', 'you', 'sess-1']]);
+  assert.equal(log[2].answers[0].kind, 'once');
+  assert.equal(log[2].first.says, 'ask');
 });

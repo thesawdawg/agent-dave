@@ -122,7 +122,7 @@ Which models look at your calls is your choice, kept in `~/.pi/agent/guard-model
 - **Every checker must allow.** The stricter answer wins, a checker that can't answer counts as ask, and the first to refuse ends it so the second isn't called for nothing.
 - **A model never reviews its own session.** The reviewer may not be the model this session is using at the same address; that's refused, and so is a name pi doesn't know. A different model on the *same* server is allowed with a warning (the server may have to swap models or serve two requests at once). With only one model address connected, `modelCheck` stays `off` and `/guard dial` tells you why and how to choose one.
 - **Warnings climb with the risk.** A reviewer on another address is a notice. The same server, or a model that is the only gate because the judge is off, is a caution that needs a typed `yes`. `dave-take-the-wheel` adds one more level, and the top level needs `RUN`. Making a setting riskier prints what it gives away and waits for the word; making it safer needs nothing.
-- **Audit.** Every decision a model or the judge makes, and every change to these settings or the dial, is a line in `~/.pi/agent/guard-audit.jsonl`: time, tool, the command cut to 200 characters with secret-looking values masked, who checked, each verdict and the final answer. `/guard audit [n]` shows the last ones. It rotates at 2 MB.
+- **Audit.** Every decision a model or the judge makes, and every change to these settings or the dial, is a line in `~/.pi/agent/guard-audit.jsonl`: time, tool, the command cut to 200 characters with secret-looking values masked, who checked, each verdict and the final answer. On top of those, every tool call leaves one `call` line saying which layer settled it (built-in protection, a rule, a pattern, the reviewer model, the judge, you, or no one there) and what each layer said, so `/dave world` can replay it. `/guard audit [n]` shows the last ones. It rotates at 2 MB.
 
 #### The last look: catastrophic commands
 Rules, the judge and your own "yes" can all be wrong, especially about a command you don't recognize. So right before any command runs, however it was allowed (a rule, **Yes**, **Always allow**, a permissive dial such as `trust-the-model`), the guard checks it against a short, fixed list of commands that can wreck a computer: `rm -rf` on `/`, `~` or a system folder, deleting `C:\Windows` or all of `C:`, formatting or overwriting a disk (`format`, `diskpart`, `mkfs`, `dd of=/dev/…`), a fork bomb, `chmod -R` on `/`, deleting Windows restore points or system registry keys, `git push --force` to `main`, and changes to the operating system's own folders (by the write tools, or by shell commands that redirect into them or run `tee`, `rm`, `mv`, `touch`, `cp`… there; `/tmp` is fine). A match stops with a plain explanation of what it would do and runs only if you type `RUN`. With nobody there to type it, it's blocked.
@@ -137,6 +137,17 @@ Want it tighter? Each of these is enforced by pi, not by the model:
 | Fewer drone tools | `.pi/mcp.json` | `"toolExposure": { "create_issue": "hidden" }` on a server hides one tool; `"exposure": "hidden"` hides them all. `pi --no-mcp` turns MCP off for one run. |
 | Scoped workers | `.pi/agents/*.md` | `tools: read, write` gives a worker only what its job needs. |
 | The cage | outside pi | A container or VM, a separate account, short-lived keys, and git as the undo button. pi's own security guide calls this the only real boundary. |
+
+### DAVE World (`/dave world`)
+
+An 8-bit page for seeing how the guard decided your calls. `/dave world` writes a small web page to `~/.pi/agent/dave-world/` and opens it in your browser. Nothing runs afterwards and nothing is sent anywhere.
+
+- **The town.** One street per project folder, one house per session, drawn from the audit log (so it fills from the first call after you update; older sessions have no decisions to show and are left out). A green roof means every call was allowed without a problem, yellow means you were asked at least once, red means something was blocked. Walk with the arrow keys or WASD; Enter at a door goes in.
+- **The gates.** Inside a session, pick a call and press Enter. The call walks past the guard's gates in the order the guard asks: the Warden (built-in protection), the Rulebook monk, the Pattern clerk, the Model checker, the Judge, then you. Each says what it decided and why; gates after the one that settled the call stay dark, because they were never asked. Space skips ahead; the arrow keys re-read each gate afterwards.
+- **Everything is also written out** under the picture, with a list of all sessions, for reading or a screen reader. Press V on the title screen for a made-up demo town.
+- Commands and paths are shown as the audit log has them: cut to 200 characters, secret-looking values masked. Turn logging off with `/guard models audit off`.
+
+Art: sprites are drawn by `scripts/make-world-sprites.mjs`; the font is Press Start 2P. See `world/assets/ATTRIBUTION.md`.
 
 ### Crew workers
 `repo-reporter` and `writer`. Each worker lists only the tools it needs. They run when [pi-subagents](https://pi.dev/packages/pi-subagents) is installed: `pi install npm:pi-subagents`.

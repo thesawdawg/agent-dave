@@ -1,5 +1,6 @@
 /**
- * The guard's audit log: one JSON line for each model or judge decision and each change of a model setting.
+ * The guard's audit log: one JSON line for each model or judge decision, each change of a model setting, and (event "call",
+ * see guard-trail.ts) the trail of every tool call through the guard.
  *
  * It lives next to the user's other guard files (~/.pi/agent/guard-audit.jsonl, mode 600), which the guard protects, so DAVE
  * can't rewrite its own trail. Command text is cut short and secret-looking values are masked. Writing never throws:
@@ -13,7 +14,7 @@ const TEXT_KEEP = 200;
 const ROTATE_AT = 2 * 1024 * 1024;
 
 /** One line of the log. `event` says which kind; the rest is what that kind records. */
-export type AuditEntry = { event: "decision" | "setting"; [key: string]: unknown };
+export type AuditEntry = { event: "decision" | "setting" | "call"; [key: string]: unknown };
 
 const SECRETS = [
   /\b(?:bearer|basic)\s+[^\s"']+/gi,

@@ -19,6 +19,7 @@ import { askCard, plainPrompt } from '../lib/question-card.ts';
 import { modelsCommand } from '../lib/connections/command.ts';
 import { addSection } from '../lib/prompt-section.ts';
 import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
+import { openInBrowser, publishWorld, windowsPath } from '../lib/world-launch.ts';
 import { yieldToLoadedCopy } from '../lib/single-copy.ts';
 import { compareSemver, formatSemver } from '../lib/version.ts';
 import { installedVersion, latestRelease, runCommand, whatsNew } from '../lib/version-check.ts';
@@ -146,14 +147,25 @@ export default function dave(pi: ExtensionAPI): void {
       show(ctx, upgradeResultCard(true, tag, output));
     } catch (error) { show(ctx, upgradeResultCard(false, tag, error instanceof Error ? error.message : String(error))); }
   };
+  /** /dave world: write the 8-bit page of sessions and guard decisions, then open it in a browser. */
+  const world = async (ctx: ExtensionContext): Promise<void> => {
+    const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
+    const made = publishWorld(packageRoot, agentDir);
+    const sessions = made.world.districts.reduce((n, d) => n + d.sessions.length, 0);
+    const opened = await openInBrowser(made.index);
+    const where = windowsPath(made.index) ?? made.index;
+    const seen = made.world.calls ? `${made.world.calls} guard decisions in ${sessions} session${sessions === 1 ? '' : 's'}` : 'no guard decisions logged yet, so the world is empty until DAVE has done some work';
+    ctx.ui.notify(`world · ${seen}.\n${opened ? 'Sent to your browser. If nothing appeared, open this file: ' : 'Open this file in a browser: '}${where}`, 'info');
+  };
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. Model connections: models check|update|allow|revoke. Skills the model is told about: skills | skills hide NAME | skills show NAME',
+    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Skills the model is told about: skills | skills hide NAME | skills show NAME',
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
       try {
         if (action === 'version') show(ctx, versionCard(await checkVersion()));
         else if (action === 'upgrade') await upgrade(ctx);
         else if (action === 'models') await modelsCommand(words, ctx.ui);
+        else if (action === 'world') await world(ctx);
         else if (action === 'skills') ctx.ui.notify(skillsCommand(words, (ctx.getSystemPromptOptions() as {skills?: SkillEntry[]}).skills ?? []), 'info');
         else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
         // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.

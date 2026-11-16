@@ -1,0 +1,29 @@
+@font-face { font-family: "Press Start 2P"; src: url("assets/fonts/PressStart2P-Regular.ttf") format("truetype"); font-display: block; }
+:root { --bg: #1a1c2c; --panel: #29366f; --ink: #f4f4f4; --dim: #94b0c2; --good: #a7f070; --bad: #ef7d57; --gold: #ffcd75; --link: #73eff7; }
+@media (prefers-color-scheme: light) { :root { --bg: #f4f4f4; --panel: #dfe6f3; --ink: #1a1c2c; --dim: #333c57; --good: #1d7a45; --bad: #b13e53; --gold: #7a4a2a; --link: #29366f; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 12px; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+header, main { max-width: 1152px; margin: 0 auto; }
+h1 { font: 18px "Press Start 2P", monospace; color: var(--gold); margin: 4px 0 8px; }
+h2, h3 { font-family: "Press Start 2P", monospace; font-size: 12px; line-height: 1.6; margin: 12px 0 6px; }
+.sub, .keys { color: var(--dim); margin: 0 0 10px; }
+canvas { display: block; margin: 0 auto; image-rendering: pixelated; image-rendering: crisp-edges; background: #000; border: 3px solid var(--panel); max-width: 100%; outline-offset: 3px; }
+canvas:focus-visible { outline: 3px solid var(--gold); }
+.pad { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 10px 0 4px; }
+.pad button { min-width: 44px; min-height: 44px; font: 11px "Press Start 2P", monospace; background: var(--panel); color: var(--ink); border: 2px solid var(--dim); border-radius: 4px; cursor: pointer; touch-action: none; }
+.pad button:active { background: var(--gold); color: #1a1c2c; }
+.pad button:focus-visible, #index button:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+.keys { text-align: center; font-size: 12px; }
+#report, #index { background: var(--panel); border-radius: 6px; padding: 8px 14px; margin: 12px 0; }
+#report:empty, #index:empty { display: none; }
+#report pre { white-space: pre-wrap; word-break: break-word; background: rgba(0,0,0,.3); padding: 8px; border-radius: 4px; margin: 6px 0; }
+#report ol { padding-left: 22px; }
+#report li { margin: 4px 0; }
+#report li.dark { color: var(--dim); }
+#report .good { color: var(--good); font-weight: 700; }
+#report .bad { color: var(--bad); font-weight: 700; }
+#index ul { list-style: none; padding: 0; margin: 0; }
+#index button { all: unset; cursor: pointer; color: var(--link); padding: 3px 0; display: block; }
+#index button:hover { text-decoration: underline; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }

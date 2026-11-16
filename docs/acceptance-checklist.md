@@ -374,3 +374,20 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | T4 | `node scripts/setup-report.mjs > report.txt` | Plain text, no colour codes, same rows | ☐ |
 | T5 | Run `./setup.sh` in a normal terminal | Banner and a greeting first, then a progress bar and a one-line reason for every step; a spinner while Node, pi, uv, the fetch server or the Redmine packages install; prompts start with a cyan `?`; a failed install shows the end of its output | ☐ |
 | T6 | `NO_COLOR=1 ./setup.sh`, or pipe it through `cat` | Same words, no colour codes, no spinner (a plain `…` line instead) | ☐ |
+
+## Y. DAVE World (roadmap #49; new, never run in a real pi)
+
+Use DAVE for a few calls first (an allowed command, one you answer, one that is blocked), so there is something to see.
+
+| # | Do this | Expect | Done |
+|---|---|---|---|
+| Y1 | `/dave world` | A notice with the number of decisions and sessions and the page's path; the page opens in your browser (if not, open the path) | ☐ |
+| Y2 | On the title screen, press `V` | A made-up town with two projects, so you can try the page with no history | ☐ |
+| Y3 | Walk (arrows or WASD) to a house door | The text under the picture names the session; Enter goes in | ☐ |
+| Y4 | Pick a call (up/down), press Enter, then Enter at each gate | The call walks gate by gate; each keeper says what it decided and why; the exit opens for an allowed call and stays shut for a blocked one | ☐ |
+| Y5 | Pick a call settled by a rule or a pattern | Gates after it are dark, "Not asked: ... had already settled it" | ☐ |
+| Y6 | Space during a walk, then the left and right arrows | It jumps to the end; the arrows re-read each gate | ☐ |
+| Y7 | A call you answered (once, session, pattern, rule or no) | The last gate (YOU) shows what you answered | ☐ |
+| Y8 | Esc inside a session | Back in the town at that house | ☐ |
+| Y9 | `/guard models audit off`, use DAVE, `/dave world` | No new decisions appear (the log is off) | ☐ |
+| Y10 | A narrow window, or a phone | The picture shrinks; the on-screen buttons work; the written report stays readable | ☐ |

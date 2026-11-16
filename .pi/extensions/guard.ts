@@ -23,7 +23,8 @@ import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
 import { GUIDE_TIMEOUT_MS, guidePattern } from "../lib/pattern-guide.ts";
 import { describePattern, exactGlob, patternChoices, previewMatches, riskNote } from "../lib/guard-pattern-help.ts";
 import { CHECK_TIMEOUT_MS, checkCall } from "../lib/model-check.ts";
-import { AUDIT_FILE_NAME, appendAudit, auditText } from "../lib/guard-audit.ts";
+import { AUDIT_FILE_NAME, appendAudit, auditText, type AuditEntry } from "../lib/guard-audit.ts";
+import { callEntry, layerOfRule, newTrace, type Trace } from "../lib/guard-trail.ts";
 import { auditCard, dialCard, judgeCard, noticeCard, statusCard, testCard } from "../lib/guard-cards.ts";
 import { accepted, confirmNeeded, describeRisk, modelsCommand, reviewerHint, riskFor, type ModelsView } from "../lib/guard-models-command.ts";
 import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, type Checker, type ModelSettings } from "../lib/guard-models.ts";
@@ -768,7 +769,7 @@ export default function (pi: ExtensionAPI) {
   const modelLabel = (m: { provider: string; id: string; baseUrl?: string } | undefined) => (m ? `${m.provider}/${m.id} @ ${endpointOf(m)}` : "none");
   let auditWarned = false;
   /** Add one line to the user's audit log. A log that can't be written is said once and never blocks a call. */
-  const record = (config: Config, ctx: any, entry: { event: "decision" | "setting"; [key: string]: unknown }) => {
+  const record = (config: Config, ctx: any, entry: AuditEntry) => {
     if (!config.models.audit) return;
     const problem = appendAudit(AUDIT_FILE, entry);
     if (problem && !auditWarned) { auditWarned = true; ctx.ui?.notify?.(`guard: ${problem}`, "warning"); }
@@ -823,7 +824,7 @@ export default function (pi: ExtensionAPI) {
    * and so does the judge's under judge.maxVerdict "ask". Never-rules, built-in protection and the last look were decided
    * before this and run after it, so it can't overrule them.
    */
-  async function resolve(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Decision> {
+  async function resolve(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any, trace?: Trace): Promise<Decision> {
     // dave-take-the-wheel: a "never" from a rule or setting becomes a question for the model, like any ask. The
     // built-in protection (secrets, the guard's own files) and the last look don't come through here.
     const wheel = config.dial === WHEEL;
@@ -866,6 +867,7 @@ export default function (pi: ExtensionAPI) {
     }
     let final = combine(checks.map((c) => c.verdict));
     const detail = checks.map((c) => c.detail).join(" · ");
+    if (trace) trace.checks = checks.map((c) => ({ by: c.by, who: c.who, verdict: c.verdict, detail: c.detail }));
     // A command built at run time can't be judged from its text, so an "allow" isn't enough.
     const dynamicNote = final === "allow" && d.dynamic ? `, but a command built at run time needs you (${d.dynamic})` : "";
     if (dynamicNote) final = "ask";
@@ -1223,13 +1225,27 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.on("tool_call", async (event, ctx) => {
-    // Built-in protection comes first: it holds with the guard off and whatever guard.jsonc says.
-    const floor = await protect(event, ctx);
-    if (floor?.block) return floor.block;
-    const verdict = on && !floor?.approved ? await gate(event, ctx, floor?.sensitive) : undefined;
-    if (verdict) return verdict;
-    return lastLook(event, ctx);
+    const trace = newTrace();
+    const result = await guardCall(event, ctx, trace);
+    // One line in the audit log for every call, so /dave world can replay how each was decided. Not while the guard is off.
+    if (on) {
+      const { config } = load(ctx.cwd);
+      record(config, ctx, callEntry({
+        tool: event.toolName, input: (event.input ?? {}) as Record<string, unknown>, cwd: ctx.cwd, dial: config.dial,
+        session: String(ctx.sessionManager?.getSessionId?.() ?? ""), blocked: !!result,
+      }, trace));
+    }
+    return result;
   });
+
+  async function guardCall(event: any, ctx: any, trace: Trace) {
+    // Built-in protection comes first: it holds with the guard off and whatever guard.jsonc says.
+    const floor = await protect(event, ctx, trace);
+    if (floor?.block) return floor.block;
+    const verdict = on && !floor?.approved ? await gate(event, ctx, trace, floor?.sensitive) : undefined;
+    if (verdict) return verdict;
+    return lastLook(event, ctx, trace);
+  }
 
   /** What a call touches that's on the built-in lists (guard-protect.ts), with how it touches it. */
   function protectedTouches(toolName: string, input: Record<string, unknown>, cwd: string) {
@@ -1245,7 +1261,7 @@ export default function (pi: ExtensionAPI) {
    * Built-in protection. Secrets: blocked, always. The guard's own files: only with RUN typed by a
    * person. Agent instructions and CI: passed on to the gate, which then always asks.
    */
-  async function protect(event: any, ctx: any): Promise<{ block?: { block: true; reason: string }; approved?: boolean; sensitive?: string } | undefined> {
+  async function protect(event: any, ctx: any, trace: Trace): Promise<{ block?: { block: true; reason: string }; approved?: boolean; sensitive?: string } | undefined> {
     const input = (event.input ?? {}) as Record<string, unknown>;
     const hits = protectedTouches(event.toolName, input, ctx.cwd);
     if (!hits.length) return undefined;
@@ -1260,6 +1276,7 @@ export default function (pi: ExtensionAPI) {
         title: "guard · protected", lead: `DAVE tried to use ${first.what}: ${first.text}. That's always blocked.`, blocks: marked(secrets),
         details: [["protected", `${first.what}, on the guard's built-in list; guard.jsonc can't change that`], ...warned, ["told DAVE", reason]],
       });
+      trace.protection = { what: `${first.what}: ${first.text}`, asked: false };
       return { block: { block: true, reason } };
     }
     const cfg = load(ctx.cwd).config;
@@ -1277,8 +1294,10 @@ export default function (pi: ExtensionAPI) {
           title: "guard · blocked", lead: `DAVE tried to change ${first.what}: ${first.text}. The guard blocked it.`, blocks: marked(guarded),
           details: [["because", "changes to these files need someone to type RUN, and no one was here"], ...warned, ["told DAVE", reason]],
         });
+        trace.protection = { what: `${first.what}: ${first.text}`, asked: false };
         return { block: { block: true, reason } };
       }
+      trace.protection = { what: `${first.what}: ${first.text}`, asked: true };
       const ok = await confirmRun(ctx, {
         lead: `DAVE wants to change ${first.what}: ${first.text}.`, blocks: marked(guarded),
         note: "This is on the guard's built-in protected list. A model that could change these files without you could switch the guard off. Only allow it if you asked for this change.",
@@ -1301,7 +1320,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   // The last look: runs after everything else said yes (see CATASTROPHES).
-  async function lastLook(event: any, ctx: any) {
+  async function lastLook(event: any, ctx: any, trace: Trace) {
     const input = (event.input ?? {}) as Record<string, unknown>;
     const what = catastropheIn(event.toolName, input, ctx.cwd);
     if (!what) return undefined;
@@ -1312,8 +1331,10 @@ export default function (pi: ExtensionAPI) {
         blocks: [subject(event.toolName, input)],
         details: [["because", "it's on the guard's catastrophic list and no one was here to type RUN"], ["told DAVE", reason]],
       });
+      trace.protection = { what, asked: false };
       return { block: true, reason };
     }
+    trace.protection = { what, asked: true };
     const ok = await confirmRun(ctx, {
       lead: `This could ${what}.`, blocks: [subject(event.toolName, input)],
       note: "It was allowed, but it's on the guard's list of catastrophic commands. Are you sure?",
@@ -1383,7 +1404,7 @@ export default function (pi: ExtensionAPI) {
    * answer (once, this session, a saved pattern, a saved rule, or block), so what gets saved is tuned to single commands and
    * steps already covered by a rule or pattern pass silently. The line runs only when every step was approved.
    */
-  async function reviewSteps(ctx: any, d: Decision, config: Config, button?: ExplainButton): Promise<{ block: true; reason: string } | undefined> {
+  async function reviewSteps(ctx: any, d: Decision, config: Config, trace: Trace, button?: ExplainButton): Promise<{ block: true; reason: string } | undefined> {
     const said = `Don't try another way; ask the user what to do instead.`;
     const all = d.steps ?? [];
     const pending = all.filter((s) => s.mode !== "allow" && !stepGrants.has(`${ctx.cwd}\n${s.text}`));
@@ -1406,6 +1427,7 @@ export default function (pi: ExtensionAPI) {
           note: `Each step is answered on its own, and the command runs only if every step is approved.${index === 0 ? " (Set compoundCommands to \"whole\" in guard.jsonc for one question per command.)" : ""}`,
           options,
         }), { explain: button });
+        if (choice) trace.answers.push(choice);
         if (choice === "Allow it for the rest of this session") {
           if (glob) sessionPatterns.unshift({ cwd: ctx.cwd, rule: { pattern: { tool: "bash", glob }, mode: "allow", access: "any", n: 0, why: `run ${brief(step.text)} (this session)` } });
           else stepGrants.add(`${ctx.cwd}\n${step.text}`);
@@ -1430,17 +1452,20 @@ export default function (pi: ExtensionAPI) {
   }
 
   // `sensitive` names a built-in "always ask" file the call changes (AGENTS.md, CI): it can't be allowed silently.
-  async function gate(event: any, ctx: any, sensitive?: string) {
+  async function gate(event: any, ctx: any, trace: Trace, sensitive?: string) {
     const { config } = load(ctx.cwd, ctx);
     const input = (event.input ?? {}) as Record<string, unknown>;
-    let d = await resolve(config, decide(config, event.toolName, input, ctx.cwd), event.toolName, input, ctx.cwd, ctx);
+    const first = decide(config, event.toolName, input, ctx.cwd);
+    trace.first = { layer: layerOfRule(first.rule), says: first.mode, source: first.source, why: first.why };
+    if (first.steps) trace.steps = first.steps.length;
+    let d = await resolve(config, first, event.toolName, input, ctx.cwd, ctx, trace);
     if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive}`, source: `built-in protection: ${sensitive} always asks` };
     const approvalKey = JSON.stringify([ctx.cwd, event.toolName, input]);
     let mode = d.mode;
     // DAVE never turns an approval requirement into implicit permission.
     if (mode === "ask" && allowed.has(approvalKey)) mode = "allow";
     // With nobody to answer (print mode, a crew worker), "ask" is blocked: no answer is never a yes.
-    if (mode === "ask" && !ctx.hasUI) mode = "never";
+    if (mode === "ask" && !ctx.hasUI) { mode = "never"; trace.nobodyThere = true; }
     if (mode === "allow") return undefined;
     if (mode === "never") {
       const reason = `guard: DAVE may not ${d.why} (${d.source}). Don't try another way; tell the user what you wanted to do so they can decide.${RULES_HINT}`;
@@ -1453,7 +1478,7 @@ export default function (pi: ExtensionAPI) {
     const isShell = SHELLS.has(event.toolName);
     // Several steps that need an answer: one question per step (compoundCommands), so what is saved is tuned to single commands.
     if (isShell && config.compoundCommands === "each-step" && (d.steps?.filter((s) => s.mode !== "allow").length ?? 0) > 1) {
-      return reviewSteps(ctx, d, config, explainButton(ctx, config, event.toolName, input));
+      return reviewSteps(ctx, d, config, trace, explainButton(ctx, config, event.toolName, input));
     }
     const choices: CardOption[] = [{ label: "Yes, once", kind: "yes" }, { label: "Yes, for the rest of this session", kind: "yes" }, { label: "No", kind: "no" }];
     const alwaysAllow: CardOption = { label: ALWAYS_ALLOW, kind: "always" }, alwaysBlock: CardOption = { label: ALWAYS_BLOCK, kind: "always" };
@@ -1474,11 +1499,12 @@ export default function (pi: ExtensionAPI) {
     // Back in a follow-up card (or a pattern that can't be saved) returns here; Esc anywhere blocks.
     for (;;) {
       const choice = await askCard(ctx, approval({ tone: d.capped ? "danger" : "ask", lead: `DAVE wants to ${d.why}. Allow it?`, blocks, details, options: choices }), { explain: button });
+      if (choice) trace.answers.push(choice);
       if (choice === TURN_DIAL) {
         const turned = await turnDial(ctx, config, d, button);
         if (turned === "back") continue;
         // The call is decided again under the new dial, so the new setting answers this question too.
-        if (turned === "changed") return gate(event, ctx, sensitive);
+        if (turned === "changed") return gate(event, ctx, trace, sensitive);
         return { block: true, reason: `guard: the user closed the approval; this call was not approved. ${said}` };
       }
       if (choice === "Allow a pattern…" || choice === "Deny a pattern…") {
@@ -1662,6 +1688,7 @@ export default function (pi: ExtensionAPI) {
             const e = JSON.parse(line);
             const when = String(e.ts ?? "").replace("T", " ").slice(5, 16);
             if (e.event === "setting") return { when, event: "setting", text: `${e.what}: ${e.from} → ${e.to}`, sub: `level ${e.level ?? 0} · ${e.scope ?? ""}` };
+            if (e.event === "call") return { when, event: "call", badge: e.final === "block" ? "never" : "allow", text: `${e.tool}: ${e.text}`, sub: `decided by ${e.by}` };
             return { when, event: "decision", badge: String(e.final), text: `${e.tool}: ${e.text}`, sub: (e.checks ?? []).map((c: any) => `${c.by} said ${c.verdict}`).join(" · ") };
           } catch { return { when: "", event: "decision", badge: "ask", text: line.slice(0, 120), sub: "unreadable line" }; }
         });
