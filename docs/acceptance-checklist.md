@@ -260,6 +260,23 @@ See [telegram.md](telegram.md). Claude live-checked a fake Telegram against the 
 | Q7 | Reboot the server (with linger enabled) | "DAVE is online" arrives without anyone logging in | ☐ |
 | Q8 | Open a card, then `systemctl --user stop dave-telegram`; start it again | The old card does nothing; the call was blocked, not run | ☐ |
 
+## R. Model connections (new; roadmap #37; see [connections.md](connections.md))
+
+Claude live-checked this on 2026-11-15 against the real servers, on a **copy** of your config: `check` listed both providers, `update` tagged them and repaired the default, a second run changed nothing, and pi loaded the result. Your real `~/.pi/agent` files were not touched.
+
+| # | Do | Look for | Result |
+|---|---|---|---|
+| R1 | `node scripts/connections.mjs check` | Every provider listed, each model with a tag; `clef-flash…` shows `[decision-s1]`; a default that isn't in models.json is flagged | ☐ |
+| R2 | `node scripts/connections.mjs update` before allowing | "has not been given permission"; nothing written | ☐ |
+| R3 | `node scripts/connections.mjs allow`, then `update --dry-run` | A list of changes, then "(dry run: nothing written)"; files unchanged | ☐ |
+| R4 | `update`, answer **n** to "Apply" | "Left everything as it was" | ☐ |
+| R5 | `update`, answer **y** | Two backups printed (`models.json.dave-backup-…`, `settings.json.dave-backup-…`); names now tagged, ids unchanged; `defaultModel` is a chat model | ☐ |
+| R6 | Run `update` again | "Nothing to change" | ☐ |
+| R7 | Start `pi`, open `/model` | Names carry tags; the decision models are labelled, and the starting model is a chat model | ☐ |
+| R8 | A model you named yourself, then `update` | Its name is kept; your `ollama` provider is only reported, unless you answered y to its question | ☐ |
+| R9 | In pi: `/dave models check`, `/dave models update` | The same report; update asks with a confirm card and changes nothing if you decline | ☐ |
+| R10 | `./setup.sh` on a fresh machine (or `DAVE_ALLOW_CONFIG_EDITS=yes`) | Step 7b asks the question; **No** is the default; with no terminal it asks nothing | ☐ |
+
 ## Live runs by Claude, not by you (2026-11-14)
 
 Claude ran pi 1.5.2 itself with `pi --print --mode json` against your model server (`ollama` at `192.168.1.69:8080`, model

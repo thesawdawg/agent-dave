@@ -16,6 +16,7 @@ import { boardNote } from '../lib/board-summary.ts';
 import { blockedCards } from '../lib/blocked-card.ts';
 import { boardCard, checkCard, refusalCard } from '../lib/board-card.ts';
 import { askCard, plainPrompt } from '../lib/question-card.ts';
+import { modelsCommand } from '../lib/connections/command.ts';
 import { compareSemver, formatSemver } from '../lib/version.ts';
 import { installedVersion, latestRelease, runCommand, whatsNew } from '../lib/version-check.ts';
 import { updateAvailable, upgradeResultCard, versionCard, type VersionReport } from '../lib/version-card.ts';
@@ -118,12 +119,13 @@ export default function dave(pi: ExtensionAPI): void {
     } catch (error) { show(ctx, upgradeResultCard(false, tag, error instanceof Error ? error.message : String(error))); }
   };
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade',
+    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. Model connections: models check|update|allow|revoke',
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
       try {
         if (action === 'version') show(ctx, versionCard(await checkVersion()));
         else if (action === 'upgrade') await upgrade(ctx);
+        else if (action === 'models') await modelsCommand(words, ctx.ui);
         else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
         // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.
         else if (action === 'done' && words[0] === 'force') { await apply('done', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'done', savedAt})); }

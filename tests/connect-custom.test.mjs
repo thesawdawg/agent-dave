@@ -99,7 +99,7 @@ test('connect.mjs keeps a saved connection: no questions on a re-run, refreshed 
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), down);
 });
 
-test('connect.mjs never offers a decision model (clef) as a chat model, and never defaults to one', async (t) => {
+test('connect.mjs tags a decision model (clef) by purpose and never defaults to one', async (t) => {
   const server = createServer((req, res) => {
     if (req.url !== '/v1/models') { res.statusCode = 404; return res.end(); }
     res.setHeader('content-type', 'application/json');
@@ -118,5 +118,11 @@ test('connect.mjs never offers a decision model (clef) as a chat model, and neve
   await child;
 
   assert.equal(JSON.parse(readFileSync(result, 'utf8')).model, 'qwen3-27b');
-  assert.deepEqual(JSON.parse(readFileSync(path.join(agent, 'models.json'), 'utf8')).providers.lab.models.map((m) => m.id), ['qwen3-27b']);
+  const models = JSON.parse(readFileSync(path.join(agent, 'models.json'), 'utf8')).providers.lab.models;
+  assert.deepEqual(models.map((m) => [m.id, m.name]), [
+    ['clef-flash-q4_k_m', '[decision-s1] clef-flash-q4_k_m'],
+    ['clef:27b', '[decision-s1] clef:27b'],
+    ['qwen3-27b', '[chat] qwen3-27b'],
+  ], 'ids are untouched; only the display names carry the tag');
+  assert.deepEqual(JSON.parse(readFileSync(path.join(agent, 'dave-connections.json'), 'utf8')).managed, ['endpoint', 'lab'], 'the new provider is recorded as DAVE\'s');
 });

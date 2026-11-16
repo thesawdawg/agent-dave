@@ -23,6 +23,9 @@ import { createInterface } from "node:readline";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { markManaged } from "../.pi/lib/connections/files.ts";
+import { tagModels } from "../.pi/lib/connections/plan.ts";
+import { capsOf } from "../.pi/lib/connections/purposes.ts";
 
 // The address setup offers by default (a local Ollama), so you can just press Enter.
 const DEFAULT_URL = "http://localhost:11434";
@@ -129,13 +132,19 @@ async function listModels(raw, key, who = "The endpoint", timeoutMs = 15000) {
   return { problem: "address", message: `No model list found there: ${last}.` };
 }
 
-// Decision models (Clef, e.g. `clef:27b`, `clef-flash-q4_k_m`) answer only the System One classification call that the
-// guard's judge makes. They cannot chat, so one picked as the working model fails on every prompt. Keep them out of pi's
-// model list; the judge connection (/guard judge setup) reaches them by its own address.
-const isDecisionModel = (id) => /(^|[/:@_-])clef([-_:.@]|$)/i.test(id);
+// Open WebUI lists arena (blind-comparison) entries too; they aren't real models.
+const usable = (m) => m && typeof m.id === "string" && m.id && !m.arena && m.owned_by !== "arena";
 
-// Open WebUI lists arena (blind-comparison) entries too; they aren't real models. A "usable" model is one that can chat.
-const usable = (m) => m && typeof m.id === "string" && m.id && !m.arena && m.owned_by !== "arena" && !isDecisionModel(m.id);
+/**
+ * The models to save from an endpoint's list: tagged by purpose in their display names ([agent], [chat], [decision-s1] ...;
+ * the id, which pi sends to the API, is untouched). Decision models (Clef) can't chat, so `chat` lists the ids that can, and
+ * only those may become the default model. See scripts/connections.mjs.
+ */
+function buildModels(list) {
+  const live = list.filter(usable);
+  const piModels = live.map(toPiModel).sort((a, b) => a.id.localeCompare(b.id));
+  return tagModels(piModels, live.map((m) => ({ id: m.id, caps: capsOf(m) })));
+}
 
 // pi only sends a thinking level to models marked as reasoning models.
 function isReasoning(m) {
@@ -353,12 +362,12 @@ async function connectCustom(resultFile, currentId = "", currentModel = "") {
   }
   if (!found) { rl?.close(); throw new Error("Couldn't connect to that endpoint. Run setup again with the right address and key."); }
 
-  const models = found.models.filter(usable).map(toPiModel).sort((a, b) => a.id.localeCompare(b.id));
+  const { models, chat } = buildModels(found.models);
   if (!models.length) { rl?.close(); throw new Error(`Connected to ${found.base}, but it lists no models for this key.`); }
   const ids = models.map((m) => m.id);
   let model = env("ENDPOINT_MODEL");
   if (!model) {
-    const fallback = ids.includes(currentModel) ? currentModel : ids[0];
+    const fallback = chat.includes(currentModel) ? currentModel : chat[0] || ids[0];
     say(`  Models at ${found.base}:`);
     ids.forEach((m, i) => say(`    ${i + 1}. ${m}`));
     const answer = await ask(`  Which one should DAVE start on? Pick one [${fallback}], or type a name: `);
@@ -371,6 +380,7 @@ async function connectCustom(resultFile, currentId = "", currentModel = "") {
   // A keyless endpoint still gets a placeholder: pi needs an apiKey for providers that define models.
   config.providers[id] = { name, baseUrl: found.base, api: "openai-completions", apiKey: key || "none", models };
   await saveModels(config);
+  markManaged(id);
   const contextWindow = models.find((m) => m.id === model)?.contextWindow ?? null;
   await writeFile(resultFile, JSON.stringify({ provider: id, model, contextWindow, baseUrl: found.base }) + "\n", "utf8");
   ok(`Connected to ${found.base}; saved ${models.length} model${models.length === 1 ? "" : "s"} as provider "${id}" in ${MODELS_FILE}`);
@@ -399,13 +409,13 @@ async function reuseSaved() {
   const ours = config.providers?.[PROVIDER];
   if (ours?.baseUrl && ours.models?.length) {
     const got = await listModels(ours.baseUrl, ours.apiKey || "", "The saved endpoint", 5000);
-    const models = got.models?.filter(usable).map(toPiModel).sort((a, b) => a.id.localeCompare(b.id));
-    if (models?.length) {
+    const { models, chat } = got.models ? buildModels(got.models) : { models: [], chat: [] };
+    if (models.length) {
       config.providers[PROVIDER] = { ...ours, models };
       await saveModels(config);
       ok(`${ours.baseUrl} answered; ${models.length} model${models.length === 1 ? "" : "s"} listed`);
     } else warn(`Couldn't reach ${ours.baseUrl} just now, so I kept what was saved. Re-enter it with ./setup.sh --reconfigure.`);
-    if (process.argv.includes("--user")) await setUserDefault(config.providers[PROVIDER].models);
+    if (process.argv.includes("--user")) await setUserDefault(config.providers[PROVIDER].models, chat);
   }
   return true;
 }
@@ -436,7 +446,7 @@ async function connect() {
   rl?.close();
   if (!found) throw new Error("Couldn't connect to the endpoint. Run setup again.");
 
-  const models = found.models.filter(usable).map(toPiModel).sort((a, b) => a.id.localeCompare(b.id));
+  const { models, chat } = buildModels(found.models);
   if (!models.length) throw new Error(`Connected to ${found.base}, but it lists no models for this key.`);
 
   const config = await readJson(MODELS_FILE);
@@ -449,10 +459,11 @@ async function connect() {
     models,
   };
   await saveModels(config);
+  markManaged(PROVIDER);
   ok(`Connected to ${found.base}`);
   ok(`${models.length} model${models.length === 1 ? "" : "s"} saved to ${MODELS_FILE}: ${models.map((m) => m.id).join(", ")}`);
 
-  if (process.argv.includes("--user")) return setUserDefault(models);
+  if (process.argv.includes("--user")) return setUserDefault(models, chat);
   const want = await defaultModel();
   if (want && !models.some((m) => m.id === want)) {
     warn(`DAVE's default model, ${want}, isn't on this endpoint. Pick one in pi with /model, or change defaultModel in .pi/settings.json.`);
@@ -463,13 +474,13 @@ async function connect() {
  * User-level install: pi has no project .pi/settings.json to take a default model from, so set one in
  * ~/.pi/agent/settings.json. A default you already chose (another provider, or a model that is on this endpoint) stays.
  */
-async function setUserDefault(models) {
+async function setUserDefault(models, chat) {
   const file = path.join(AGENT_DIR, "settings.json");
   const settings = await readJson(file);
   const have = settings.defaultModel;
   if (have && (settings.defaultProvider !== PROVIDER || models.some((m) => m.id === have))) return;
   const wanted = await defaultModel();
-  const pick = models.find((m) => m.id === wanted) || models[0];
+  const pick = models.find((m) => m.id === wanted && chat.includes(m.id)) || models.find((m) => chat.includes(m.id)) || models[0];
   await writeFile(file, JSON.stringify({ ...settings, defaultProvider: PROVIDER, defaultModel: pick.id }, null, 2) + "\n", "utf8");
   ok(`Default model: ${pick.id}. Change it any time with /model in pi.`);
 }

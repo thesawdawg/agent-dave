@@ -203,6 +203,8 @@ if [ "$USER_MODE" = 1 ]; then
 
   step "7. Connect to a model endpoint"
   node scripts/connect.mjs --user
+  step "7b. Keep model connections accurate"
+  node scripts/connections.mjs setup
 
   step "Done"
   printf '\nStart DAVE in any project folder:\n\n  cd <your project> && pi\n\n'
@@ -246,6 +248,9 @@ fi
 # ---------- 7. Connect to a model endpoint ----------
 step "7. Connect to a model endpoint"
 node scripts/connect.mjs
+
+step "7b. Keep model connections accurate"
+node scripts/connections.mjs setup
 
 # ---------- 8. Personal coding integrations ----------
 step "8. DAVE coding integrations"

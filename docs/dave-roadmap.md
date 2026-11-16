@@ -190,3 +190,11 @@ risk warnings climb and the top level needs `RUN`; every decision is audited per
   - [ ] Hand test on the server: checklist Q1 to Q8
   - [ ] Not in v1: voice, photos, files, group chats, non-Linux hosts; streaming edits
   - [ ] Open: "Always allow" is one tap from "Yes, once" on a phone; consider a confirm step for the save-a-rule options in Telegram sessions
+
+## Tier 12: model connections (2026-11-15, requested by Sawyer)
+
+- [~] **#37 Check, tag and keep model connections accurate.** Setup step 7b asks permission to edit `settings.json` and `models.json`; `scripts/connections.mjs` and `/dave models` verify that models exist, read capabilities, tag names by purpose (`[agent]`, `[chat]`, `[vision]`, `[reasoning]`, `[decision]`, `[decision-s1]`) and repair a missing or decision-model default. See [connections.md](connections.md).
+  - [x] Fixes the bug where a decision model (clef) could become the default: setup tags it and never defaults to one
+  - [x] Pure planning module, two tests, strict type check; live-checked against the real servers on a copy of the config
+  - [ ] Hand test: checklist R1 to R10
+  - [ ] Not done: `scripts/android-setup.sh` and `telegram-setup.sh` don't call the new step yet; tools probe (`[agent]` relies on the server reporting tools); `--probe` for `[agent]`
