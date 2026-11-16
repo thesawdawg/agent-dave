@@ -98,3 +98,25 @@ test('connect.mjs keeps a saved connection: no questions on a re-run, refreshed 
   assert.match(offline.stdout, /Couldn't reach http:\/\/127\.0\.0\.1:1\/v1 just now, so I kept what was saved/);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), down);
 });
+
+test('connect.mjs never offers a decision model (clef) as a chat model, and never defaults to one', async (t) => {
+  const server = createServer((req, res) => {
+    if (req.url !== '/v1/models') { res.statusCode = 404; return res.end(); }
+    res.setHeader('content-type', 'application/json');
+    // Sorted first alphabetically, which used to make it the default.
+    res.end(JSON.stringify({data: [{id: 'clef-flash-q4_k_m'}, {id: 'clef:27b'}, {id: 'qwen3-27b'}]}));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+
+  const agent = mkdtempSync(path.join(tmpdir(), 'dave-connect-'));
+  const result = path.join(agent, 'endpoint.json');
+  const child = run(process.execPath, ['scripts/connect.mjs', '--custom', '--result', result], {
+    env: {...process.env, PI_CODING_AGENT_DIR: agent, ENDPOINT_NAME: 'Lab', ENDPOINT_URL: `http://127.0.0.1:${server.address().port}/v1`},
+  });
+  child.child.stdin.end(); // Enter on the model question: take the default
+  await child;
+
+  assert.equal(JSON.parse(readFileSync(result, 'utf8')).model, 'qwen3-27b');
+  assert.deepEqual(JSON.parse(readFileSync(path.join(agent, 'models.json'), 'utf8')).providers.lab.models.map((m) => m.id), ['qwen3-27b']);
+});

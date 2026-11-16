@@ -129,8 +129,13 @@ async function listModels(raw, key, who = "The endpoint", timeoutMs = 15000) {
   return { problem: "address", message: `No model list found there: ${last}.` };
 }
 
-// Open WebUI lists arena (blind-comparison) entries too; they aren't real models.
-const usable = (m) => m && typeof m.id === "string" && m.id && !m.arena && m.owned_by !== "arena";
+// Decision models (Clef, e.g. `clef:27b`, `clef-flash-q4_k_m`) answer only the System One classification call that the
+// guard's judge makes. They cannot chat, so one picked as the working model fails on every prompt. Keep them out of pi's
+// model list; the judge connection (/guard judge setup) reaches them by its own address.
+const isDecisionModel = (id) => /(^|[/:@_-])clef([-_:.@]|$)/i.test(id);
+
+// Open WebUI lists arena (blind-comparison) entries too; they aren't real models. A "usable" model is one that can chat.
+const usable = (m) => m && typeof m.id === "string" && m.id && !m.arena && m.owned_by !== "arena" && !isDecisionModel(m.id);
 
 // pi only sends a thinking level to models marked as reasoning models.
 function isReasoning(m) {
