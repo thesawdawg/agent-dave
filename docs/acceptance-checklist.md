@@ -275,7 +275,7 @@ Claude live-checked this on 2026-11-15 against the real servers, on a **copy** o
 | R7 | Start `pi`, open `/model` | Names carry tags; the decision models are labelled, and the starting model is a chat model | ☐ |
 | R8 | A model you named yourself, then `update` | Its name is kept; your `ollama` provider is only reported, unless you answered y to its question | ☐ |
 | R9 | In pi: `/dave models check`, `/dave models update` | The same report; update asks with a confirm card and changes nothing if you decline | ☐ |
-| R10 | `./setup.sh` on a fresh machine (or `DAVE_ALLOW_CONFIG_EDITS=yes`) | Step 8 asks the question; **No** is the default; with no terminal it asks nothing | ☐ |
+| R10 | `./setup.sh` on a fresh machine (or `DAVE_ALLOW_CONFIG_EDITS=yes`) | Step 7 asks the question; **No** is the default; with no terminal it asks nothing | ☐ |
 
 ## Live runs by Claude, not by you (2026-11-14)
 
@@ -317,6 +317,16 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | # | Do this | Expect | Done |
 |---|---|---|---|
 | S1 | In pi, run `/dave skills` | Every installed skill with its size and listed/hidden; `Usage:` line | ☐ |
-| S2 | In a terminal: `node scripts/skills.mjs check`, then `node scripts/skills.mjs install` and answer `y` | Missing recommended skills are installed into `~/.agents/skills` by `npx skills@1.6.0` (first run on a real machine); `check` then shows 9 of 9 | ☐ |
+| S2 | In a terminal: `node scripts/skills.mjs check`, then `node scripts/skills.mjs install` and answer `y`, then `n` to the tidy question | The precheck lists what is where; missing recommended skills are cloned from GitHub and appear as real folders (not links) in `~/.pi/agent/skills`; nothing in `~/.agents/skills` changes | ☐ |
+| S5 | Run `node scripts/skills.mjs install` again and answer `y` to the tidy question | Skills moved into `~/.pi/agent/skills`; duplicates and links gone from `~/.agents/skills`; anything you hid or set slash-only is listed as untouched; `/dave skills` still works | ☐ |
 | S3 | `/dave skills hide web-pentest`, then `/reload` and send any prompt; `/export` the session | `web-pentest` is not in the skills list of the first request; `/skill:web-pentest` still loads it | ☐ |
 | S4 | `/dave skills show web-pentest`, send a prompt | It is listed again | ☐ |
+
+## T. Setup finish (roadmap #43)
+
+| # | Do this | Expect | Done |
+|---|---|---|---|
+| T1 | `./setup.sh` on a clean machine, answer the questions | Steps 1 to 9 in order; no Redmine download unless you enabled Redmine | ☐ |
+| T2 | At the end | Banner and a boxed report: pi, DAVE, guard, instructions, model, model upkeep, skills, GitHub, Redmine, helpers. `!` rows say what to fix | ☐ |
+| T3 | `./setup.sh --integrations`, enter a Redmine URL and project | The connector's packages download after the questions; with Redmine blank, nothing downloads | ☐ |
+| T4 | `node scripts/setup-report.mjs > report.txt` | Plain text, no colour codes, same rows | ☐ |

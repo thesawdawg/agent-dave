@@ -174,12 +174,13 @@ less install.sh && sh install.sh
 The one-liner tells you what it will do and asks to continue (`DAVE_YES=1` skips the question). It downloads DAVE into `~/.pi/agent/dave` (`DAVE_REF=<tag>` picks a version, `DAVE_DIR` another folder; it needs `git` and `curl`) and runs `setup.sh` there. `setup.sh` then:
 
 1. checks the machine, and installs Node.js, pi and uv into your home folder if they're missing (no sudo);
-2. installs the Redmine connector's packages;
-3. adds that folder to pi as a package, which loads DAVE's extensions and its `dave`, `coding-task` and `android-files` skills in every project;
-4. puts a default safety policy in `~/.pi/agent/guard.jsonc` and DAVE's instructions in `~/.pi/agent/AGENTS.md`, **only if you don't already have them** (if you have an `AGENTS.md`, DAVE's is saved beside it as `AGENTS.dave.md`);
-5. asks for your model endpoint and sets a default model;
-6. asks whether DAVE may keep your model list accurate and tagged (default no), and whether to install the recommended skills;
-7. offers the optional GitHub and Redmine integrations.
+2. adds that folder to pi as a package, which loads DAVE's extensions and its `dave`, `coding-task` and `android-files` skills in every project;
+3. puts a default safety policy in `~/.pi/agent/guard.jsonc` and DAVE's instructions in `~/.pi/agent/AGENTS.md`, **only if you don't already have them** (if you have an `AGENTS.md`, DAVE's is saved beside it as `AGENTS.dave.md`);
+4. asks for your model endpoint and sets a default model;
+5. asks whether DAVE may keep your model list accurate and tagged (default no);
+6. checks the skill folders pi reads for duplicates, then offers the recommended skills, installed as plain folders in `~/.pi/agent/skills` ([details](docs/skills.md));
+7. offers the optional GitHub and Redmine integrations (the Redmine connector's packages are downloaded only if you turn Redmine on);
+8. ends with a report of what is set up, which you can print again with `node scripts/setup-report.mjs`.
 
 Then `cd` into any project and run `pi`. A project's own `.pi/guard.jsonc` replaces the default policy entirely (they are never merged); copy `~/.pi/agent/guard.jsonc` into the project to start from it. Update with `~/.pi/agent/dave/setup.sh --update`, remove with `~/.pi/agent/dave/setup.sh --uninstall` (your policy, instructions, notes and model settings stay). GitHub, Redmine and the judge are optional: `~/.pi/agent/dave/setup.sh --integrations` and `--judge`.
 

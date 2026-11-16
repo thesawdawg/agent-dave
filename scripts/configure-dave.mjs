@@ -70,7 +70,7 @@ export async function configure(env = process.env) {
     await saveJson(configFile, config);
     console.log(`Saved DAVE settings to ${configFile}; native MCP settings to ${mcpFile}.`);
     console.log('Export DAVE_GITHUB_TOKEN / DAVE_REDMINE_API_KEY (or DAVE_REDMINE_MCP_TOKEN for an external bridge) in the Pi environment for enabled services. No tokens were saved.');
-    if (redmineUrl && !redmineMcp) console.log('Built-in read-only Redmine bridge configured. Its SDK is installed by normal setup.');
+    if (redmineUrl && !redmineMcp) console.log('Built-in read-only Redmine bridge configured. Its packages are installed next (setup does it once Redmine is on).');
     console.log('No connections, packages, workers, or publication were started. Reload Pi after changing settings.');
   } finally { reader?.close(); }
 }

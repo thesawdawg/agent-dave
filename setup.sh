@@ -42,6 +42,21 @@ node_ok() {
     node -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=19)?0:1)' 2>/dev/null
 }
 
+AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+HERE="$(pwd -P)"
+redmine_connector() { npm install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error >/dev/null 2>&1; }
+# True when Redmine is switched on and uses DAVE's built-in connector (an external bridge needs none of these packages).
+redmine_needed() {
+  node -e 'try { const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).redmine; process.exit(r && r.url && !r.mcpUrl ? 0 : 1); } catch { process.exit(1); }' "$AGENT_DIR/dave.json"
+}
+# The connector's packages are downloaded only once Redmine is enabled.
+ensure_redmine() {
+  if ! redmine_needed; then printf '  Redmine is off, so its connector was not downloaded (enable it with ./setup.sh --integrations).\n'
+  elif redmine_connector; then ok "Redmine connector installed"
+  elif [ -d mcp/redmine/node_modules/@modelcontextprotocol/sdk ]; then ok "Redmine connector already installed (no network, using the copy in this folder)"
+  else warn "Couldn't install the Redmine connector's packages. Check the network, then run ./setup.sh --integrations again."; fi
+}
+
 if [ "${1:-}" = "--forget-key" ]; then
   node_ok || fail "Node.js isn't installed, so there's no saved key to remove."
   exec node scripts/connect.mjs --forget-key
@@ -52,7 +67,9 @@ if [ "${1:-}" = "--hub" ]; then
 fi
 if [ "${1:-}" = "--integrations" ]; then
   node_ok || fail "Run ./setup.sh first; integration setup needs Node.js."
-  exec node scripts/configure-dave.mjs
+  node scripts/configure-dave.mjs
+  ensure_redmine
+  exit 0
 fi
 if [ "${1:-}" = "--reconfigure" ]; then
   node_ok || fail "Run ./setup.sh first; this needs Node.js."
@@ -63,9 +80,6 @@ case "${1:-}" in --judge|--forget-judge)
   exec node scripts/connect.mjs "$1"
 esac
 
-AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
-HERE="$(pwd -P)"
-redmine_connector() { npm install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error >/dev/null 2>&1; }
 
 if [ "${1:-}" = "--update" ]; then
   command -v git >/dev/null 2>&1 || fail "git isn't installed, so DAVE can't be updated here."
@@ -76,7 +90,7 @@ if [ "${1:-}" = "--update" ]; then
   if [ -z "$ref" ]; then git pull --ff-only --quiet || fail "Couldn't update: this folder has changes of its own or has left its branch."
   else git checkout --quiet "$ref" || fail "Couldn't switch to $ref: this folder has changes of its own, or there is no such version."
     git symbolic-ref -q HEAD >/dev/null && { git pull --ff-only --quiet || fail "Couldn't update branch $ref."; }; fi
-  node_ok && redmine_connector || warn "Couldn't refresh the Redmine connector's packages."
+  if node_ok; then ensure_redmine; else warn "Node.js isn't available, so the Redmine connector's packages weren't refreshed."; fi
   ok "DAVE is now at $(git describe --tags --always). Restart pi, or type /reload in it."
   exit 0
 fi
@@ -179,18 +193,8 @@ fi
 if uvx mcp-server-fetch --help >/dev/null 2>&1; then ok "fetch server ready"
 else warn "Couldn't download the fetch server. DAVE will still work; web pages won't."; fi
 
-# ---------- 5. DAVE's Redmine connector packages ----------
-step "5. Redmine connector"
-if redmine_connector; then
-  ok "Redmine connector installed"
-elif [ -d mcp/redmine/node_modules/@modelcontextprotocol/sdk ]; then
-  ok "Redmine connector already installed (no network, using the copy in this folder)"
-else
-  warn "Couldn't install the Redmine connector's packages. Check the network, or use the offline bundle, then run ./setup.sh again."
-fi
-
-# ---------- 6. DAVE in every project ----------
-step "6. Adding DAVE to pi for your account"
+# ---------- 5. DAVE in every project ----------
+step "5. Adding DAVE to pi for your account"
 # pi loads the package from this folder without copying it, so updating this folder updates DAVE.
 if pi list 2>/dev/null | grep -Fq "$HERE"; then ok "DAVE is already in pi's package list"
 else pi install "$HERE" >/dev/null 2>&1 || fail "pi couldn't add DAVE from $HERE. Try:  pi install $HERE"; ok "DAVE added to pi (extensions and skills from $HERE)"; fi
@@ -203,24 +207,25 @@ if [ ! -e "$AGENT_DIR/AGENTS.md" ]; then cp AGENTS.md "$AGENT_DIR/AGENTS.md" && 
 elif cmp -s AGENTS.md "$AGENT_DIR/AGENTS.md"; then ok "Your AGENTS.md is already DAVE's"
 else cp AGENTS.md "$AGENT_DIR/AGENTS.dave.md"; warn "You already have an AGENTS.md, so DAVE's is saved beside it as AGENTS.dave.md. Merge what you want."; fi
 
-# ---------- 7. The model ----------
-step "7. Connect to a model endpoint"
+# ---------- 6. The model ----------
+step "6. Connect to a model endpoint"
 node scripts/connect.mjs
 
-step "8. Keep model connections accurate"
+step "7. Keep model connections accurate"
 node scripts/connections.mjs setup
 
-# ---------- 9. Skills ----------
-step "9. General skills"
-node scripts/skills.mjs setup
+# ---------- 8. Skills ----------
+step "8. General skills"
+node scripts/skills.mjs setup || warn "Skills were not installed (see above). Later: node scripts/skills.mjs install"
 
-# ---------- 10. Personal coding integrations ----------
-step "10. DAVE coding integrations"
+# ---------- 9. Personal coding integrations ----------
+step "9. DAVE coding integrations"
 node scripts/configure-dave.mjs
+ensure_redmine
 
-# ---------- 11. VS Code (--dev: where you edit DAVE and run pi) ----------
+# ---------- 10. VS Code (--dev: where you edit DAVE and run pi) ----------
 if [ "$DEV" = 1 ]; then
-  step "11. VS Code"
+  step "10. VS Code"
   # On a Mac, VS Code's code command lives inside the app. Link it next to uv,
   # which is already on your PATH, so every terminal finds it.
   link_mac_code() { # link_mac_code <path to Visual Studio Code.app>
@@ -259,7 +264,7 @@ has_screen() { [ "$(uname -s)" = Darwin ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY
 if [ "$DEV" = 1 ] && command -v code >/dev/null 2>&1 && has_screen && code --profile DAVE "$PWD" >/dev/null 2>&1; then
   ok "Opened this folder in VS Code, in its own DAVE profile (start DAVE in its terminal with pi)"
 fi
-printf '\nStart DAVE in any project folder:\n\n  cd <your project> && pi\n\n'
-printf 'Say yes when pi asks to trust the folder. The first change DAVE wants to make shows you a card.\n'
+node scripts/setup-report.mjs || true
+printf 'Say yes when pi asks to trust a folder. The first change DAVE wants to make shows you a card.\n'
 printf 'More:  %s/setup.sh --integrations (GitHub, Redmine) · --judge · --update · --uninstall\n' "$HERE"
-printf 'Using this terminal instead? Run  source %s  first, so it can find pi.\n' "$profile"
+printf 'Using this terminal instead? Run  source %s  first, so it can find pi.\n\n' "$profile"

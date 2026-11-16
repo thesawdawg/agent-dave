@@ -1,6 +1,5 @@
 {
   "source": "thesawdawg/agent-skills",
-  "installer": "skills@1.6.0",
   "groups": {
     "recommended": {
       "why": "general skills DAVE's own flows lean on (review, QA, memory, dependency checks, System One models, PR review)",
