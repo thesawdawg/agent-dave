@@ -17,13 +17,14 @@ DAVE no longer carries copies of the general skills. They live in
 `node scripts/skills.mjs check` shows what is installed. Installing runs `npx skills@1.6.0 add thesawdawg/agent-skills -g --skill …
 --copy`, which adds folders to `~/.agents/skills`; it asks first and never changes a skill that is already there. To update them
 later, use that same installer (`npx skills@1.6.0 update -g`). What stays in this repo is only DAVE's own: `skills/dave`,
-`.pi/skills/coding-task` and `.pi/skills/android-files`.
+`.pi/skills/coding-task` and `.pi/skills/android-files`. Those are bundled in the repo as real files (no symlinks, nothing
+reached outside the folder), so the repo works as cloned; the installed general skills are an addition, not a requirement.
 
 ## Hide a skill from the model, keep it installed
 
 ```
 /dave skills                 what is listed, how big each entry is, what is hidden
-/dave skills hide web-pentest codex-delegate
+/dave skills hide web-pentest flask-tests
 /dave skills show web-pentest
 ```
 

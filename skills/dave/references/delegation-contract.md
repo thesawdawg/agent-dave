@@ -1,8 +1,8 @@
 # Delegation contract
 
 Direct execution is the default for small tasks. Delegate only when requested or
-permitted and the bounded task benefits from another context. Provider skills
-(`codex-delegate`, `ollama-delegate`) own invocation/session mechanics; this
+permitted and the bounded task benefits from another context. The provider skill
+(`ollama-delegate`) owns invocation/session mechanics; this
 contract owns optional coordination. Text-only Ollama calls cannot edit files.
 
 ## Roster
