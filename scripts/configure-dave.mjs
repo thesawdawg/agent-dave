@@ -5,6 +5,7 @@ import {createInterface} from 'node:readline/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {note, ok, paint, q} from './style.mjs';
 
 /** Validate a service URL without allowing embedded credentials. */
 export function serviceUrl(value) {
@@ -55,9 +56,9 @@ export async function configure(env = process.env) {
   const ask = async (key, label, fallback = '', help = '') => {
     if (env[key] !== undefined) return env[key].trim();
     if (!process.stdin.isTTY) return String(fallback);
-    if (help) console.log(`\n${help}\n`);
+    if (help) { const [first, ...rest] = help.split('\n'); console.log(`\n  ${paint('1;36', first)}${rest.length ? `\n${rest.join('\n')}` : ''}\n`); }
     reader ??= createInterface({input: process.stdin, output: process.stdout});
-    return (await reader.question(`${label}${fallback ? ` [${fallback}]` : ''}: `)).trim() || String(fallback);
+    return (await reader.question(q(`  ${label}${fallback ? ` [${fallback}]` : ''}: `))).trim() || String(fallback);
   };
   try {
     const repository = await ask('DAVE_GITHUB_REPOSITORY', 'GitHub owner/repository (blank skips GitHub)', old.github?.repository || '', GITHUB_HELP);
@@ -82,10 +83,10 @@ export async function configure(env = process.env) {
     await mkdir(directory, {recursive: true, mode: 0o700});
     await saveJson(mcpFile, {...mcp, mcpServers: servers});
     await saveJson(configFile, config);
-    console.log(`Saved DAVE settings to ${configFile}; native MCP settings to ${mcpFile}.`);
-    console.log('Export DAVE_GITHUB_TOKEN / DAVE_REDMINE_API_KEY (or DAVE_REDMINE_MCP_TOKEN for an external bridge) in the Pi environment for enabled services. No tokens were saved.');
-    if (redmineUrl && !redmineMcp) console.log('Built-in read-only Redmine bridge configured. Its packages are installed next (setup does it once Redmine is on).');
-    console.log('No connections, packages, workers, or publication were started. Reload Pi after changing settings.');
+    ok(`Saved your choices to ${configFile.replace(homedir(), '~')} and ${mcpFile.replace(homedir(), '~')}`);
+    note('No tokens were saved. For a service you turned on, export DAVE_GITHUB_TOKEN / DAVE_REDMINE_API_KEY (or DAVE_REDMINE_MCP_TOKEN for an external bridge) before you start pi.');
+    if (redmineUrl && !redmineMcp) note('Built-in read-only Redmine bridge configured. Its packages are installed next.');
+    note('Nothing was connected or started. Reload pi (/reload) after changing settings.');
   } finally { reader?.close(); }
 }
 

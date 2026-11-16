@@ -331,3 +331,5 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | T2 | At the end | Banner and a boxed report: pi, DAVE, guard, instructions, model, model upkeep, skills, GitHub, Redmine, helpers. `!` rows say what to fix | ☐ |
 | T3 | `./setup.sh --integrations`, enter a Redmine URL and project | The connector's packages download after the questions; with Redmine blank, nothing downloads | ☐ |
 | T4 | `node scripts/setup-report.mjs > report.txt` | Plain text, no colour codes, same rows | ☐ |
+| T5 | Run `./setup.sh` in a normal terminal | Banner and a greeting first, then a progress bar and a one-line reason for every step; a spinner while Node, pi, uv, the fetch server or the Redmine packages install; prompts start with a cyan `?`; a failed install shows the end of its output | ☐ |
+| T6 | `NO_COLOR=1 ./setup.sh`, or pipe it through `cat` | Same words, no colour codes, no spinner (a plain `…` line instead) | ☐ |

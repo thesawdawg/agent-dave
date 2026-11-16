@@ -25,7 +25,7 @@ const PI_DIR = path.join(agent, "skills");
 const SHARED_DIR = path.join(homedir(), ".agents/skills");
 const source = process.env.DAVE_SKILLS_SOURCE || `https://github.com/${manifest.source}`;
 const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-const say = (text = "") => process.stdout.write(`${text}\n`);
+import {say, q} from "./style.mjs";
 const YES = ["yes", "y", "1", "true"];
 const tilde = (p) => p.replace(homedir(), "~");
 
@@ -79,11 +79,11 @@ function report(plan) {
 
 async function confirm(question) {
   const rl = createInterface({input: process.stdin, output: process.stdout});
-  try { return !/^n/i.test((await rl.question(`${question} [Y/n] `)).trim()); } finally { rl.close(); }
+  try { return !/^n/i.test((await rl.question(q(`  ${question} [Y/n]: `))).trim()); } finally { rl.close(); }
 }
 async function confirmNo(question) {
   const rl = createInterface({input: process.stdin, output: process.stdout});
-  try { return /^y/i.test((await rl.question(`${question} [y/N] `)).trim()); } finally { rl.close(); }
+  try { return /^y/i.test((await rl.question(q(`  ${question} [y/N]: `))).trim()); } finally { rl.close(); }
 }
 /** An answer from the env var when there is one, else from the terminal, else the default. */
 async function decide(envName, question, {defaultYes}) {

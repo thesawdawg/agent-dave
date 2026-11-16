@@ -6,6 +6,7 @@ import {existsSync, readFileSync} from "node:fs";
 import {homedir} from "node:os";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
+import {banner} from "./style.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const agent = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), ".pi/agent");
@@ -45,16 +46,8 @@ const rows = [
 const mark = {ok: paint("32", "✓"), off: paint("2", "·"), warn: paint("33", "!")};
 const maxDetail = Math.max(...rows.map(([, , d]) => d.length));
 const bar = "─".repeat(18 + maxDetail);
-const art = [
-  " ____   ___     _______ ",
-  "|  _ \\ / \\ \\   / / ____|",
-  "| | | / _ \\ \\ / /|  _|  ",
-  "| |_| / ___ \\ V / | |___ ",
-  "|____/_/   \\_\\_/  |_____|",
-];
-const tint = ["36", "36", "96", "96", "94"]; // cyan to blue, a line at a time
 process.stdout.write("\n");
-art.forEach((line, i) => process.stdout.write(`  ${paint(`1;${tint[i]}`, line)}\n`));
+banner(readFileSync(path.join(root, "scripts/banner.txt"), "utf8").split("\n").filter(Boolean)).forEach(line => process.stdout.write(`${line}\n`));
 process.stdout.write(`  ${paint("2", "Digital Assistant for Various Endeavors")}\n\n`);
 process.stdout.write(`  ╭${bar}╮\n`);
 for (const [state, label, detail] of rows) {

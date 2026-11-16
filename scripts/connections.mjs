@@ -13,6 +13,7 @@
 // A name you wrote yourself is kept. --probe also sends each model a one-token chat request, which is slower.
 // Only providers DAVE created (see "managed" in dave-connections.json) are edited; others are only reported on.
 // Every write first copies the file to <file>.dave-backup-<time>. Without a terminal, --yes is needed to apply.
+import os from "node:os";
 import { createInterface } from "node:readline/promises";
 import { agentDir, applyPlan, readConsent, writeConsent } from "../.pi/lib/connections/files.ts";
 import { planUpdate } from "../.pi/lib/connections/plan.ts";
@@ -23,16 +24,14 @@ const command = args[0] ?? "check";
 const flag = name => args.includes(name);
 const dir = agentDir();
 const interactive = process.stdin.isTTY && process.stdout.isTTY;
-const say = (s = '') => process.stdout.write(s + '\n');
-const ok = s => say(`  \x1b[32m✓\x1b[0m ${s}`);
-const warn = s => say(`  \x1b[33m!\x1b[0m ${s}`);
+import {say, ok, warn, q} from './style.mjs';
 
 /** Asks a yes/no question; `def` is the answer for Enter and for no terminal. */
 async function confirm(question, def) {
   if (!interactive) return def;
   const rl = createInterface({input: process.stdin, output: process.stdout});
   try {
-    const answer = (await rl.question(`  ${question} [${def ? 'Y/n' : 'y/N'}]: `)).trim().toLowerCase();
+    const answer = (await rl.question(q(`  ${question} [${def ? 'Y/n' : 'y/N'}]: `))).trim().toLowerCase();
     return answer ? answer.startsWith('y') : def;
   } finally { rl.close(); }
 }
@@ -74,10 +73,10 @@ async function setup() {
   if (!consent.asked) {
     // Without a terminal and without DAVE_ALLOW_CONFIG_EDITS nobody was asked, so nothing is recorded.
     if (!env && !interactive) return say('  Model connections: not changed. To let DAVE keep them accurate, run: node scripts/connections.mjs allow');
-    say("  DAVE can keep your model connections accurate: check that each model still exists, learn what it can do,");
-    say("  tag it by purpose ([agent] [chat] [vision] [reasoning] [decision] [decision-s1]) and fix a default model that is");
-    say("  missing or can't chat. That means editing settings.json and models.json in " + dir + " (backed up first).");
-    const allow = env ? ['yes', 'y', '1', 'true'].includes(env) : await confirm('May DAVE edit those two files?', false);
+    say("  I check that each model still exists, learn what it can do, tag it by purpose");
+    say("  ([agent] [chat] [vision] [reasoning] [decision] [decision-s1]) and fix a default model that is missing or can't chat.");
+    say("  That means editing settings.json and models.json in " + dir.replace(os.homedir(), '~') + " (backed up first).");
+    const allow = env ? ['yes', 'y', '1', 'true'].includes(env) : await confirm('May I edit those two files?', false);
     writeConsent({...consent, asked: true, mayModify: allow}, dir);
     ok(allow ? 'Allowed. Change your mind any time: node scripts/connections.mjs revoke' : 'Not allowed. DAVE won\'t touch those files. Allow later: node scripts/connections.mjs allow');
   }

@@ -6,7 +6,7 @@ and it backs both up first.**
 
 ## The permission
 
-Setup asks once (setup step 7): *May DAVE edit settings.json and models.json?* The default is **No**. Without a terminal setup asks
+Setup asks once (setup step 7): *May I edit those two files (settings.json and models.json)?* The default is **No**. Without a terminal setup asks
 nothing and records nothing; `DAVE_ALLOW_CONFIG_EDITS=yes` answers it for scripts. The answer lives in
 `~/.pi/agent/dave-connections.json`, with the list of providers DAVE created (`managed`, always including `endpoint`).
 

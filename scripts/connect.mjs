@@ -37,9 +37,7 @@ const AGENT_DIR = path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(os.h
 const MODELS_FILE = path.join(AGENT_DIR, "models.json");
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-const say = (s = "") => process.stdout.write(s + "\n");
-const ok = (s) => say(`  \x1b[32m✓\x1b[0m ${s}`);
-const warn = (s) => say(`  \x1b[33m!\x1b[0m ${s}`);
+import { say, ok, warn, q } from "./style.mjs";
 
 // ---------- prompts ----------
 // One shared reader: separate readers on piped input can each swallow lines.
@@ -62,7 +60,7 @@ function reader() {
 }
 function ask(question, { hidden = false } = {}) {
   if (hidden && process.stdin.isTTY) return askHidden(question);
-  process.stdout.write(question);
+  process.stdout.write(q(question));
   reader();
   if (lines.length) return Promise.resolve(lines.shift().trim());
   if (ended) return Promise.resolve("");
@@ -75,7 +73,7 @@ function askHidden(question) {
   const { stdin, stdout } = process;
   return new Promise((resolve) => {
     let value = "";
-    stdout.write(question);
+    stdout.write(q(question));
     stdin.setRawMode(true);
     stdin.resume();
     stdin.setEncoding("utf8");

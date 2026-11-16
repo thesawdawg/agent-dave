@@ -21,10 +21,56 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; }
-warn() { printf '  \033[33m!\033[0m %s\n' "$1"; }
-fail() { printf '  \033[31m✗\033[0m %s\n' "$1"; exit 1; }
-step() { printf '\n\033[1m%s\033[0m\n' "$1"; }
+# ---------- look and feel: colour, spinners and a progress bar only on a real terminal (never with NO_COLOR) ----------
+FANCY=0
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then FANCY=1; fi
+if [ "$FANCY" = 1 ]; then
+  RESET=$'\033[0m'; BOLD=$'\033[1m'; DIM=$'\033[2m'; RED=$'\033[31m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; CYAN=$'\033[1;36m'
+  TINT=($'\033[1;36m' $'\033[1;36m' $'\033[1;96m' $'\033[1;96m' $'\033[1;94m')
+else
+  RESET=''; BOLD=''; DIM=''; RED=''; GREEN=''; YELLOW=''; CYAN=''; TINT=('' '' '' '' '')
+fi
+ok()   { printf '  %s✓%s %s\n' "$GREEN" "$RESET" "$1"; }
+warn() { printf '  %s!%s %s\n' "$YELLOW" "$RESET" "$1"; }
+fail() { printf '  %s✗%s %s\n' "$RED" "$RESET" "$1"; exit 1; }
+tilde() { printf '%s' "${1/#$HOME/\~}"; }
+note() { printf '  %s%s%s\n' "$DIM" "$1" "$RESET"; }
+
+# A step header with a progress bar and a line saying why the step exists: step "Title" "why".
+STEP=0; TOTAL=9
+step() {
+  STEP=$((STEP + 1))
+  local bar='' i
+  for ((i = 1; i <= TOTAL; i++)); do if [ "$i" -le "$STEP" ]; then bar="$bar▰"; else bar="$bar▱"; fi; done
+  printf '\n  %s%s%s  %sStep %d of %d%s · %s%s%s\n' "$CYAN" "$bar" "$RESET" "$DIM" "$STEP" "$TOTAL" "$RESET" "$BOLD" "$1" "$RESET"
+  if [ -n "${2:-}" ]; then printf '  %s%s%s\n' "$DIM" "$2" "$RESET"; fi
+  return 0
+}
+
+# spin "message" command args...: runs a slow command quietly, with a spinner on a terminal (a plain line otherwise).
+# Its output is kept; if the command fails, the end of it is shown.
+spin() {
+  local message="$1"; shift
+  local frames=(⠋ ⠙ ⠹ ⠸ ⠼ ⠴ ⠦ ⠧ ⠇ ⠏) i=0 pid rc=0 log
+  log="$(mktemp "${TMPDIR:-/tmp}/dave-setup.XXXXXX")"
+  if [ "$FANCY" != 1 ]; then printf '  … %s\n' "$message"; fi
+  "$@" >"$log" 2>&1 & pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$FANCY" = 1 ]; then printf '\r  %s%s%s %s' "$CYAN" "${frames[i % 10]}" "$RESET" "$message"; fi
+    i=$((i + 1)); sleep 0.1
+  done
+  wait "$pid" || rc=$?
+  if [ "$FANCY" = 1 ]; then printf '\r\033[K'; fi
+  if [ "$rc" -ne 0 ]; then tail -n 8 "$log" | sed 's/^/    /'; fi
+  rm -f "$log"
+  return "$rc"
+}
+
+# The DAVE banner, from the same file the closing report uses.
+banner() {
+  local i=0 line
+  while IFS= read -r line; do printf '  %s%s%s\n' "${TINT[i % 5]}" "$line" "$RESET"; i=$((i + 1)); done < "$HERE/scripts/banner.txt"
+}
 
 # Where the installers come from. Override only to use a local mirror.
 PI_INSTALL_URL="${PI_INSTALL_URL:-https://pi.dev/install.sh}"
@@ -44,7 +90,7 @@ node_ok() {
 
 AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 HERE="$(pwd -P)"
-redmine_connector() { npm install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error >/dev/null 2>&1; }
+redmine_connector() { spin "Downloading the Redmine connector packages" npm install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error; }
 # True when Redmine is switched on and uses DAVE's built-in connector (an external bridge needs none of these packages).
 redmine_needed() {
   node -e 'try { const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).redmine; process.exit(r && r.url && !r.mcpUrl ? 0 : 1); } catch { process.exit(1); }' "$AGENT_DIR/dave.json"
@@ -104,10 +150,17 @@ DEV=0
 [ "${1:-}" = "--dev" ] && DEV=1
 case "${1:-}" in ""|--dev) ;; *) fail "Unknown option ${1}. See the top of this file for what setup.sh accepts." ;; esac
 
-printf '\033[1mSetting up DAVE\033[0m\n'
+TOTAL=9; [ "$DEV" = 1 ] && TOTAL=10
+printf '\n'
+banner
+printf '  %sDigital Assistant for Various Endeavors%s\n\n' "$DIM" "$RESET"
+printf '  %sHi, I am DAVE.%s Let us get me set up. It takes a few minutes, nothing needs sudo,\n' "$BOLD" "$RESET"
+printf '  and I will ask before I change any of your files.\n'
+if [ "$DEV" = 1 ]; then note "Plan: this machine → Node.js → pi → uv → DAVE in pi → your model → model upkeep → skills → integrations → VS Code"
+else note "Plan: this machine → Node.js → pi → uv → DAVE in pi → your model → model upkeep → skills → integrations"; fi
 
 # ---------- 1. What setup can't install without sudo ----------
-step "1. Checking this machine"
+step "Checking this machine" "Making sure the basics are here. Nothing is installed in this step."
 missing=""
 for tool in curl tar; do command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"; done
 [ "$(uname -s)" = Linux ] && ! command -v xz >/dev/null 2>&1 && missing="$missing xz"
@@ -130,7 +183,7 @@ get_pi_installer() {
 }
 
 # ---------- 2. Node.js (pi's own standalone copy, no sudo) ----------
-step "2. Node.js"
+step "Node.js" "pi runs on it. If yours is missing or older than 22.19, I install a private copy in your home folder."
 if node_ok; then
   ok "Node.js $(node --version)"
 else
@@ -138,21 +191,21 @@ else
   # Reuse the installer's own verified Node.js download, without running the rest of it.
   [ "$(tail -n 1 "$PI_INSTALLER")" = 'pi_installer_main "$@"' ] || fail "pi's installer has changed shape; install pi by hand from https://pi.dev, then run ./setup.sh again."
   sed '$d' "$PI_INSTALLER" > "$PI_INSTALLER.lib"
-  sh -c 'set -eu; . "$1"; install_node_standalone' sh "$PI_INSTALLER.lib" || fail "Couldn't install Node.js."
+  spin "Installing Node.js (a private copy)" sh -c 'set -eu; . "$1"; install_node_standalone' sh "$PI_INSTALLER.lib" || fail "Couldn't install Node.js."
   hash -r
   node_ok || fail "Node.js installed, but it doesn't run. Ask for help."
   ok "Node.js $(node --version), in $(dirname "$NODE_BIN")"
 fi
 
 # ---------- 3. pi ----------
-step "3. pi"
+step "pi" "The coding agent I live inside."
 if command -v pi >/dev/null 2>&1 && pi --version >/dev/null 2>&1; then
   ok "pi $(pi --version 2>/dev/null | head -n 1) is already installed"
 else
   get_pi_installer
   # Run the installer with no terminal attached, so it takes its defaults:
   # install pi, and don't stop to ask whether to start it.
-  node -e '
+  spin "Installing pi" node -e '
     const { spawn } = require("child_process");
     const child = spawn("sh", [process.argv[1]], { detached: true, stdio: ["ignore", "inherit", "inherit"] });
     child.on("exit", (code) => process.exit(code ?? 1));' "$PI_INSTALLER" || fail "pi's installer stopped with an error (shown above)."
@@ -171,11 +224,12 @@ if ! grep -Fqx "$path_line" "$profile" 2>/dev/null; then
 fi
 
 # ---------- 4. uv (runs the fetch server) ----------
-step "4. uv"
+step "uv" "Runs the web-page fetch server, so I can read pages you point me at."
 if [ -x "$UV_BIN/uvx" ]; then
   ok "uv $("$UV_BIN/uv" --version 2>/dev/null | cut -d' ' -f2) is already installed"
 else
-  curl -LsSf "$UV_INSTALL_URL" | env UV_INSTALL_DIR="$UV_BIN" UV_NO_MODIFY_PATH=1 sh -s -- --quiet || fail "Couldn't install uv."
+  install_uv() { curl -LsSf "$UV_INSTALL_URL" | env UV_INSTALL_DIR="$UV_BIN" UV_NO_MODIFY_PATH=1 sh -s -- --quiet; }
+  spin "Installing uv" install_uv || fail "Couldn't install uv."
   hash -r
   [ -x "$UV_BIN/uvx" ] || fail "uv installed, but uvx isn't in $UV_BIN. Ask for help."
   ok "uv $("$UV_BIN/uv" --version 2>/dev/null | cut -d' ' -f2), in $UV_BIN"
@@ -185,50 +239,49 @@ fi
 pi_dir="$(dirname "$(command -v pi)")"
 if [ "$pi_dir" != "$UV_BIN" ]; then
   if ln -sf "$UV_BIN/uv" "$pi_dir/uv" 2>/dev/null && ln -sf "$UV_BIN/uvx" "$pi_dir/uvx" 2>/dev/null; then
-    ok "uvx linked next to pi, in $pi_dir"
+    ok "uvx linked next to pi, in $(tilde "$pi_dir")"
   else
     warn "Couldn't link uvx next to pi. If /mcp shows fetch as failed, open a new terminal and start pi again."
   fi
 fi
-if uvx mcp-server-fetch --help >/dev/null 2>&1; then ok "fetch server ready"
+if spin "Warming up the fetch server" uvx mcp-server-fetch --help; then ok "fetch server ready"
 else warn "Couldn't download the fetch server. DAVE will still work; web pages won't."; fi
 
 # ---------- 5. DAVE in every project ----------
-step "5. Adding DAVE to pi for your account"
+step "Adding DAVE to pi" "So I show up in every project folder, with a default safety policy and my instructions (yours are never overwritten)."
 # pi loads the package from this folder without copying it, so updating this folder updates DAVE.
 if pi list 2>/dev/null | grep -Fq "$HERE"; then ok "DAVE is already in pi's package list"
-else pi install "$HERE" >/dev/null 2>&1 || fail "pi couldn't add DAVE from $HERE. Try:  pi install $HERE"; ok "DAVE added to pi (extensions and skills from $HERE)"; fi
+else spin "Adding DAVE to pi" pi install "$HERE" || fail "pi couldn't add DAVE from $HERE. Try:  pi install $HERE"; ok "DAVE added to pi (extensions and skills from $HERE)"; fi
 mkdir -p "$AGENT_DIR"
 # Your own files are never overwritten.
-if [ -e "$AGENT_DIR/guard.jsonc" ]; then ok "Kept your safety policy ($AGENT_DIR/guard.jsonc)"
+if [ -e "$AGENT_DIR/guard.jsonc" ]; then ok "Kept your safety policy ($(tilde "$AGENT_DIR")/guard.jsonc)"
 else sed "s|\./dave/\.pi/guard\.schema\.json|$HERE/.pi/guard.schema.json|" templates/guard.jsonc > "$AGENT_DIR/guard.jsonc" &&
-  ok "Default safety policy for folders without their own: $AGENT_DIR/guard.jsonc"; fi
-if [ ! -e "$AGENT_DIR/AGENTS.md" ]; then cp AGENTS.md "$AGENT_DIR/AGENTS.md" && ok "DAVE's instructions: $AGENT_DIR/AGENTS.md (edit it to make DAVE yours)"
+  ok "Default safety policy for folders without their own: $(tilde "$AGENT_DIR")/guard.jsonc"; fi
+if [ ! -e "$AGENT_DIR/AGENTS.md" ]; then cp AGENTS.md "$AGENT_DIR/AGENTS.md" && ok "DAVE's instructions: $(tilde "$AGENT_DIR")/AGENTS.md (edit it to make DAVE yours)"
 elif cmp -s AGENTS.md "$AGENT_DIR/AGENTS.md"; then ok "Your AGENTS.md is already DAVE's"
 else cp AGENTS.md "$AGENT_DIR/AGENTS.dave.md"; warn "You already have an AGENTS.md, so DAVE's is saved beside it as AGENTS.dave.md. Merge what you want."; fi
 
 # ---------- 6. The model ----------
-step "6. Connect to a model endpoint"
+step "Your model" "The brain I think with: a model on your computer (Ollama) or any OpenAI-compatible endpoint."
 node scripts/connect.mjs
 
-step "7. Keep model connections accurate"
+step "Model upkeep" "Optional: I can check your models still exist and tag them by purpose. I only edit your model files if you say yes."
 node scripts/connections.mjs setup
 
 # ---------- 8. Skills ----------
-step "8. General skills"
+step "Skills" "Instruction manuals I open only when a task needs one, kept in the shared ~/.agents/skills folder."
 node scripts/skills.mjs setup || warn "Skills were not installed (see above). Later: node scripts/skills.mjs install"
 
 # ---------- 9. Personal coding integrations ----------
-step "9. DAVE coding integrations"
-printf '  Optional: connect DAVE to GitHub and Redmine, and set how many helpers it may run. Press Enter to skip anything.\n'
-printf '  Only names, addresses and limits are saved here; tokens are never stored (you export them when you start pi).\n'
-printf '  Change any of it later with: %s/setup.sh --integrations\n' "$HERE"
+step "Integrations" "Optional: GitHub, Redmine and how many helpers I may run."
+note "Press Enter to skip anything. Only names, addresses and limits are saved here; tokens never are (you export them when you start pi)."
+note "Change any of it later with: $HERE/setup.sh --integrations"
 node scripts/configure-dave.mjs
 ensure_redmine
 
 # ---------- 10. VS Code (--dev: where you edit DAVE and run pi) ----------
 if [ "$DEV" = 1 ]; then
-  step "10. VS Code"
+  step "VS Code" "Where you edit DAVE and run pi (only with --dev)."
   # On a Mac, VS Code's code command lives inside the app. Link it next to uv,
   # which is already on your PATH, so every terminal finds it.
   link_mac_code() { # link_mac_code <path to Visual Studio Code.app>
@@ -260,7 +313,7 @@ if [ "$DEV" = 1 ]; then
 fi
 
 # ---------- Done ----------
-step "Done"
+printf '\n  %s━━ All done ━━%s\n'  "$CYAN" "$RESET"
 # Opened from here, VS Code starts with this script's PATH, so its terminal finds pi.
 # The DAVE profile starts empty: no extensions, so nothing else competes with DAVE. Skipped without a screen (an SSH session, for example).
 has_screen() { [ "$(uname -s)" = Darwin ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
