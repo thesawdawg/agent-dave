@@ -8,7 +8,7 @@
 #   bash scripts/telegram-setup.sh --print-unit            print the systemd unit and exit (changes nothing)
 #   bash scripts/telegram-setup.sh --uninstall             stop and remove the service (keeps ~/.dave/telegram.json)
 #
-# Needs first: node 22.19+, pi (setup.sh --user), and a connected model provider. TELEGRAM_BOT_TOKEN and
+# Needs first: node 22.19+, pi (setup.sh), and a connected model provider. TELEGRAM_BOT_TOKEN and
 # TELEGRAM_USER_ID in the environment answer the two questions. Reruns keep the saved config.
 # A fresh install reaches ONE empty folder (~/.dave/telegram/workspace); add more only on purpose.
 set -euo pipefail
@@ -77,7 +77,7 @@ esac
 
 need_node
 need_systemd
-command -v pi >/dev/null || fail "pi is not installed; run setup.sh --user first"
+command -v pi >/dev/null || fail "pi is not installed; run setup.sh first"
 ok "pi $(pi --version 2>/dev/null | head -1)"
 dave check
 

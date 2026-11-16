@@ -415,7 +415,7 @@ async function reuseSaved() {
       await saveModels(config);
       ok(`${ours.baseUrl} answered; ${models.length} model${models.length === 1 ? "" : "s"} listed`);
     } else warn(`Couldn't reach ${ours.baseUrl} just now, so I kept what was saved. Re-enter it with ./setup.sh --reconfigure.`);
-    if (process.argv.includes("--user")) await setUserDefault(config.providers[PROVIDER].models, chat);
+    await setUserDefault(config.providers[PROVIDER].models, chat);
   }
   return true;
 }
@@ -463,7 +463,7 @@ async function connect() {
   ok(`Connected to ${found.base}`);
   ok(`${models.length} model${models.length === 1 ? "" : "s"} saved to ${MODELS_FILE}: ${models.map((m) => m.id).join(", ")}`);
 
-  if (process.argv.includes("--user")) return setUserDefault(models, chat);
+  return setUserDefault(models, chat);
   const want = await defaultModel();
   if (want && !models.some((m) => m.id === want)) {
     warn(`DAVE's default model, ${want}, isn't on this endpoint. Pick one in pi with /model, or change defaultModel in .pi/settings.json.`);
@@ -471,7 +471,7 @@ async function connect() {
 }
 
 /**
- * User-level install: pi has no project .pi/settings.json to take a default model from, so set one in
+ * DAVE is installed for the account, so pi may be started in a folder with no .pi/settings.json; set a default model in
  * ~/.pi/agent/settings.json. A default you already chose (another provider, or a model that is on this endpoint) stays.
  */
 async function setUserDefault(models, chat) {

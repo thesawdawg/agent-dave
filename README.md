@@ -153,9 +153,12 @@ Want it tighter? Each of these is enforced by pi, not by the model:
 
 Setup installs everything else in your home folder, with no sudo or administrator password: [pi](https://pi.dev) (with its own Node.js), [uv](https://docs.astral.sh/uv/) for the fetch server, and, on Windows, a private copy of Git Bash for pi.
 
-## Install for your whole account (Linux and macOS)
+## Install (Linux and macOS)
 
-One command puts DAVE in your user-level pi, so it works in **every** project folder, not just this one:
+`setup.sh` is the one installer. It puts DAVE in your user-level pi, so it works in **every** project folder. Two ways to start it, same result:
+
+- **Already cloned?** `git clone https://github.com/thesawdawg/agent-dave && cd agent-dave && ./setup.sh`
+- **Nothing yet?** One command downloads DAVE and runs that same `setup.sh` (`install.sh` only does the download):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/thesawdawg/agent-dave/main/install.sh | sh
@@ -168,13 +171,15 @@ curl -fsSL https://raw.githubusercontent.com/thesawdawg/agent-dave/main/install.
 less install.sh && sh install.sh
 ```
 
-It tells you what it will do and asks to continue (`DAVE_YES=1` skips the question). Then it:
+The one-liner tells you what it will do and asks to continue (`DAVE_YES=1` skips the question). It downloads DAVE into `~/.pi/agent/dave` (`DAVE_REF=<tag>` picks a version, `DAVE_DIR` another folder; it needs `git` and `curl`) and runs `setup.sh` there. `setup.sh` then:
 
-1. downloads DAVE into `~/.pi/agent/dave` (`DAVE_REF=<tag>` picks a version, `DAVE_DIR` another folder);
-2. installs pi, Node.js and uv into your home folder if they're missing (no sudo; it needs `git` and `curl`);
-3. adds that folder to pi as a package, which loads DAVE's extensions and its `dave`, `coding-task` and `memory` skills in every project;
+1. checks the machine, and installs Node.js, pi and uv into your home folder if they're missing (no sudo);
+2. installs the Redmine connector's packages;
+3. adds that folder to pi as a package, which loads DAVE's extensions and its `dave`, `coding-task` and `android-files` skills in every project;
 4. puts a default safety policy in `~/.pi/agent/guard.jsonc` and DAVE's instructions in `~/.pi/agent/AGENTS.md`, **only if you don't already have them** (if you have an `AGENTS.md`, DAVE's is saved beside it as `AGENTS.dave.md`);
-5. asks for your model endpoint and sets a default model.
+5. asks for your model endpoint and sets a default model;
+6. asks whether DAVE may keep your model list accurate and tagged (default no), and whether to install the recommended skills;
+7. offers the optional GitHub and Redmine integrations.
 
 Then `cd` into any project and run `pi`. A project's own `.pi/guard.jsonc` replaces the default policy entirely (they are never merged); copy `~/.pi/agent/guard.jsonc` into the project to start from it. Update with `~/.pi/agent/dave/setup.sh --update`, remove with `~/.pi/agent/dave/setup.sh --uninstall` (your policy, instructions, notes and model settings stay). GitHub, Redmine and the judge are optional: `~/.pi/agent/dave/setup.sh --integrations` and `--judge`.
 
@@ -184,15 +189,13 @@ DAVE has [real versions](docs/versioning.md): every release is a `vX.Y.Z` tag, a
 
 Running setup again keeps the model connection you already saved (`./setup.sh --reconfigure` asks again).
 
-## Quick start (working inside this repo)
+## Working on DAVE itself
 
-Linux or macOS:
+Linux or macOS: `./setup.sh --dev` does everything above, plus commit-message checks and a DAVE profile in VS Code (it opens this folder there at the end).
 
-```bash
-git clone https://github.com/thesawdawg/agent-dave && cd agent-dave && ./setup.sh
-```
+## Windows
 
-Windows (PowerShell):
+Windows (PowerShell) has its own script, which still works inside this folder only and does not yet have the account-wide steps above:
 
 ```powershell
 git clone https://github.com/thesawdawg/agent-dave

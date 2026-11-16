@@ -235,7 +235,7 @@ Needs a published release newer than the one you have installed, so run P2 onwar
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| P1 | Run the install again (or `~/.pi/agent/dave/setup.sh --user`) on a machine that already ran it | "Using your saved model connection: …"; no address or key is asked; your default model is unchanged | ☐ |
+| P1 | Run the install again (or `~/.pi/agent/dave/setup.sh`) on a machine that already ran it | "Using your saved model connection: …"; no address or key is asked; your default model is unchanged | ☐ |
 | P2 | `./setup.sh --reconfigure` | It asks for the address and key again | ☐ |
 | P3 | `/dave version` when up to date | A card: "DAVE 0.x.y is the newest release", no network password prompt | ☐ |
 | P4 | `/dave version` when a newer release exists | "update available", the new version, and a "What's new" list with the written summary first | ☐ |
@@ -275,7 +275,7 @@ Claude live-checked this on 2026-11-15 against the real servers, on a **copy** o
 | R7 | Start `pi`, open `/model` | Names carry tags; the decision models are labelled, and the starting model is a chat model | ☐ |
 | R8 | A model you named yourself, then `update` | Its name is kept; your `ollama` provider is only reported, unless you answered y to its question | ☐ |
 | R9 | In pi: `/dave models check`, `/dave models update` | The same report; update asks with a confirm card and changes nothing if you decline | ☐ |
-| R10 | `./setup.sh` on a fresh machine (or `DAVE_ALLOW_CONFIG_EDITS=yes`) | Step 7b asks the question; **No** is the default; with no terminal it asks nothing | ☐ |
+| R10 | `./setup.sh` on a fresh machine (or `DAVE_ALLOW_CONFIG_EDITS=yes`) | Step 8 asks the question; **No** is the default; with no terminal it asks nothing | ☐ |
 
 ## Live runs by Claude, not by you (2026-11-14)
 

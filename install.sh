@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install DAVE for your user account, in one command:
+# Install DAVE for your user account, in one command. This only downloads DAVE; the work is done by setup.sh in the download:
 #
 #   curl -fsSL https://raw.githubusercontent.com/thesawdawg/agent-dave/main/install.sh | sh
 #
@@ -10,7 +10,7 @@
 #
 # What it does, and nothing else:
 #   1. downloads DAVE (git clone) into ~/.pi/agent/dave
-#   2. runs that copy's  setup.sh --user : installs pi, Node.js and uv into your home folder if they are missing,
+#   2. runs that copy's  setup.sh : installs pi, Node.js and uv into your home folder if they are missing,
 #      adds DAVE to pi, places a default safety policy and AGENTS.md in ~/.pi/agent if you have none,
 #      and asks which model endpoint to use
 # Nothing here needs sudo. It never overwrites a file of yours.
@@ -69,5 +69,5 @@ else
 fi
 
 # The setup's own questions (model address, key) read from the terminal too.
-if [ -n "$TTY" ]; then exec "$DEST/setup.sh" --user <"$TTY"; fi
-exec "$DEST/setup.sh" --user </dev/null
+if [ -n "$TTY" ]; then exec "$DEST/setup.sh" <"$TTY"; fi
+exec "$DEST/setup.sh" </dev/null

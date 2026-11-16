@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
-# Set up DAVE on Linux or macOS. Nothing here needs sudo.
+# Set up DAVE on Linux or macOS, for your whole user account. Nothing here needs sudo.
 #
-#   ./setup.sh               install pi, Node.js and uv, connect to a model endpoint, then open VS Code
-#   ./setup.sh --forget-key  remove the saved model key (run it on shared machines afterward)
-#   ./setup.sh --integrations  configure GitHub, Redmine and worker limits
-#   ./setup.sh --reconfigure ask for the model endpoint again (a saved connection is otherwise kept)
-#   ./setup.sh --judge       connect the guard's judge, a separate decision model (advanced)
-#   ./setup.sh --forget-judge  remove the judge connection
+#   ./setup.sh               install pi, Node.js and uv if missing, add DAVE to pi (it then loads in every project folder),
+#                            place a default safety policy and AGENTS.md in ~/.pi/agent (never overwriting yours),
+#                            connect a model endpoint, keep the model list accurate, install the recommended skills
+#                            and offer the GitHub/Redmine integrations. Each change to your files asks first.
+#   ./setup.sh --dev         the same, plus what you need to work on DAVE itself: commit-message checks and a DAVE profile in VS Code
 #
-# For your whole user account (what install.sh runs): DAVE loads in every project folder, not just this one.
-#   ./setup.sh --user        everything above except VS Code, then add this folder to pi as a package,
-#                            and place a default safety policy and AGENTS.md in ~/.pi/agent (never overwriting yours)
+# Later:
 #   ./setup.sh --update      move this folder to the newest release (DAVE_REF=<tag or branch> picks another)
 #   ./setup.sh --uninstall   take DAVE out of pi again (your settings and notes stay)
+#   ./setup.sh --reconfigure ask for the model endpoint again (a saved connection is otherwise kept)
+#   ./setup.sh --integrations  configure GitHub, Redmine and worker limits
+#   ./setup.sh --forget-key  remove the saved model key (run it on shared machines afterward)
+#   ./setup.sh --judge       connect the guard's judge, a separate decision model (advanced); --forget-judge removes it
 #
+# install.sh (the curl one-liner) only downloads DAVE and then runs this script.
 # Safe to run again: anything already installed is kept.
 # On Windows, use setup.ps1 instead.
 set -euo pipefail
@@ -84,8 +86,9 @@ if [ "${1:-}" = "--uninstall" ]; then
   printf '  Left in place (delete by hand if you want them gone):\n    %s/guard.jsonc  %s/AGENTS.md  %s/guard-models.json  %s/guard-audit.jsonl  %s/dave.json\n    this folder: %s\n' "$AGENT_DIR" "$AGENT_DIR" "$AGENT_DIR" "$AGENT_DIR" "$AGENT_DIR" "$HERE"
   exit 0
 fi
-USER_MODE=0
-[ "${1:-}" = "--user" ] && USER_MODE=1
+DEV=0
+[ "${1:-}" = "--dev" ] && DEV=1
+case "${1:-}" in ""|--dev) ;; *) fail "Unknown option ${1}. See the top of this file for what setup.sh accepts." ;; esac
 
 printf '\033[1mSetting up DAVE\033[0m\n'
 
@@ -99,8 +102,8 @@ if [ -n "$missing" ]; then
 fi
 ok "curl and tar are here"
 command -v git >/dev/null 2>&1 && ok "git is here" || warn "git isn't installed. You can still use this copy of the repo."
-# Working on DAVE itself: commit messages are checked against Conventional Commits (a user-level install never commits).
-if [ "$USER_MODE" = 0 ] && [ -d .git ] && command -v git >/dev/null 2>&1; then
+# Working on DAVE itself: commit messages are checked against Conventional Commits (a normal install never commits).
+if [ "$DEV" = 1 ] && [ -d .git ] && command -v git >/dev/null 2>&1; then
   git config core.hooksPath .githooks && ok "Commit messages here are checked (type(scope): description)"
 fi
 
@@ -186,92 +189,77 @@ else
   warn "Couldn't install the Redmine connector's packages. Check the network, or use the offline bundle, then run ./setup.sh again."
 fi
 
-# ---------- 6. (user account) DAVE in every project ----------
-if [ "$USER_MODE" = 1 ]; then
-  step "6. Adding DAVE to pi for your account"
-  # pi loads the package from this folder without copying it, so updating this folder updates DAVE.
-  if pi list 2>/dev/null | grep -Fq "$HERE"; then ok "DAVE is already in pi's package list"
-  else pi install "$HERE" >/dev/null 2>&1 || fail "pi couldn't add DAVE from $HERE. Try:  pi install $HERE"; ok "DAVE added to pi (extensions and skills from $HERE)"; fi
-  mkdir -p "$AGENT_DIR"
-  # Your own files are never overwritten.
-  if [ -e "$AGENT_DIR/guard.jsonc" ]; then ok "Kept your safety policy ($AGENT_DIR/guard.jsonc)"
-  else sed "s|\./dave/\.pi/guard\.schema\.json|$HERE/.pi/guard.schema.json|" templates/guard.jsonc > "$AGENT_DIR/guard.jsonc" &&
-    ok "Default safety policy for folders without their own: $AGENT_DIR/guard.jsonc"; fi
-  if [ ! -e "$AGENT_DIR/AGENTS.md" ]; then cp AGENTS.md "$AGENT_DIR/AGENTS.md" && ok "DAVE's instructions: $AGENT_DIR/AGENTS.md (edit it to make DAVE yours)"
-  elif cmp -s AGENTS.md "$AGENT_DIR/AGENTS.md"; then ok "Your AGENTS.md is already DAVE's"
-  else cp AGENTS.md "$AGENT_DIR/AGENTS.dave.md"; warn "You already have an AGENTS.md, so DAVE's is saved beside it as AGENTS.dave.md. Merge what you want."; fi
+# ---------- 6. DAVE in every project ----------
+step "6. Adding DAVE to pi for your account"
+# pi loads the package from this folder without copying it, so updating this folder updates DAVE.
+if pi list 2>/dev/null | grep -Fq "$HERE"; then ok "DAVE is already in pi's package list"
+else pi install "$HERE" >/dev/null 2>&1 || fail "pi couldn't add DAVE from $HERE. Try:  pi install $HERE"; ok "DAVE added to pi (extensions and skills from $HERE)"; fi
+mkdir -p "$AGENT_DIR"
+# Your own files are never overwritten.
+if [ -e "$AGENT_DIR/guard.jsonc" ]; then ok "Kept your safety policy ($AGENT_DIR/guard.jsonc)"
+else sed "s|\./dave/\.pi/guard\.schema\.json|$HERE/.pi/guard.schema.json|" templates/guard.jsonc > "$AGENT_DIR/guard.jsonc" &&
+  ok "Default safety policy for folders without their own: $AGENT_DIR/guard.jsonc"; fi
+if [ ! -e "$AGENT_DIR/AGENTS.md" ]; then cp AGENTS.md "$AGENT_DIR/AGENTS.md" && ok "DAVE's instructions: $AGENT_DIR/AGENTS.md (edit it to make DAVE yours)"
+elif cmp -s AGENTS.md "$AGENT_DIR/AGENTS.md"; then ok "Your AGENTS.md is already DAVE's"
+else cp AGENTS.md "$AGENT_DIR/AGENTS.dave.md"; warn "You already have an AGENTS.md, so DAVE's is saved beside it as AGENTS.dave.md. Merge what you want."; fi
 
-  step "7. Connect to a model endpoint"
-  node scripts/connect.mjs --user
-  step "7b. Keep model connections accurate"
-  node scripts/connections.mjs setup
-  step "7c. General skills"
-  node scripts/skills.mjs setup
-
-  step "Done"
-  printf '\nStart DAVE in any project folder:\n\n  cd <your project> && pi\n\n'
-  printf 'Say yes when pi asks to trust the folder. The first change DAVE wants to make shows you a card.\n'
-  printf 'More:  %s/setup.sh --integrations (GitHub, Redmine) · --judge · --update · --uninstall\n' "$HERE"
-  printf 'Using this terminal instead? Run  source %s  first, so it can find pi.\n' "$profile"
-  exit 0
-fi
-
-# ---------- 6. VS Code (where you edit DAVE and run pi) ----------
-step "6. VS Code"
-# On a Mac, VS Code's code command lives inside the app. Link it next to uv,
-# which is already on your PATH, so every terminal finds it.
-link_mac_code() { # link_mac_code <path to Visual Studio Code.app>
-  [ -x "$1/Contents/Resources/app/bin/code" ] && mkdir -p "$UV_BIN" && ln -sf "$1/Contents/Resources/app/bin/code" "$UV_BIN/code"
-}
-if ! command -v code >/dev/null 2>&1 && [ "$(uname -s)" = Darwin ]; then
-  for app in "/Applications/Visual Studio Code.app" "$HOME/Applications/Visual Studio Code.app"; do
-    [ -d "$app" ] && link_mac_code "$app" && ok "Added VS Code's code command, in $UV_BIN" && break
-  done
-  if ! command -v code >/dev/null 2>&1; then
-    # Not installed: unpack it into your own Applications folder, which needs no admin.
-    vscode_zip="$(mktemp "${TMPDIR:-/tmp}/vscode.XXXXXX")"
-    if curl -fsSL "$VSCODE_MAC_URL" -o "$vscode_zip" && mkdir -p "$HOME/Applications" &&
-       ditto -x -k "$vscode_zip" "$HOME/Applications" && link_mac_code "$HOME/Applications/Visual Studio Code.app"; then
-      ok "VS Code installed in ~/Applications"
-    fi
-    rm -f "$vscode_zip"
-  fi
-  hash -r
-fi
-if command -v code >/dev/null 2>&1; then
-  ok "VS Code is here"
-elif [ "$(uname -s)" = Darwin ]; then
-  warn "Couldn't install VS Code. Get it from https://code.visualstudio.com, then run ./setup.sh again."
-else
-  # Linux has no way to install VS Code without sudo that keeps its security sandbox on.
-  warn "VS Code isn't installed, and installing it needs an administrator: sudo snap install code --classic (Ubuntu), or the .deb or .rpm from https://code.visualstudio.com."
-fi
-
-# ---------- 7. Connect to a model endpoint ----------
+# ---------- 7. The model ----------
 step "7. Connect to a model endpoint"
 node scripts/connect.mjs
 
-step "7b. Keep model connections accurate"
+step "8. Keep model connections accurate"
 node scripts/connections.mjs setup
 
-step "7c. General skills"
+# ---------- 9. Skills ----------
+step "9. General skills"
 node scripts/skills.mjs setup
 
-# ---------- 8. Personal coding integrations ----------
-step "8. DAVE coding integrations"
+# ---------- 10. Personal coding integrations ----------
+step "10. DAVE coding integrations"
 node scripts/configure-dave.mjs
+
+# ---------- 11. VS Code (--dev: where you edit DAVE and run pi) ----------
+if [ "$DEV" = 1 ]; then
+  step "11. VS Code"
+  # On a Mac, VS Code's code command lives inside the app. Link it next to uv,
+  # which is already on your PATH, so every terminal finds it.
+  link_mac_code() { # link_mac_code <path to Visual Studio Code.app>
+    [ -x "$1/Contents/Resources/app/bin/code" ] && mkdir -p "$UV_BIN" && ln -sf "$1/Contents/Resources/app/bin/code" "$UV_BIN/code"
+  }
+  if ! command -v code >/dev/null 2>&1 && [ "$(uname -s)" = Darwin ]; then
+    for app in "/Applications/Visual Studio Code.app" "$HOME/Applications/Visual Studio Code.app"; do
+      [ -d "$app" ] && link_mac_code "$app" && ok "Added VS Code's code command, in $UV_BIN" && break
+    done
+    if ! command -v code >/dev/null 2>&1; then
+      # Not installed: unpack it into your own Applications folder, which needs no admin.
+      vscode_zip="$(mktemp "${TMPDIR:-/tmp}/vscode.XXXXXX")"
+      if curl -fsSL "$VSCODE_MAC_URL" -o "$vscode_zip" && mkdir -p "$HOME/Applications" &&
+         ditto -x -k "$vscode_zip" "$HOME/Applications" && link_mac_code "$HOME/Applications/Visual Studio Code.app"; then
+        ok "VS Code installed in ~/Applications"
+      fi
+      rm -f "$vscode_zip"
+    fi
+    hash -r
+  fi
+  if command -v code >/dev/null 2>&1; then
+    ok "VS Code is here"
+  elif [ "$(uname -s)" = Darwin ]; then
+    warn "Couldn't install VS Code. Get it from https://code.visualstudio.com, then run ./setup.sh --dev again."
+  else
+    # Linux has no way to install VS Code without sudo that keeps its security sandbox on.
+    warn "VS Code isn't installed, and installing it needs an administrator: sudo snap install code --classic (Ubuntu), or the .deb or .rpm from https://code.visualstudio.com."
+  fi
+fi
 
 # ---------- Done ----------
 step "Done"
 # Opened from here, VS Code starts with this script's PATH, so its terminal finds pi.
-# The DAVE profile starts empty: no extensions, so nothing else competes with DAVE.
-# Skipped without a screen to open it on (an SSH session, for example).
+# The DAVE profile starts empty: no extensions, so nothing else competes with DAVE. Skipped without a screen (an SSH session, for example).
 has_screen() { [ "$(uname -s)" = Darwin ] || [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; }
-if command -v code >/dev/null 2>&1 && has_screen && code --profile DAVE "$PWD" >/dev/null 2>&1; then
-  ok "Opened this folder in VS Code, in its own DAVE profile"
-  printf '\nWhen it'"'"'s time, start DAVE in its terminal (Ctrl + `):\n\n  pi\n\n'
-else
-  printf '\nOpen this folder in VS Code (File > Open Folder), then start DAVE in its terminal (Ctrl + `):\n\n  pi\n\n'
+if [ "$DEV" = 1 ] && command -v code >/dev/null 2>&1 && has_screen && code --profile DAVE "$PWD" >/dev/null 2>&1; then
+  ok "Opened this folder in VS Code, in its own DAVE profile (start DAVE in its terminal with pi)"
 fi
-printf 'Say yes when pi asks to trust this folder.\n'
+printf '\nStart DAVE in any project folder:\n\n  cd <your project> && pi\n\n'
+printf 'Say yes when pi asks to trust the folder. The first change DAVE wants to make shows you a card.\n'
+printf 'More:  %s/setup.sh --integrations (GitHub, Redmine) · --judge · --update · --uninstall\n' "$HERE"
 printf 'Using this terminal instead? Run  source %s  first, so it can find pi.\n' "$profile"

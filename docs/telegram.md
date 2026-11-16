@@ -7,7 +7,7 @@ v1 is **text only, Linux server only (Ubuntu 24.04+)**. No voice, photos, files,
 
 ## Set up (once, on the server)
 
-1. Install DAVE and pi the usual way (`setup.sh --user`) and connect a model provider. The bridge uses whatever model pi has by default; it hard-codes none.
+1. Install DAVE and pi the usual way (`setup.sh`) and connect a model provider. The bridge uses whatever model pi has by default; it hard-codes none.
 2. In Telegram, message **@BotFather**, send `/newbot`, and keep the token it gives you. Message **@userinfobot** to see your numeric user id.
 3. On the server:
 
