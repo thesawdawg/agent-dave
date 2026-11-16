@@ -31,6 +31,18 @@ async function saveJson(file, value) {
   await chmod(file, 0o600);
 }
 
+const GITHUB_HELP = [
+  'GitHub (optional; press Enter to skip)',
+  '  What it is for:',
+  "    - reading the repository's issues, code and Actions runs, read-only, so DAVE can use them while it works;",
+  "    - opening a DRAFT pull request with a reviewed update to DAVE's own package list (never a merge or a push, and DAVE asks you first).",
+  '  What to enter: owner/repository, for example thesawdawg/agent-dave. That is the repository DAVE reads and opens draft pull requests in.',
+  '    Blank turns GitHub off.',
+  '  Your token is never asked for or saved here. Later, create a fine-grained personal access token for that repository and export it',
+  '    as DAVE_GITHUB_TOKEN before you start pi. Read access to contents, issues and Actions is enough to look; add write access to',
+  '    contents and pull requests only if you want draft pull requests.',
+].join('\n');
+
 /** Collect and validate settings, then merge native MCP entries without connecting. */
 export async function configure(env = process.env) {
   const directory = path.resolve(env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi/agent'));
@@ -39,18 +51,20 @@ export async function configure(env = process.env) {
   const old = await readJson(configFile);
   const mcp = await readJson(mcpFile);
   let reader;
-  const ask = async (key, label, fallback = '') => {
+  /** Asks one question. `help` is printed first, once, only to a person at a terminal (not when an env var answers it, nor in scripts). */
+  const ask = async (key, label, fallback = '', help = '') => {
     if (env[key] !== undefined) return env[key].trim();
     if (!process.stdin.isTTY) return String(fallback);
+    if (help) console.log(`\n${help}\n`);
     reader ??= createInterface({input: process.stdin, output: process.stdout});
     return (await reader.question(`${label}${fallback ? ` [${fallback}]` : ''}: `)).trim() || String(fallback);
   };
   try {
-    const repository = await ask('DAVE_GITHUB_REPOSITORY', 'GitHub owner/repository (blank disables)', old.github?.repository || '');
-    if (repository && !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('GitHub repository must be owner/repository.');
-    const base = await ask('DAVE_GITHUB_BASE', 'GitHub base branch', old.github?.base || 'main');
+    const repository = await ask('DAVE_GITHUB_REPOSITORY', 'GitHub owner/repository (blank skips GitHub)', old.github?.repository || '', GITHUB_HELP);
+    if (repository && !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('GitHub repository must be owner/repository, for example thesawdawg/agent-dave.');
+    const base = repository ? await ask('DAVE_GITHUB_BASE', 'Branch for draft pull requests', old.github?.base || 'main', 'The branch DAVE opens draft pull requests against. Press Enter for main unless your repository uses another default branch.') : String(old.github?.base || 'main');
     if (!base || /[\s~^:?*\[\\]/.test(base) || base.includes('..') || base.startsWith('-')) throw new Error('Invalid base branch.');
-    const githubUrl = repository ? serviceUrl(await ask('DAVE_GITHUB_MCP_URL', 'GitHub native MCP URL', old.github?.mcpUrl || 'https://api.githubcopilot.com/mcp/')) : '';
+    const githubUrl = repository ? serviceUrl(await ask('DAVE_GITHUB_MCP_URL', 'GitHub read-only service URL', old.github?.mcpUrl || 'https://api.githubcopilot.com/mcp/', "GitHub's own read-only service, which lets DAVE look at issues, code and Actions runs. Press Enter to keep the default; change it only for GitHub Enterprise.")) : '';
     const redmineUrl = serviceUrl(await ask('DAVE_REDMINE_URL', 'Redmine website URL (blank disables)', old.redmine?.url || ''));
     const project = redmineUrl ? await ask('DAVE_REDMINE_PROJECT', 'Redmine project identifier', old.redmine?.project || '') : '';
     const redmineMcp = redmineUrl ? serviceUrl(await ask('DAVE_REDMINE_MCP_URL', 'Redmine MCP bridge URL (optional; not the website URL)', old.redmine?.mcpUrl || '')) : '';

@@ -220,6 +220,9 @@ node scripts/skills.mjs setup || warn "Skills were not installed (see above). La
 
 # ---------- 9. Personal coding integrations ----------
 step "9. DAVE coding integrations"
+printf '  Optional: connect DAVE to GitHub and Redmine, and set how many helpers it may run. Press Enter to skip anything.\n'
+printf '  Only names, addresses and limits are saved here; tokens are never stored (you export them when you start pi).\n'
+printf '  Change any of it later with: %s/setup.sh --integrations\n' "$HERE"
 node scripts/configure-dave.mjs
 ensure_redmine
 
