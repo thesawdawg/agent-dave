@@ -12,6 +12,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { yieldToLoadedCopy } from "../lib/single-copy.ts";
 import {
   addReachNote,
   blockedShellRef,
@@ -67,6 +68,7 @@ function readChoice(file: string): Choice | null {
 
 export default function android(pi: ExtensionAPI): void {
   if (!isAndroid()) return;
+  if (yieldToLoadedCopy(pi, "android", import.meta.url)) return;
   const places = defaultPlaces();
   let config: Config = { ...DEFAULT_CONFIG };
   registerAndroidTools(pi, places, () => config);

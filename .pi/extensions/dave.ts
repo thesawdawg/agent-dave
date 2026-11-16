@@ -17,11 +17,13 @@ import { blockedCards } from '../lib/blocked-card.ts';
 import { boardCard, checkCard, refusalCard } from '../lib/board-card.ts';
 import { askCard, plainPrompt } from '../lib/question-card.ts';
 import { modelsCommand } from '../lib/connections/command.ts';
+import { yieldToLoadedCopy } from '../lib/single-copy.ts';
 import { compareSemver, formatSemver } from '../lib/version.ts';
 import { installedVersion, latestRelease, runCommand, whatsNew } from '../lib/version-check.ts';
 import { updateAvailable, upgradeResultCard, versionCard, type VersionReport } from '../lib/version-card.ts';
 
 export default function dave(pi: ExtensionAPI): void {
+  if (yieldToLoadedCopy(pi, 'dave', import.meta.url)) return;
   const board = new TaskBoard();
   let integrations: Record<string, unknown> = {};
   let activeReviewers = 0;

@@ -27,12 +27,15 @@ Quick fixes for the things that most often go wrong with setup and with DAVE.
 | Answers are very slow | A shared or large model can be slow. Give it a moment. If it stalls, press Esc and ask again, or try another model with `/model`. |
 | DAVE seems confused after a long session | Start fresh with `/new`, or shrink the conversation with `/compact`. |
 
-### `Tool "dave_task" conflicts with …` when pi starts
+### `Tool "dave_task" conflicts with …` when pi starts (or pi exits right away)
 
-You installed DAVE for your account (`install.sh`), and you started pi in a folder that has its own copy of DAVE's extensions in `.pi/extensions/` (a clone of this repo, or the example project). pi loads the folder's copy and refuses the installed one, so you see one error per tool and the folder's copy runs. Nothing is lost, but it isn't what you installed.
+Two copies of DAVE are in reach: the one installed for your account (`install.sh`, in `~/.pi/agent/dave`, or a clone you ran `setup.sh --user` in) and a folder with its own `.pi/extensions/` (a clone of this repo, the example project). pi refuses a second extension that registers the same tool name, prints one error per tool, and in `pi -p` or RPC runs it exits with code 1. DAVE's commands then don't show up.
 
-- **To use the installed copy here:** remove the folder's `.pi/extensions` copy, or work in a different folder.
-- **To work on DAVE itself in the clone:** that's expected. `pi remove ~/.pi/agent/dave` stops the message, or install the package from the clone you're editing with `./setup.sh --user` run in it.
+**From the release after v0.2.0 on, this no longer happens:** the first copy pi loads (the folder's own) runs, and the other stands aside with one line, "DAVE (dave) is already loaded from …". An **older installed copy** doesn't have that yet, so it still collides until you update it:
+
+- **Update the installed copy:** `/dave upgrade`, or `./setup.sh --update` in `~/.pi/agent/dave`, once a release newer than v0.2.0 exists. Until then, `cd ~/.pi/agent/dave && git pull` on the branch you want.
+- **Or use one copy only:** run `./setup.sh --user` from the clone you work in (it installs that clone, so there is one copy), or `pi list` and then `pi remove <the other path>`.
+- **Or skip DAVE for one run:** `pi -ne` starts without extensions.
 
 ## Skills, drones and upgrades
 

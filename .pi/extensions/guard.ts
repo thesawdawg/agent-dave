@@ -12,6 +12,7 @@
 // The judge has its own connection, separate from the model DAVE chats with. Set it up in pi
 // with /guard judge setup (or ./setup.sh --judge); it's saved to ~/.pi/agent/guard-judge.json.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { yieldToLoadedCopy } from "../lib/single-copy.ts";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { patternMatches, recommendPatterns, simpleWords, validPattern, type GuardPattern } from "../lib/guard-pattern.ts";
 import { askCard, hiddenCount, plainPrompt, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
@@ -514,6 +515,7 @@ function setOtherCommands(file: string, value: Mode | undefined) {
 }
 
 export default function (pi: ExtensionAPI) {
+  if (yieldToLoadedCopy(pi, "guard", import.meta.url)) return;
   // Every automatic block leaves a read-only card in the transcript, so the user sees it too.
   const appendCard = blockedCards(pi, "guard-blocked");
   /** Show a card for a /guard command: in the transcript when there is a terminal UI, else as a plain-text notice. */
