@@ -250,8 +250,9 @@ so you can change any part of the path before saving. You can also start with
 the exact current command/path. Shell suggestions preserve the program and
 other arguments, and only infer file operands for familiar file-reading commands;
 ambiguous commands and directory operands use the custom editor instead.
-Choose **This session** (first choice) or **This project**, then confirm the
-preview. Each pattern applies only to its selected tool and working folder.
+Choose how long to keep it, then confirm the preview: **This session** (first choice), **This project** (saved in the folder's own `.pi/guard.jsonc`, offered only when the folder has one) or **Everywhere** (saved in your `~/.pi/agent/guard.jsonc`, offered when you have one). Each pattern applies only to its selected tool and working folder.
+
+**Which policy applies, and where saves go.** A folder's own `.pi/guard.jsonc` replaces your `~/.pi/agent/guard.jsonc` in that folder; they are never merged. With neither, the guard asks before every change. A rule or pattern is saved to the file that applies in the folder you are in; when both files exist, **Always allow** asks which one (and says that a rule saved to your user file does not apply in a folder that has its own). Saving never creates a project policy, because a new one would replace your user policy and drop its rules.
 Read, edit, write, and Bash permissions are independent.
 
 `*` matches within one directory; `**` includes subdirectories; `?` matches one

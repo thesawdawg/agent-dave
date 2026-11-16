@@ -164,6 +164,35 @@ test('a pattern that cannot be saved goes back to the card instead of blocking',
   assert.equal((await blocked.call('bash', {command: script})).block, true, 'Esc on the card still blocks');
   assert.equal(blocked.asked.length, 3);
 });
+test('a folder with no policy of its own saves patterns and "Always allow" rules to the user policy; with both, it asks where', async () => {
+  const userFile = path.join(agentDir, 'guard.jsonc');
+  const offers = [];
+  // No project policy: the user's applies, so that is where a saved pattern has to go (it used to fail with ENOENT).
+  const h = scripted(steps, ['Allow a pattern…', 'Edit the current command/path…', labels => { offers.push(labels); return 'Everywhere'; }, 'Save pattern'], 'rm notes.md');
+  rmSync(path.join(h.ctx.cwd, '.pi/guard.jsonc'));
+  setUserPolicyText(JSON.stringify(steps, null, 2));
+  assert.equal(await h.call('bash', {command: 'rm notes.md'}), undefined);
+  assert.ok(offers[0].includes('Everywhere') && !offers[0].includes('This project'), 'no project policy to save to');
+  assert.match(readFileSync(userFile, 'utf8'), /"glob":"rm notes\.md"/);
+  assert.equal(await h.call('bash', {command: 'rm notes.md'}), undefined, 'allowed next time, with no new question');
+  assert.equal(h.asked.length, 4);
+
+  const always = scripted(steps, ['Always allow (save a rule)', labels => labels.find(l => l.startsWith('Only "rm -r -- tests"'))]);
+  rmSync(path.join(always.ctx.cwd, '.pi/guard.jsonc'));
+  setUserPolicyText(JSON.stringify(steps, null, 2));
+  assert.equal(await always.call('bash', {command: script}), undefined);
+  assert.match(readFileSync(userFile, 'utf8'), /allowed by you/);
+  assert.equal(always.asked.length, 2, 'only one policy file, so no "where" question');
+
+  // Both exist: the project's replaces the user's here, so the choice is real, and the card says so.
+  const both = scripted(steps, ['Always allow (save a rule)', labels => labels.find(l => l.startsWith('Only "rm -r -- tests"')), labels => labels.find(l => l.startsWith('Everywhere'))]);
+  setUserPolicyText(JSON.stringify(steps, null, 2));
+  const before = readFileSync(path.join(both.ctx.cwd, '.pi/guard.jsonc'), 'utf8');
+  await both.call('bash', {command: script});
+  assert.match(both.asked[2].prompt, /replaces ~\/\.pi\/agent\/guard\.jsonc here/);
+  assert.equal(readFileSync(path.join(both.ctx.cwd, '.pi/guard.jsonc'), 'utf8'), before, 'the project file is untouched');
+  assert.match(readFileSync(userFile, 'utf8'), /allowed by you/);
+});
 test('a command hidden in "$(…)" is decided like any other step', async () => {
   const h = scripted(steps, []);
   assert.equal((await h.call('bash', {command: 'for r in "$(git push)"; do echo $r; done'})).block, true);

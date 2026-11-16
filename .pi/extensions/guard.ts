@@ -166,6 +166,38 @@ const mtimeOf = (f: string) => { try { return statSync(f).mtimeMs; } catch { ret
 /** Changes whenever a file does: file times are coarse, so two quick writes can share one; the size tells them apart. */
 const stampOf = (f: string) => { try { const s = statSync(f); return `${s.mtimeMs}:${s.size}`; } catch { return ""; } };
 
+/**
+ * The policy files that exist for a folder: its own, and the user's. A folder's own file replaces the user's one there (they are
+ * never merged), so a rule saved to the user's file does not apply in a folder that has its own.
+ */
+function policyFiles(cwd: string): { project?: string; user?: string } {
+  const project = path.join(cwd, CONFIG);
+  return { project: mtimeOf(project) >= 0 ? project : undefined, user: mtimeOf(USER_CONFIG) >= 0 ? USER_CONFIG : undefined };
+}
+
+/** Adds a pattern rule (already as JSON) at the top of the "rules" array of a policy file, keeping its comments. Throws with a plain reason. */
+function insertPatternRule(file: string, saved: string): void {
+  const text = readFileSync(file, "utf8");
+  const problems: string[] = [];
+  validate(parseJsonc(text), problems);
+  if (problems.length) throw new Error("Fix the existing configuration errors first.");
+  const at = /^([ \t]*)"rules"[ \t]*:[ \t]*\[/m.exec(text);
+  if (!at) throw new Error('Cannot find the rules array.');
+  const after = text.slice(at.index + at[0].length);
+  const hasRules = (parseJsonc(text) as { rules: unknown[] }).rules.length > 0;
+  writeFileSync(file, text.slice(0, at.index + at[0].length) + `\n${at[1]}  ${saved}${hasRules ? "," : ""}\n` + after);
+}
+/** The policy file in effect for a folder (the one a saved setting must go to, or it would not apply there); throws when there is none. */
+function effectiveFile(cwd: string): string {
+  const files = policyFiles(cwd);
+  const file = files.project ?? files.user;
+  if (!file) throw new Error(`there is no ${CONFIG} or ${USER_SOURCE} to save in`);
+  return file;
+}
+/** Where a setting saved for this folder lands, as the words used in messages. */
+const savedWhere = (cwd: string): string => (policyFiles(cwd).project || !policyFiles(cwd).user ? CONFIG : USER_SOURCE);
+const SCOPE_SESSION = "This session", SCOPE_PROJECT = "This project", SCOPE_EVERYWHERE = "Everywhere";
+
 function validate(raw: any, problems: string[]): Omit<Config, "source"> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("the file should hold one { ... } block");
   const mode = (v: unknown, where: string, fallback: Mode): Mode => {
@@ -1020,44 +1052,39 @@ export default function (pi: ExtensionAPI) {
       ctx.ui.notify("Pattern must match this call. Shell patterns require a simple command, fixed program and flags, and the same number of arguments. Shell expansions and symlink paths are not covered.", "warning");
       return "back";
     }
+    const files = policyFiles(ctx.cwd);
     const scope = await askCard(ctx, approval({
       lead: "Keep this pattern for how long?",
       blocks: [{ label: `${tool} pattern`, text: pattern.glob }],
-      options: [{ label: "This session", kind: "yes" }, { label: "This project", kind: "always" }, BACK],
+      note: files.project && files.user ? `"${SCOPE_EVERYWHERE}" saves to ${USER_SOURCE}, which folders without their own ${CONFIG} use. This folder has its own, so it would not apply here.`
+        : files.user ? `This folder has no ${CONFIG}, so ${USER_SOURCE} applies here. "${SCOPE_EVERYWHERE}" saves there, for every folder that uses it.`
+        : !files.project ? `There is no policy file (${CONFIG} or ${USER_SOURCE}) to save to, so only this session can keep it.` : undefined,
+      options: [{ label: SCOPE_SESSION, kind: "yes" }, ...(files.project ? [{ label: SCOPE_PROJECT, kind: "always" as const }] : []), ...(files.user ? [{ label: SCOPE_EVERYWHERE, kind: "always" as const }] : []), BACK],
     }), { explain });
     if (!scope) return undefined;
     if (scope === "Back") return "back";
+    const target = scope === SCOPE_PROJECT ? files.project : scope === SCOPE_EVERYWHERE ? files.user : undefined;
     const confirm = await askCard(ctx, approval({
       lead: `${mode === "allow" ? "Allow" : "Deny"} ${tool} calls matching this pattern?`,
       blocks: [{ label: `${tool} pattern`, text: pattern.glob }],
-      details: [["folder", ctx.cwd], ["scope", scope]],
+      details: [["folder", ctx.cwd], ["scope", scope], ...(target ? [["saved in", target === USER_CONFIG ? USER_SOURCE : CONFIG]] as [string, string][] : [])],
       note: "Other tools are unaffected. Explicit deny rules still win.",
       options: [{ label: "Save pattern", kind: "yes" }, BACK],
     }), { explain });
     if (confirm !== "Save pattern") return confirm ? "back" : undefined;
-    const rule: Rule = { pattern, mode, access: "any", n: 0, why: `use ${tool} matching ${pattern.glob} (${scope.toLowerCase()} pattern)` };
-    if (scope === "This session") sessionPatterns.unshift({ cwd: ctx.cwd, rule });
+    const rule: Rule = { pattern, mode, access: "any", n: 0, why: `use ${tool} matching ${pattern.glob} (${scope === SCOPE_EVERYWHERE ? "everywhere" : scope.toLowerCase()} pattern)` };
+    if (!target) sessionPatterns.unshift({ cwd: ctx.cwd, rule });
     else {
       try {
-        const file = path.join(ctx.cwd, CONFIG);
-        const text = readFileSync(file, "utf8");
-        const problems: string[] = [];
-        validate(parseJsonc(text), problems);
-        if (problems.length) throw new Error("Fix the existing configuration errors first.");
-        const at = /^([ \t]*)"rules"[ \t]*:[ \t]*\[/m.exec(text);
-        if (!at) throw new Error('Cannot find the rules array.');
-        const saved = JSON.stringify({ pattern, mode, why: rule.why });
-        const after = text.slice(at.index + at[0].length);
-        const hasRules = (parseJsonc(text) as { rules: unknown[] }).rules.length > 0;
-        writeFileSync(file, text.slice(0, at.index + at[0].length) + `\n${at[1]}  ${saved}${hasRules ? "," : ""}\n` + after);
+        insertPatternRule(target, JSON.stringify({ pattern, mode, why: rule.why }));
         cache = undefined;
       } catch (error) {
-        ctx.ui.notify(`guard: pattern was not saved: ${String(error)}`, "warning");
+        ctx.ui.notify(`guard: pattern was not saved to ${target === USER_CONFIG ? USER_SOURCE : CONFIG}: ${error instanceof Error ? error.message : String(error)}`, "warning");
         return "back";
       }
     }
     verdicts.clear();
-    ctx.ui.notify(`guard: saved ${scope.toLowerCase()} ${mode} pattern for ${tool}.`, "info");
+    ctx.ui.notify(`guard: saved ${scope === SCOPE_EVERYWHERE ? "everywhere" : scope.toLowerCase()} ${mode} pattern for ${tool}${target ? ` in ${target === USER_CONFIG ? USER_SOURCE : CONFIG}` : ""}.`, "info");
     return mode;
   }
 
@@ -1080,8 +1107,10 @@ export default function (pi: ExtensionAPI) {
   // For a multi-step command the rule is for a risky step ("rm -r -- tests"), not the whole script,
   // so it applies wherever that step turns up again. Returns like promptPattern.
   async function saveRuleFromPrompt(ctx: any, d: Decision, command: string, mode: "allow" | "never", explain?: ExplainButton): Promise<SaveResult> {
-    const file = path.join(ctx.cwd, CONFIG);
-    if (mtimeOf(file) < 0) { ctx.ui.notify(`guard: this folder has no ${CONFIG}, so nothing was saved. Saving here would create one that replaces your ${USER_SOURCE}; answer "Yes, for the rest of this session", or add the rule to that file (it needs RUN).`, "warning"); return "back"; }
+    const files = policyFiles(ctx.cwd);
+    // The rule has to go where it will apply: this folder's own policy if it has one (it replaces the user's here), else the user's.
+    let file = files.project ?? files.user;
+    if (!file) { ctx.ui.notify(`guard: there is no policy file (${CONFIG} or ${USER_SOURCE}) to save a rule in, so nothing was saved. Answer "Yes, for the rest of this session", or run setup to place a default policy.`, "warning"); return "back"; }
     const risky = (d.steps ?? []).filter((s) => s.mode !== "allow");
     const targets: Array<{ text: string; rule?: Rule }> = risky.length ? risky : [{ text: command, rule: d.rule }];
     const offers = new Map<string, { command: string; exact: boolean; what: string }>();
@@ -1104,18 +1133,30 @@ export default function (pi: ExtensionAPI) {
     }), { explain });
     const offer = scope ? offers.get(scope) : undefined;
     if (!offer) return scope ? "back" : undefined;
+    if (files.project && files.user) {
+      const where = await askCard(ctx, approval({
+        lead: "Save the rule where?",
+        blocks: [{ label: "rule", text: `${mode === "allow" ? "allow" : "block"} ${offer.what}` }],
+        note: `This folder has its own ${CONFIG}, which replaces ${USER_SOURCE} here. A rule saved to ${USER_SOURCE} will not apply in this folder.`,
+        options: [{ label: `This project (${CONFIG})`, kind: "yes" }, { label: `Everywhere (${USER_SOURCE})`, kind: "always" }, BACK],
+      }), { explain });
+      if (!where) return undefined;
+      if (where === "Back") return "back";
+      file = where.startsWith("Everywhere") ? files.user : files.project;
+    }
+    const where = file === USER_CONFIG ? USER_SOURCE : CONFIG;
     const by = mode === "allow" ? "allowed by you" : "blocked by you";
     const why = offer.exact ? `run ${offer.what} (${by})` : `run ${offer.command} (${by})`;
     const rule = offer.exact ? { command: offer.command, exact: true, mode, why } : { command: offer.command, mode, why };
     const note = `// Saved from a guard prompt on ${new Date().toLocaleDateString("en-CA")}${d.source.includes("judge says") ? ` (${d.source.split("judge says ")[1]})` : ""}`;
     const text = readFileSync(file, "utf8");
     const at = /^([ \t]*)"rules"[ \t]*:[ \t]*\[[ \t]*\r?\n/m.exec(text);
-    if (!at) { ctx.ui.notify(`guard: couldn't find "rules": [ in ${CONFIG}, so nothing was saved.`, "warning"); return "back"; }
+    if (!at) { ctx.ui.notify(`guard: couldn't find "rules": [ in ${where}, so nothing was saved.`, "warning"); return "back"; }
     const indent = at[1] + "  ";
     const insert = `${indent}${note}\n${indent}{ ${Object.entries(rule).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(", ")} },\n`;
     writeFileSync(file, text.slice(0, at.index + at[0].length) + insert + text.slice(at.index + at[0].length));
     cache = undefined;
-    ctx.ui.notify(`guard: saved rule 1 in ${CONFIG}: ${mode} ${offer.what}. Edit or delete it there any time.`, "info");
+    ctx.ui.notify(`guard: saved rule 1 in ${where}: ${mode} ${offer.what}. Edit or delete it there any time.`, "info");
     return mode;
   }
 
@@ -1257,17 +1298,17 @@ export default function (pi: ExtensionAPI) {
       lead: `Set the dial to ${dial}?`,
       blocks: [],
       details: [["effect", DIAL_HELP[dial]]],
-      options: [{ label: "This session", kind: "yes" }, { label: "Save in guard.jsonc", kind: "always" }, BACK],
+      options: [{ label: "This session", kind: "yes" }, { label: `Save in ${savedWhere(ctx.cwd)}`, kind: "always" }, BACK],
     }), { explain });
     if (!scope) return undefined;
     if (scope === "Back") return "back";
-    if (scope === "Save in guard.jsonc") {
-      try { setDial(path.join(ctx.cwd, CONFIG), dial); dialOverride = undefined; cache = undefined; }
+    if (scope.startsWith("Save in ")) {
+      try { setDial(effectiveFile(ctx.cwd), dial); dialOverride = undefined; cache = undefined; }
       catch (err) { ctx.ui.notify(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}); using it for this session only.`, "warning"); dialOverride = dial; }
     } else dialOverride = dial;
     verdicts.clear();
     record(config, ctx, { event: "setting", what: "dial", from: config.dial, to: dial, scope: scope === "This session" ? "session" : "saved", level: after.level });
-    ctx.ui.notify(`guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${CONFIG})`}.${dial === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}${reviewerHint(view, dial) ? `\n${reviewerHint(view, dial)}` : ""}`, dial === "dave-take-the-wheel" ? "warning" : "info");
+    ctx.ui.notify(`guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${savedWhere(ctx.cwd)})`}.${dial === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}${reviewerHint(view, dial) ? `\n${reviewerHint(view, dial)}` : ""}`, dial === "dave-take-the-wheel" ? "warning" : "info");
     showDial(ctx);
     return "changed";
   }
@@ -1342,7 +1383,7 @@ export default function (pi: ExtensionAPI) {
   // /guard judge [setup | off]: connect the decision model, separately from DAVE's own model.
   async function judgeCommand(action: string, ctx: any) {
     const say = (s: string, level: "info" | "warning" | "error" = "info") => ctx.ui.notify(s, level);
-    const file = path.join(ctx.cwd, CONFIG);
+    const file = policyFiles(ctx.cwd).project ?? policyFiles(ctx.cwd).user ?? path.join(ctx.cwd, CONFIG);
     const sample = { tool: "bash", command: "ls -la", folder: ctx.cwd };
     const probe = async (link: JudgeLink) => {
       const started = Date.now();
@@ -1471,13 +1512,13 @@ export default function (pi: ExtensionAPI) {
         record(config, ctx, { event: "setting", what: "dial", from: config.dial, to: want, scope: saving ? "saved" : "session", level: after.level });
         const tone = want === WHEEL ? "danger" : "info";
         if (saving) {
-          try { setDial(path.join(ctx.cwd, CONFIG), want as Dial); dialOverride = undefined; cache = undefined; verdicts.clear(); showDial(ctx); return show(ctx, noticeCard("guard · dial", `Dial is now ${want} (saved in ${CONFIG}).`, tone, riskRows)); }
+          try { setDial(effectiveFile(ctx.cwd), want as Dial); dialOverride = undefined; cache = undefined; verdicts.clear(); showDial(ctx); return show(ctx, noticeCard("guard · dial", `Dial is now ${want} (saved in ${savedWhere(ctx.cwd)}).`, tone, riskRows)); }
           catch (err) { return say(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}).`, "warning"); }
         }
         dialOverride = want as Dial;
         verdicts.clear();
         showDial(ctx);
-        return show(ctx, noticeCard("guard · dial", `Dial is now ${want} for this session.`, tone, riskRows, `Add "save" to keep it in ${CONFIG}.`));
+        return show(ctx, noticeCard("guard · dial", `Dial is now ${want} for this session.`, tone, riskRows, `Add "save" to keep it in ${savedWhere(ctx.cwd)}.`));
       }
       if (sub === "models") {
         const result = modelsCommand(restWords, modelsView(config, ctx));

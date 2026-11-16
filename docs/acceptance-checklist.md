@@ -323,6 +323,15 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | S3 | `/dave skills hide web-pentest`, then `/reload` and send any prompt; `/export` the session | `web-pentest` is not in the skills list of the first request; `/skill:web-pentest` still loads it | ☐ |
 | S4 | `/dave skills show web-pentest`, send a prompt | It is listed again | ☐ |
 
+## U. Saving guard rules (roadmap #45)
+
+| # | Do this | Expect | Done |
+|---|---|---|---|
+| U1 | In a folder with no `.pi/guard.jsonc` (your `~/.pi/agent/guard.jsonc` applies), get a command asked, choose **Allow a pattern…**, edit, then look at the "how long" card | Choices: This session, **Everywhere**, Back (no "This project"). Save it: no `ENOENT` warning; the message says it was saved in `~/.pi/agent/guard.jsonc`; the same command runs without asking next time | ☐ |
+| U2 | In a folder that has its own `.pi/guard.jsonc`, the same flow | Choices: This session, This project, Everywhere, with a note that Everywhere does not apply in this folder | ☐ |
+| U3 | **Always allow** in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` with no extra question; in a folder with both files, a "Save the rule where?" card | ☐ |
+| U4 | `/guard dial …` and save, in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` (before, it quietly fell back to this session) | ☐ |
+
 ## T. Setup finish (roadmap #43)
 
 | # | Do this | Expect | Done |
