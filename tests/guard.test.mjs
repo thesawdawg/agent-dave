@@ -71,7 +71,7 @@ test('status shows on/off', async () => {
   assert.match(said[2], /guard · OFF/);
 });
 test('an approval shows the matching rule and marks the words it matched', async () => {
-  const h = harness({...config, rules: [...config.rules, {command: 'ls', mode: 'allow'}]}, true);
+  const h = harness({...config, compoundCommands: 'whole', rules: [...config.rules, {command: 'ls', mode: 'allow'}]}, true);
   let prompt;
   h.ctx.ui.select = async (text) => { prompt = text; return 'No'; };
   await h.call('bash', {command: 'cd x && rm notes.md'});
@@ -193,6 +193,29 @@ test('a folder with no policy of its own saves patterns and "Always allow" rules
   assert.match(both.asked[2].prompt, /replaces ~\/\.pi\/agent\/guard\.jsonc here/);
   assert.equal(readFileSync(path.join(both.ctx.cwd, '.pi/guard.jsonc'), 'utf8'), before, 'the project file is untouched');
   assert.match(readFileSync(userFile, 'utf8'), /allowed by you/);
+});
+test('a command with several steps that need answers is reviewed one step at a time; what is saved covers single steps', async () => {
+  const two = {rules: [{command: 'rm', mode: 'ask'}, {command: 'mv', mode: 'ask'}, {command: 'ls', mode: 'allow'}], otherCommands: 'ask', noOneToAsk: 'never'};
+  const command = 'ls && rm a.txt && mv a.txt b.txt';
+  const h = scripted(two, ['Allow this step once', 'Allow a pattern…', l => l.find(x => x.startsWith('Recommended: Only this exact')), l => l.find(x => x.startsWith('Save for this session'))]);
+  assert.equal(await h.call('bash', {command}), undefined, 'every step answered: it runs');
+  assert.match(h.asked[0].prompt, /Step 1 of 2 that needs an answer/);
+  assert.match(h.asked[0].prompt, /✔ ls · allowed by rule 3/);
+  assert.match(h.asked[1].prompt, /Step 2 of 2/);
+  assert.match(h.asked[1].prompt, /✔ rm a\.txt · approved just now/);
+  // Next time the saved pattern covers `mv a.txt b.txt`, so only `rm a.txt` still needs an answer, as an ordinary single question.
+  h.asked.length = 0;
+  h.ctx.ui.select = async (prompt, labels) => { h.asked.push({prompt, labels}); return 'Yes, once'; };
+  assert.equal(await h.call('bash', {command}), undefined);
+  assert.equal(h.asked.length, 1);
+  assert.doesNotMatch(h.asked[0].prompt, /Step \d of/);
+  // Declining any step blocks the whole line, and nothing after it is asked.
+  const no = scripted(two, ['Allow this step once', 'No, block the whole command']);
+  assert.equal((await no.call('bash', {command})).block, true);
+  // "whole" asks one question for the line, as before.
+  const whole = scripted({...two, compoundCommands: 'whole'}, ['Yes, once']);
+  assert.equal(await whole.call('bash', {command}), undefined);
+  assert.equal(whole.asked.length, 1);
 });
 test('a command hidden in "$(…)" is decided like any other step', async () => {
   const h = scripted(steps, []);

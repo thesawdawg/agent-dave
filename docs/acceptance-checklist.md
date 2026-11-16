@@ -332,6 +332,17 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | U3 | **Always allow** in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` with no extra question; in a folder with both files, a "Save the rule where?" card | ☐ |
 | U4 | `/guard dial …` and save, in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` (before, it quietly fell back to this session) | ☐ |
 
+## X. Ladders and step-by-step review (roadmap #48)
+
+| # | Do this | Expect | Done |
+|---|---|---|---|
+| X1 | Get `ls -la /home/<someone-else>/project/project-1/` asked, choose **Allow a pattern…** | Choices: the exact command, anything directly in `…/project`, anything under `/home/<someone-else>`; nothing as high as `/home` or `/`. The review card warns it is outside your folder | ☐ |
+| X2 | Same with `cat docs/<a file>.md` inside a project | Exact, same file type in `docs`, anything directly in `docs`, anything under this folder (the project) | ☐ |
+| X3 | Same with `rm docs/<a file>.md` | Exact (recommended), same type, anything directly in `docs`; no "everything under" rung | ☐ |
+| X4 | Ask about `cd x && rm a.txt && mv a.txt b.txt` where `rm` and `mv` ask | A card per step that needs an answer ("Step 1 of 2…"), listing all steps with ✔ ▶ ◆ marks; the command runs only after both are approved | ☐ |
+| X5 | In step 2 choose **Allow a pattern…** and save for this session, then run the same line again | Only the first step asks now, as an ordinary single question | ☐ |
+| X6 | Set `"compoundCommands": "whole"` in `guard.jsonc` and repeat | One question for the whole line, as before | ☐ |
+
 ## W. Cards that fit (roadmap #47)
 
 | # | Do this | Expect | Done |

@@ -21,7 +21,7 @@ import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
 import { GUIDE_TIMEOUT_MS, guidePattern } from "../lib/pattern-guide.ts";
-import { describePattern, patternChoices, previewMatches, riskNote } from "../lib/guard-pattern-help.ts";
+import { describePattern, exactGlob, patternChoices, previewMatches, riskNote } from "../lib/guard-pattern-help.ts";
 import { CHECK_TIMEOUT_MS, checkCall } from "../lib/model-check.ts";
 import { AUDIT_FILE_NAME, appendAudit, auditText } from "../lib/guard-audit.ts";
 import { auditCard, dialCard, judgeCard, noticeCard, statusCard, testCard } from "../lib/guard-cards.ts";
@@ -43,7 +43,7 @@ type Judge = JudgeLink & JudgeRules;
 type Dial = "ask-before-everything" | "ask-before-changes" | "ask-before-anything-leaves" | "trust-the-model" | "dave-take-the-wheel";
 type Rule = { pattern?: GuardPattern; command?: string[]; exact?: boolean; file?: string[]; tool?: string[]; access: "write" | "read" | "any"; mode: Mode; why: string; n: number };
 // models: the per-user reviewer settings (guard-models.json), never from the project file.
-type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; installedSkills: "allow" | "ask"; readOnlyCommands: "allow" | "ask"; destructiveTools: Mode; noOneToAsk: "allow" | "never"; judgeRules: JudgeRules; judge?: Judge; models: ModelSettings; source: string };
+type Config = { dial: Dial; rules: Rule[]; otherCommands?: Mode; outsideThisFolder: Mode; readOutsideThisFolder: Mode; installedSkills: "allow" | "ask"; readOnlyCommands: "allow" | "ask"; destructiveTools: Mode; noOneToAsk: "allow" | "never"; compoundCommands: "each-step" | "whole"; judgeRules: JudgeRules; judge?: Judge; models: ModelSettings; source: string };
 // rule: the rule that decided, if one did. hits: the parts of the command (or path) that made it decide.
 // steps: for a shell line, how each simple command in it was decided (the strictest one decides the line).
 // dynamic: why part of a shell line is only decided when it runs ($G push, eval, text piped into sh).
@@ -100,6 +100,7 @@ const FALLBACK: Omit<Config, "source"> = {
   readOnlyCommands: "allow",
   destructiveTools: "ask",
   noOneToAsk: "never",
+  compoundCommands: "each-step",
   judgeRules: JUDGE_DEFAULTS,
   models: MODEL_DEFAULTS,
 };
@@ -235,6 +236,7 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
   if (!Array.isArray(raw.rules)) problems.push(`"rules" should be a list in [ ... ]; no rules loaded`);
   if (raw.installedSkills !== undefined && raw.installedSkills !== "allow" && raw.installedSkills !== "ask") problems.push(`installedSkills: "${raw.installedSkills}" isn't allow or ask; using "allow"`);
   if (raw.readOnlyCommands !== undefined && raw.readOnlyCommands !== "allow" && raw.readOnlyCommands !== "ask") problems.push(`readOnlyCommands: "${raw.readOnlyCommands}" isn't allow or ask; using "allow"`);
+  if (raw.compoundCommands !== undefined && raw.compoundCommands !== "each-step" && raw.compoundCommands !== "whole") problems.push(`compoundCommands: "${raw.compoundCommands}" isn't each-step or whole; using "each-step"`);
   const noOne = raw.noOneToAsk === "allow" ? "allow" : "never";
   if (noOne === "allow") problems.push(`noOneToAsk: "allow" isn't supported (with nobody to answer, an approval is never assumed), so those calls are blocked`);
   // Connections are per user now. Say so instead of silently ignoring what an older file still holds.
@@ -268,6 +270,7 @@ function validate(raw: any, problems: string[]): Omit<Config, "source"> {
     readOnlyCommands: raw.readOnlyCommands === "ask" ? "ask" : "allow",
     destructiveTools: mode(raw.destructiveTools, "destructiveTools", "ask"),
     noOneToAsk: noOne,
+    compoundCommands: raw.compoundCommands === "whole" ? "whole" : "each-step",
     models: MODEL_DEFAULTS,
   };
 }
@@ -1097,7 +1100,7 @@ export default function (pi: ExtensionAPI) {
       const pattern = { tool: tool as GuardPattern["tool"], glob: proposal.glob };
       const files = policyFiles(ctx.cwd);
       const preview = previewMatches(pattern, ctx.cwd);
-      const risk = riskNote(pattern, mode);
+      const risk = riskNote(pattern, mode, ctx.cwd);
       const examples = !preview.wildcard ? "Only this one call: no wildcard."
         : preview.count === 0 ? "No files match right now; it would cover matching files created later."
         : `${preview.count} file${preview.count === 1 ? "" : "s"} match here right now, for example:\n${preview.examples.map(e => `  ${e}`).join("\n")}`;
@@ -1372,6 +1375,60 @@ export default function (pi: ExtensionAPI) {
     return "changed";
   }
 
+  /** "Allow it for the rest of this session" for a step that can't be written as a pattern (a redirect, a substitution): cwd and its text. */
+  const stepGrants = new Set<string>();
+
+  /**
+   * A shell line with several steps that aren't allowed is reviewed one step at a time: each gets its own card and its own
+   * answer (once, this session, a saved pattern, a saved rule, or block), so what gets saved is tuned to single commands and
+   * steps already covered by a rule or pattern pass silently. The line runs only when every step was approved.
+   */
+  async function reviewSteps(ctx: any, d: Decision, config: Config, button?: ExplainButton): Promise<{ block: true; reason: string } | undefined> {
+    const said = `Don't try another way; ask the user what to do instead.`;
+    const all = d.steps ?? [];
+    const pending = all.filter((s) => s.mode !== "allow" && !stepGrants.has(`${ctx.cwd}\n${s.text}`));
+    const approved = new Set<StepDecision>();
+    for (const [index, step] of pending.entries()) {
+      const glob = exactGlob(step.text);
+      const options: CardOption[] = [
+        { label: "Allow this step once", kind: "yes" },
+        { label: "Allow it for the rest of this session", kind: "yes" },
+        ...(d.capped ? [] : [...(glob ? [{ label: "Allow a pattern…", kind: "more" as const }] : []), { label: ALWAYS_ALLOW, kind: "always" as const }]),
+        { label: ALWAYS_BLOCK, kind: "always" },
+        { label: "No, block the whole command", kind: "no" },
+      ];
+      for (;;) {
+        const choice = await askCard(ctx, approval({
+          tone: d.capped ? "danger" : "ask",
+          lead: `Step ${index + 1} of ${pending.length} that needs an answer: DAVE wants to ${step.why}. Allow this step?`,
+          blocks: [{ label: `this step · ${all.indexOf(step) + 1} of ${all.length} in the command`, text: step.text }],
+          details: all.map((s, i) => [i ? "" : "all steps", `${s === step ? "▶" : approved.has(s) ? "✔" : STEP_ICON[s.mode]} ${brief(s.text)} · ${s === step ? "asking now" : approved.has(s) ? "approved just now" : stepVerdict(s)}`] as [string, string]),
+          note: `Each step is answered on its own, and the command runs only if every step is approved.${index === 0 ? " (Set compoundCommands to \"whole\" in guard.jsonc for one question per command.)" : ""}`,
+          options,
+        }), { explain: button });
+        if (choice === "Allow it for the rest of this session") {
+          if (glob) sessionPatterns.unshift({ cwd: ctx.cwd, rule: { pattern: { tool: "bash", glob }, mode: "allow", access: "any", n: 0, why: `run ${brief(step.text)} (this session)` } });
+          else stepGrants.add(`${ctx.cwd}\n${step.text}`);
+        }
+        if (choice === "Allow this step once" || choice === "Allow it for the rest of this session") { approved.add(step); break; }
+        if (choice === "Allow a pattern…") {
+          const saved = await promptPattern(ctx, "bash", { command: step.text }, "allow", button);
+          if (saved === "back") continue;
+          if (saved === "allow") { approved.add(step); break; }
+          return { block: true, reason: `guard: the user closed the approval; this call was not approved. ${said}` };
+        }
+        if (choice === ALWAYS_ALLOW || choice === ALWAYS_BLOCK) {
+          const saved = await saveRuleFromPrompt(ctx, { ...d, steps: [step] }, step.text, choice === ALWAYS_ALLOW ? "allow" : "never", button);
+          if (saved === "back") continue;
+          if (saved === "allow") { approved.add(step); break; }
+          return { block: true, reason: saved === "never" ? `guard: the user blocked this for good. ${said}` : `guard: the user closed the approval; this call was not approved. ${said}` };
+        }
+        return { block: true, reason: `guard: you said no to "${step.why}". ${said}` };
+      }
+    }
+    return undefined;
+  }
+
   // `sensitive` names a built-in "always ask" file the call changes (AGENTS.md, CI): it can't be allowed silently.
   async function gate(event: any, ctx: any, sensitive?: string) {
     const { config } = load(ctx.cwd, ctx);
@@ -1394,6 +1451,10 @@ export default function (pi: ExtensionAPI) {
       return { block: true, reason };
     }
     const isShell = SHELLS.has(event.toolName);
+    // Several steps that need an answer: one question per step (compoundCommands), so what is saved is tuned to single commands.
+    if (isShell && config.compoundCommands === "each-step" && (d.steps?.filter((s) => s.mode !== "allow").length ?? 0) > 1) {
+      return reviewSteps(ctx, d, config, explainButton(ctx, config, event.toolName, input));
+    }
     const choices: CardOption[] = [{ label: "Yes, once", kind: "yes" }, { label: "Yes, for the rest of this session", kind: "yes" }, { label: "No", kind: "no" }];
     const alwaysAllow: CardOption = { label: ALWAYS_ALLOW, kind: "always" }, alwaysBlock: CardOption = { label: ALWAYS_BLOCK, kind: "always" };
     // A call the judge flagged as dangerous can be allowed once or for the session, but not saved as "always".

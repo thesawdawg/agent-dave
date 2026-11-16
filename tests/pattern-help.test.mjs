@@ -4,6 +4,7 @@ import {mkdirSync, mkdtempSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {describePattern, patternChoices, previewMatches, riskNote} from '../.pi/lib/guard-pattern-help.ts';
+import {patternMatches} from '../.pi/lib/guard-pattern.ts';
 import {parseGuide} from '../.pi/lib/pattern-guide.ts';
 import {agentDir, resetAgentDir, setUserPolicyText} from './helpers/agent-dir.mjs';
 import guard from '../.pi/extensions/guard.ts';
@@ -31,6 +32,18 @@ test('patterns are offered in plain words, described, and previewed against real
   assert.match(riskNote(wide, 'allow'), /changes or deletes files/);
   assert.equal(riskNote(wide, 'never'), '', 'denying needs no warning');
   assert.equal(riskNote({tool: 'bash', glob: 'cat docs/*.md'}, 'allow'), '');
+});
+
+test('a path argument gets a ladder of folders to widen to, stopping before anything too broad', () => {
+  const cwd = folder();
+  const outside = '/home/some-other-user/project/project-1/';
+  const labels = patternChoices('bash', {command: `ls -la ${outside}`}, cwd).map(c => c.glob);
+  assert.deepEqual(labels, [`ls -la ${outside}`, 'ls -la /home/some-other-user/project/*', 'ls -la /home/some-other-user/**'], 'never as high as /home or /');
+  for (const glob of labels) assert.ok(patternMatches({tool: 'bash', glob}, 'bash', {command: `ls -la ${outside}`}, cwd), `${glob} still covers the call`);
+  const inside = patternChoices('bash', {command: 'cat docs/a.md'}, cwd).map(c => c.glob);
+  assert.deepEqual(inside, ['cat docs/a.md', 'cat docs/*.md', 'cat docs/*', 'cat **'], 'inside the project the top rung is the project itself');
+  assert.deepEqual(patternChoices('bash', {command: 'rm docs/a.md'}, cwd).map(c => c.glob), ['rm docs/a.md', 'rm docs/*.md', 'rm docs/*'], 'commands that change files get no "everything under" rungs');
+  assert.match(riskNote({tool: 'bash', glob: 'ls -la /home/some-other-user/**'}, 'allow', cwd), /outside the folder you are working in/);
 });
 
 test('a model suggestion is only a proposal: a pattern that does not fit the call is refused, a fitting one is shown and kept only on a yes', async () => {

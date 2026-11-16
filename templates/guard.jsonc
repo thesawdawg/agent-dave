@@ -116,6 +116,10 @@
   // change only when you type RUN; AGENTS.md, .vscode and CI workflows always ask.
   // MCP tools whose server says they destroy or overwrite something.
   "destructiveTools": "ask",
+  // A command with several steps (a && b, a | b, a; b) that need an answer: "each-step" asks about each one on its own
+  // (once, this session, a saved pattern or rule, or block), so what you save fits single commands and the agent's
+  // permissions get tuned as it works; "whole" asks one question for the whole line.
+  "compoundCommands": "each-step",
   // When nobody can answer (print mode, crew workers), "ask" becomes this. Always "never":
   // with nobody to answer, an approval is never assumed.
   "noOneToAsk": "never",
