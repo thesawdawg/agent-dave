@@ -636,3 +636,25 @@ test('every call leaves one audit line saying which layer settled it', async () 
   assert.equal(log[2].answers[0].kind, 'once');
   assert.equal(log[2].first.says, 'ask');
 });
+
+test('the judge warm-up finishing after the session was replaced does not crash pi', async () => {
+  const h = harness(config, true);
+  setJudge({url: 'http://judge.invalid', model: 'stub'});
+  let replaced = false;
+  const stale = () => { throw new Error('This extension ctx is stale after session replacement or reload.'); };
+  const ctx = {cwd: h.ctx.cwd, ui: {notify() {}, setStatus() {}}};
+  Object.defineProperty(ctx, 'hasUI', {get: () => (replaced ? stale() : true)});
+  const real = globalThis.fetch;
+  let release;
+  globalThis.fetch = () => new Promise(resolve => { release = () => resolve(new Response('{}', {status: 200})); });
+  const crashes = [];
+  const onCrash = e => crashes.push(e);
+  process.on('uncaughtException', onCrash); process.on('unhandledRejection', onCrash);
+  try {
+    await h.hooks.session_start({}, ctx);
+    replaced = true;
+    release();
+    await new Promise(r => setTimeout(r, 50));
+  } finally { globalThis.fetch = real; process.off('uncaughtException', onCrash); process.off('unhandledRejection', onCrash); }
+  assert.deepEqual(crashes, []);
+});

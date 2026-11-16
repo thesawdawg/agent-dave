@@ -1037,9 +1037,12 @@ export default function (pi: ExtensionAPI) {
     // coldStartMs: cutting a load short makes Ollama throw it away, and the next call would start over.
     if (config.judge && config.models.judge !== "off") {
       // Nothing waits on the warm-up, so it gets a quiet footer note rather than a spinner.
-      const status = (text: string | undefined) => { if (ctx.hasUI) ctx.ui.setStatus?.("guard-judge", text); };
+      // The warm-up can outlive this session (a resume or reload replaces it), and pi throws on any use of a replaced ctx.
+      // So the footer is taken now, once, and the late clean-up is allowed to fail quietly.
+      const footer = ctx.hasUI ? ctx.ui : undefined;
+      const status = (text: string | undefined) => { try { footer?.setStatus?.("guard-judge", text); } catch { /* the session was replaced */ } };
       status(`judge ${config.judge.model}: loading…`);
-      void askJudge(config.judge, { tool: "bash", command: "ls", folder: ctx.cwd }, WARM_UP_MS).finally(() => status(undefined));
+      void askJudge(config.judge, { tool: "bash", command: "ls", folder: ctx.cwd }, WARM_UP_MS).catch(() => undefined).finally(() => status(undefined));
     }
   });
 
