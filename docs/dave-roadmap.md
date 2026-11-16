@@ -199,4 +199,15 @@ risk warnings climb and the top level needs `RUN`; every decision is audited per
   - [x] Fixes the bug where a decision model (clef) could become the default: setup tags it and never defaults to one
   - [x] Pure planning module, two tests, strict type check; live-checked against the real servers on a copy of the config
   - [ ] Hand test: checklist R1 to R10
-  - [ ] Not done: `scripts/android-setup.sh` and `telegram-setup.sh` don't call the new step yet; tools probe (`[agent]` relies on the server reporting tools); `--probe` for `[agent]`
+  - [ ] Deferred (2026-11-15, Linux focus first): `scripts/android-setup.sh` doesn't call the new step; `telegram-setup.sh` relies on `setup.sh` having run it; tools probe (`[agent]` relies on the server reporting tools); `--probe` for `[agent]`
+
+
+## Tier 13: prompt and context budget (2026-11-16, from a review of how DAVE loads into pi)
+
+Measured with pi 1.5.2 on a dead endpoint: the system prompt is about 24 KB (skills listing 14.5 KB, `AGENTS.md` 6.4 KB, pi's own base 2.4 KB); DAVE's six tools are about 2.3 KB of declarations.
+
+- [x] **#38 The board is a change-only message, not part of the system prompt.** Same change as #25(b); the first prompt after a board change read 239 new tokens instead of re-reading 16.8k.
+- [x] **#39 Tools that cannot work are not declared.** `dave_publish_update` is hidden unless a GitHub repository and `DAVE_GITHUB_TOKEN` are set; `dave_review` and `dave_implement` are hidden when workers are set to 0 in `dave.json`. About 130 to 380 tokens. Checked in real pi.
+- [ ] **#40 Skills listing (14.5 KB, 25 skills, 20 of them from `~/.agents/skills`).** Needs Sawyer's decision: which of his own skills to hide from automatic use (`disable-model-invocation: true`), done through a consent step like #37's.
+- [ ] **#41 Skills from `thesawdawg/agent-skills` to ship with DAVE.** Proposed: `system-one` and `pr-grill-me` (lazy), `commit-documentor` (opt-in), a `planning` skill pack (ideator, constructor, datasecurer, app-design). Not `workflow-rules` (it says never to push, which conflicts with the guard's approved push), `flask-tests`, `web-pentest` or `codex-delegate`.
+- [-] **#42 A global `SYSTEM.md`.** Not done: it replaces pi's whole base prompt (tool list and usage rules). `AGENTS.md` stacks across folders; a project's own `APPEND_SYSTEM.md` would replace a user-level one.

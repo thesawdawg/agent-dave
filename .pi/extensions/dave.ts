@@ -52,6 +52,12 @@ export default function dave(pi: ExtensionAPI): void {
         readOnlyReviewersEnabled: maxReviewers > 0, writingWorkersEnabled: maxReviewers > 0,
       };
     } catch { integrations = {}; }
+    // A tool that cannot work with these settings is not declared to the model: it would cost prompt tokens and invite failing calls.
+    const unusable = [
+      ...(maxReviewers > 0 ? [] : ['dave_review', 'dave_implement']),
+      ...(integrations.githubRepository && process.env.DAVE_GITHUB_TOKEN ? [] : ['dave_publish_update']),
+    ];
+    if (pi.getActiveTools && pi.setActiveTools) pi.setActiveTools(pi.getActiveTools().filter(name => !unusable.includes(name)));
     const boardEntries = ctx.sessionManager.getBranch().filter(entry => entry.type === 'custom' && entry.customType === 'dave-board') as unknown as Array<{data: unknown; timestamp?: string}>;
     const records: unknown[] = boardEntries.map(entry => entry.data);
     // The board remembers when it really last changed; an entry's own timestamp is only when it was copied into this session.
