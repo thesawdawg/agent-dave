@@ -23,7 +23,7 @@ const inPi = out("pi", ["list"]).includes(root);
 const providers = Object.values(models.providers ?? {});
 const modelCount = providers.reduce((n, p) => n + (p.models?.length ?? 0), 0);
 const recommended = manifest.groups?.recommended?.skills ?? [];
-const haveSkills = recommended.filter(n => existsSync(path.join(agent, "skills", n, "SKILL.md")));
+const haveSkills = recommended.filter(n => [path.join(homedir(), ".agents/skills"), path.join(agent, "skills")].some(d => existsSync(path.join(d, n, "SKILL.md"))));
 const hidden = dave.skills?.hide ?? [];
 const connectorReady = existsSync(path.join(root, "mcp/redmine/node_modules/@modelcontextprotocol/sdk"));
 const sameAgents = text(path.join(root, "AGENTS.md")) === text(path.join(agent, "AGENTS.md"));
@@ -36,7 +36,7 @@ const rows = [
   [existsSync(path.join(agent, "AGENTS.md")) ? "ok" : "warn", "Instructions", sameAgents ? "DAVE's AGENTS.md" : existsSync(path.join(agent, "AGENTS.dave.md")) ? "yours kept; DAVE's saved as AGENTS.dave.md" : "yours"],
   [settings.defaultModel ? "ok" : "warn", "Model", settings.defaultModel ? `${settings.defaultProvider}/${settings.defaultModel} (${modelCount} model${modelCount === 1 ? "" : "s"} known)` : "no default yet: run /model in pi"],
   [consent.mayModify ? "ok" : "off", "Model upkeep", consent.mayModify ? "DAVE may tag and check your models (backed up first)" : "off (node scripts/connections.mjs allow)"],
-  [haveSkills.length === recommended.length ? "ok" : "off", "Skills", `${haveSkills.length} of ${recommended.length} recommended in ~/.pi/agent/skills${hidden.length ? `; ${hidden.length} hidden from the model` : ""}`],
+  [haveSkills.length === recommended.length ? "ok" : "off", "Skills", `${haveSkills.length} of ${recommended.length} recommended installed${hidden.length ? `; ${hidden.length} hidden from the model` : ""}`],
   [dave.github?.repository ? "ok" : "off", "GitHub", dave.github?.repository || "off (./setup.sh --integrations)"],
   [dave.redmine?.url ? (dave.redmine.mcpUrl || connectorReady ? "ok" : "warn") : "off", "Redmine", dave.redmine?.url ? `${dave.redmine.project || "project?"}${dave.redmine.mcpUrl || connectorReady ? "" : ", connector not installed: ./setup.sh --integrations"}` : "off (connector not downloaded)"],
   [dave.workers?.max > 0 ? "ok" : "off", "Helpers", dave.workers?.max > 0 ? `up to ${dave.workers.max} reviewers or writers, ${dave.workers.minutes} min each` : "off"],

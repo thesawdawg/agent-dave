@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// DAVE's general skills live in one place, thesawdawg/agent-skills, and are installed as plain folders into
-// ~/.pi/agent/skills (never symlinks, never ~/.agents/skills). skills.json lists them. Nothing is installed, moved or
-// removed without a yes. Hiding a skill from the model is separate: /dave skills.
+// DAVE's general skills live in one place, thesawdawg/agent-skills, and are installed as plain folders (never symlinks) into
+// the shared Agent Skills folder, ~/.agents/skills, which pi and other agents read. DAVE decides what the model is told about
+// with /dave skills hide, so a skill can be installed and still stay out of the prompt. skills.json lists them. Nothing is
+// installed or removed without a yes.
 //
-//   node scripts/skills.mjs check                  what is installed where, and what would conflict (reads only)
-//   node scripts/skills.mjs install [GROUP ...]    install the missing ones (default group: recommended) and tidy duplicates
+//   node scripts/skills.mjs check                  what is installed where, and what would clash (reads only)
+//   node scripts/skills.mjs install [GROUP ...]    install the missing ones (default group: recommended) and tidy clashes
 //   node scripts/skills.mjs update                 replace the installed ones with the newest copies
 //   node scripts/skills.mjs setup                  setup.sh's step: asks once
-// Env: DAVE_INSTALL_SKILLS=yes|no and DAVE_CONSOLIDATE_SKILLS=yes|no answer without a terminal (consolidating needs its own yes,
-// because it removes folders from ~/.agents/skills, which other agents read). DAVE_SKILLS_SOURCE overrides the git URL.
+// Env: DAVE_INSTALL_SKILLS=yes|no and DAVE_CONSOLIDATE_SKILLS=yes|no answer without a terminal. DAVE_SKILLS_SOURCE overrides the git URL.
 import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
 import {cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync} from "node:fs";
@@ -46,48 +46,35 @@ function digest(dir) {
   return hash.digest("hex");
 }
 
-/** Skill names the user hid from the model (dave.json), or whose SKILL.md turns automatic use off. Moving these is the user's call. */
-function hiddenList() { try { return JSON.parse(readFileSync(path.join(agent, "dave.json"), "utf8")).skills?.hide ?? []; } catch { return []; } }
-function holdsBack(name, dir) {
-  if (hiddenList().includes(name)) return "hidden from the model";
-  try { if (/^disable-model-invocation:\s*true\s*$/m.test(readFileSync(path.join(dir, "SKILL.md"), "utf8").split(/^---\s*$/m)[1] ?? "")) return "set to slash-only"; } catch { /* unreadable: not held */ }
-  return "";
-}
+/** True when the path is a link whose target is gone. */
+const broken = (p) => { try { realpathSync(p); return false; } catch { return true; } };
 
 /** Everything the precheck learns about the skills DAVE cares about. Reads only. */
 function inspect(groups) {
   const wanted = new Set(groups.flatMap(g => manifest.groups[g].skills));
   const known = new Set([...Object.values(manifest.groups).flatMap(g => g.skills), ...bundled]);
-  const plan = {install: [], move: [], same: [], conflicts: [], bundledDuplicates: [], held: [], ok: []};
+  const plan = {install: [], same: [], conflicts: [], bundledDuplicates: [], ok: []};
   for (const name of known) {
     const mine = path.join(PI_DIR, name), shared = path.join(SHARED_DIR, name);
     const m = kind(mine), s = kind(shared);
-    if (bundled.includes(name)) { // DAVE ships this one itself; any other copy only causes a name clash
+    if (bundled.includes(name)) { // DAVE ships this one itself; another copy only clashes (it is preferred in the prompt, but /skill:name would load the other)
       for (const [k, p] of [[m, mine], [s, shared]]) if (k !== "none") plan.bundledDuplicates.push({name, path: p, kind: k});
       continue;
     }
     if (m === "none" && s === "none") { if (wanted.has(name)) plan.install.push(name); continue; }
-    if (m === "dir" && s === "none") { plan.ok.push(name); continue; }
-    const holdDir = m === "none" ? shared : mine;
-    const held = holdsBack(name, holdDir);
-    if (held) { plan.held.push({name, why: held, where: m === "none" ? "~/.agents/skills" : tilde(mine)}); continue; }
-    let from = shared;
-    if (m === "link") { try { from = realpathSync(mine); } catch { plan.conflicts.push({name}); continue; } } // a broken link: leave it for the user
-    if (m === "link" || (m === "none" && s === "dir")) plan.move.push({name, from});
-    else if (m === "dir" && s === "dir") (digest(mine) === digest(shared) ? plan.same : plan.conflicts).push({name});
-    else if (s === "link") plan.conflicts.push({name});
+    if ((m === "link" && broken(mine)) || (s === "link" && broken(shared))) { plan.conflicts.push({name}); continue; }
+    if (m === "dir" && s === "dir") (digest(mine) === digest(shared) ? plan.same : plan.conflicts).push({name}); // pi would see it twice
+    else plan.ok.push(name);
   }
   return plan;
 }
 
 function report(plan) {
-  if (plan.ok.length) say(`  In ~/.pi/agent/skills already: ${plan.ok.join(", ")}`);
-  if (plan.install.length) say(`  Missing, would be installed: ${plan.install.join(", ")}`);
-  if (plan.move.length) say(`  Elsewhere (a link, or ~/.agents/skills); would move into ~/.pi/agent/skills: ${plan.move.map(m => m.name).join(", ")}`);
-  if (plan.same.length) say(`  In both places, identical (the ~/.agents/skills copy would be removed): ${plan.same.map(m => m.name).join(", ")}`);
-  if (plan.conflicts.length) say(`  In both places and different (left alone, decide by hand): ${plan.conflicts.map(m => m.name).join(", ")}`);
-  if (plan.bundledDuplicates.length) say(`  DAVE bundles its own copy; these only clash with it: ${plan.bundledDuplicates.map(d => tilde(d.path)).join(", ")}`);
-  if (plan.held.length) say(`  Left where they are (${plan.held.map(h => `${h.name}: ${h.why}`).join("; ")}). Moving them needs your decision.`);
+  if (plan.ok.length) say(`  Already installed: ${plan.ok.join(", ")}`);
+  if (plan.install.length) say(`  Missing, would be installed in ~/.agents/skills: ${plan.install.join(", ")}`);
+  if (plan.same.length) say(`  Identical copy in ~/.pi/agent/skills too (the extra one would be removed): ${plan.same.map(m => m.name).join(", ")}`);
+  if (plan.conflicts.length) say(`  Two different copies, or a broken link (left alone, decide by hand): ${plan.conflicts.map(m => m.name).join(", ")}`);
+  if (plan.bundledDuplicates.length) say(`  DAVE bundles its own copy of these; the extra one would be removed: ${plan.bundledDuplicates.map(d => tilde(d.path)).join(", ")}`);
 }
 
 async function confirm(question) {
@@ -126,40 +113,38 @@ function place(from, to) {
 async function run(groups, {assumeYes = false} = {}) {
   for (const g of groups) if (!manifest.groups[g]) { say(`Unknown group "${g}". Groups: ${Object.keys(manifest.groups).join(", ")}`); process.exit(1); }
   const plan = inspect(groups);
-  say("  Checking the skill folders pi reads (~/.pi/agent/skills and ~/.agents/skills):");
+  say("  Checking the skill folders pi reads (~/.agents/skills and ~/.pi/agent/skills):");
   report(plan);
-  mkdirSync(PI_DIR, {recursive: true});
 
-  if (plan.install.length && (assumeYes || await decide("DAVE_INSTALL_SKILLS", `Install ${plan.install.length} skills into ~/.pi/agent/skills?`, {defaultYes: true}))) {
+  if (plan.install.length && (assumeYes || await decide("DAVE_INSTALL_SKILLS", `Install ${plan.install.length} skills into ~/.agents/skills?`, {defaultYes: true}))) {
     const dir = fetchSource();
     if (!dir) { say(`  Couldn't download ${source}. Check the network, then: node scripts/skills.mjs install ${groups.join(" ")}`); process.exitCode = 1; }
     else {
+      mkdirSync(SHARED_DIR, {recursive: true});
       for (const name of plan.install) {
         if (!existsSync(path.join(dir, name, "SKILL.md"))) { say(`  ! ${name} is not in ${source}; skipped.`); continue; }
-        place(path.join(dir, name), path.join(PI_DIR, name));
+        place(path.join(dir, name), path.join(SHARED_DIR, name));
         say(`  ✓ installed ${name}`);
       }
       rmSync(dir, {recursive: true, force: true});
     }
   } else if (plan.install.length) say(`  Skipped. Later: node scripts/skills.mjs install ${groups.join(" ")}`);
 
-  const tidy = plan.move.length + plan.same.length + plan.bundledDuplicates.length;
-  if (tidy && await decide("DAVE_CONSOLIDATE_SKILLS", "Tidy these so each skill is in one place? (This removes folders from ~/.agents/skills, which other agents read.)", {defaultYes: false})) {
-    for (const m of plan.move) { place(m.from, path.join(PI_DIR, m.name)); if (m.from.startsWith(SHARED_DIR)) rmSync(m.from, {recursive: true, force: true}); say(`  ✓ moved ${m.name} into ~/.pi/agent/skills`); }
-    for (const s of plan.same) { rmSync(path.join(SHARED_DIR, s.name), {recursive: true, force: true}); say(`  ✓ removed the duplicate ${tilde(path.join(SHARED_DIR, s.name))}`); }
+  const tidy = plan.same.length + plan.bundledDuplicates.length;
+  if (tidy && await decide("DAVE_CONSOLIDATE_SKILLS", "Remove the extra copies listed above? (A copy of DAVE's own skill in ~/.agents/skills would also disappear for other agents.)", {defaultYes: false})) {
+    for (const s of plan.same) { rmSync(path.join(PI_DIR, s.name), {recursive: true, force: true}); say(`  ✓ removed the extra ${tilde(path.join(PI_DIR, s.name))}`); }
     for (const d of plan.bundledDuplicates) { rmSync(d.path, {recursive: true, force: true}); say(`  ✓ removed ${tilde(d.path)} (DAVE bundles ${d.name})`); }
   } else if (tidy) say("  Left as they are. Later: node scripts/skills.mjs install");
-  if (plan.held.length) say(`  Not moved, waiting for your decision: ${plan.held.map(h => h.name).join(", ")}`);
 }
 
 async function update() {
-  const names = Object.values(manifest.groups).flatMap(g => g.skills).filter(n => kind(path.join(PI_DIR, n)) === "dir");
-  if (!names.length) return say("  No DAVE skills in ~/.pi/agent/skills to update.");
-  say(`  Would replace with the newest copies: ${names.join(", ")} (local edits to them are lost).`);
+  const homes = Object.values(manifest.groups).flatMap(g => g.skills).map(n => [n, [SHARED_DIR, PI_DIR].map(d => path.join(d, n)).find(p => kind(p) === "dir")]).filter(([, p]) => p);
+  if (!homes.length) return say("  No DAVE skills installed to update.");
+  say(`  Would replace with the newest copies: ${homes.map(([n]) => n).join(", ")} (local edits to them are lost).`);
   if (!(await decide("DAVE_INSTALL_SKILLS", "Update them?", {defaultYes: false}))) return say("  Not updated.");
   const dir = fetchSource();
   if (!dir) { process.exitCode = 1; return; }
-  for (const n of names) if (existsSync(path.join(dir, n, "SKILL.md"))) { place(path.join(dir, n), path.join(PI_DIR, n)); say(`  ✓ updated ${n}`); }
+  for (const [n, p] of homes) if (existsSync(path.join(dir, n, "SKILL.md"))) { place(path.join(dir, n), p); say(`  ✓ updated ${n}`); }
   rmSync(dir, {recursive: true, force: true});
 }
 
@@ -168,7 +153,7 @@ const flags = rest.filter(w => w.startsWith("-")), groups = rest.filter(w => !w.
 if (command === "check") {
   for (const [g, {why, skills}] of Object.entries(manifest.groups)) {
     const have = skills.filter(n => kind(path.join(PI_DIR, n)) !== "none" || kind(path.join(SHARED_DIR, n)) !== "none");
-    say(`${g}: ${have.length} of ${skills.length} found (${why})`);
+    say(`${g}: ${have.length} of ${skills.length} installed (${why})`);
   }
   report(inspect(Object.keys(manifest.groups)));
 } else if (command === "install") await run(groups.length ? groups : ["recommended"], {assumeYes: flags.includes("-y") || flags.includes("--yes")});
@@ -176,7 +161,7 @@ else if (command === "update") await update();
 else if (command === "setup") {
   const env = (process.env.DAVE_INSTALL_SKILLS ?? "").toLowerCase();
   const plan = inspect(["recommended"]);
-  if (!plan.install.length && !plan.move.length && !plan.same.length && !plan.bundledDuplicates.length) say("  Skills: the recommended set is in ~/.pi/agent/skills; nothing to tidy.");
+  if (!plan.install.length && !plan.same.length && !plan.bundledDuplicates.length) say("  Skills: the recommended set is installed; nothing to tidy.");
   else if (!env && !interactive) { say("  Skills: not changed (no terminal to ask). The precheck found:"); report(plan); say("  Later: node scripts/skills.mjs install"); }
   else await run(["recommended"]);
 } else { process.stderr.write("usage: skills.mjs check | install [GROUP ...] [--yes] | update | setup\n"); process.exit(1); }

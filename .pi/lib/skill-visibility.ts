@@ -9,7 +9,7 @@ import path from "node:path";
 import { agentDir } from "./connections/files.ts";
 
 /** The part of a loaded skill this module needs. */
-export interface SkillEntry { name: string; description?: string }
+export interface SkillEntry { name: string; description?: string; filePath?: string; baseDir?: string }
 
 const file = (dir: string): string => path.join(dir, "dave.json");
 
@@ -38,6 +38,44 @@ export function hideFrom(skills: SkillEntry[] | undefined, hide: string[]): numb
   let removed = 0;
   for (let i = skills.length - 1; i >= 0; i--) if (hide.includes(skills[i].name)) { skills.splice(i, 1); removed++; }
   return removed;
+}
+
+/** Name and description from a SKILL.md's front matter (single-line values, as DAVE's own skills use). */
+function frontMatter(file: string): { name: string; description: string } | undefined {
+  try {
+    const head = readFileSync(file, "utf8").split(/^---\s*$/m)[1] ?? "";
+    const value = (key: string): string => (head.match(new RegExp(`^${key}:\\s*(.+?)\\s*$`, "m"))?.[1] ?? "").replace(/^(["'])(.*)\1$/, "$2");
+    const name = value("name");
+    return name ? { name, description: value("description") } : undefined;
+  } catch { return undefined; }
+}
+
+/**
+ * DAVE bundles its own skills, but pi lists the first copy it finds by name, and a copy in ~/.agents/skills beats the bundled one
+ * without a warning. Point such an entry back at the bundled folder, so DAVE behaves the same on every machine. `bundled` are the
+ * folders from package.json. Returns how many entries were repointed.
+ */
+export function preferBundled(skills: SkillEntry[] | undefined, bundled: string[]): number {
+  if (!Array.isArray(skills)) return 0;
+  let changed = 0;
+  for (const dir of bundled) {
+    const own = frontMatter(path.join(dir, "SKILL.md"));
+    const entry = own && skills.find(x => x.name === own.name);
+    if (!own || !entry || entry.filePath?.startsWith(`${dir}${path.sep}`)) continue;
+    entry.filePath = path.join(dir, "SKILL.md");
+    entry.baseDir = dir;
+    entry.description = own.description;
+    changed++;
+  }
+  return changed;
+}
+
+/** The skill folders DAVE bundles, as absolute paths, from package.json. */
+export function bundledSkillDirs(root: string): string[] {
+  try {
+    const list = (JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as { pi?: { skills?: string[] } }).pi?.skills ?? [];
+    return list.map(p => path.resolve(root, p)).filter(d => existsSync(path.join(d, "SKILL.md")));
+  } catch { return []; }
 }
 
 const USAGE = "/dave skills | hide NAME... | show NAME...";

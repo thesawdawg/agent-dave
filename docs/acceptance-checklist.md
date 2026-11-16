@@ -317,8 +317,9 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | # | Do this | Expect | Done |
 |---|---|---|---|
 | S1 | In pi, run `/dave skills` | Every installed skill with its size and listed/hidden; `Usage:` line | ☐ |
-| S2 | In a terminal: `node scripts/skills.mjs check`, then `node scripts/skills.mjs install` and answer `y`, then `n` to the tidy question | The precheck lists what is where; missing recommended skills are cloned from GitHub and appear as real folders (not links) in `~/.pi/agent/skills`; nothing in `~/.agents/skills` changes | ☐ |
-| S5 | Run `node scripts/skills.mjs install` again and answer `y` to the tidy question | Skills moved into `~/.pi/agent/skills`; duplicates and links gone from `~/.agents/skills`; anything you hid or set slash-only is listed as untouched; `/dave skills` still works | ☐ |
+| S2 | In a terminal: `node scripts/skills.mjs check`, then `node scripts/skills.mjs install` and answer `y`, then `n` to the tidy question | The precheck lists what is where; missing recommended skills are cloned from GitHub and appear as real folders (not links) in `~/.agents/skills`; nothing else changes | ☐ |
+| S5 | With a global `dave` skill present, start pi and `/export` | `dave` is listed once, from DAVE's `skills/dave`, not from `~/.agents/skills` | ☐ |
+| S6 | Run `node scripts/skills.mjs install` again and answer `y` to the tidy question | Only extra copies go (a duplicate in `~/.pi/agent/skills`, a copy of `dave`); nothing is moved; hidden skills stay hidden | ☐ |
 | S3 | `/dave skills hide web-pentest`, then `/reload` and send any prompt; `/export` the session | `web-pentest` is not in the skills list of the first request; `/skill:web-pentest` still loads it | ☐ |
 | S4 | `/dave skills show web-pentest`, send a prompt | It is listed again | ☐ |
 

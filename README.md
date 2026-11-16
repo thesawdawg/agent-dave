@@ -178,7 +178,7 @@ The one-liner tells you what it will do and asks to continue (`DAVE_YES=1` skips
 3. puts a default safety policy in `~/.pi/agent/guard.jsonc` and DAVE's instructions in `~/.pi/agent/AGENTS.md`, **only if you don't already have them** (if you have an `AGENTS.md`, DAVE's is saved beside it as `AGENTS.dave.md`);
 4. asks for your model endpoint and sets a default model;
 5. asks whether DAVE may keep your model list accurate and tagged (default no);
-6. checks the skill folders pi reads for duplicates, then offers the recommended skills, installed as plain folders in `~/.pi/agent/skills` ([details](docs/skills.md));
+6. checks the skill folders pi reads for clashes, then offers the recommended skills, installed as plain folders in the shared `~/.agents/skills` ([details](docs/skills.md));
 7. offers the optional GitHub and Redmine integrations (the Redmine connector's packages are downloaded only if you turn Redmine on);
 8. ends with a report of what is set up, which you can print again with `node scripts/setup-report.mjs`.
 

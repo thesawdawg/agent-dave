@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {hideFrom, readHidden, skillsCommand} from '../.pi/lib/skill-visibility.ts';
@@ -22,4 +22,16 @@ test('hidden skills leave the list the model reads, are kept in dave.json beside
   assert.match(skillsCommand(['list'], loaded, dir), /1 skills are listed.*1 hidden[\s\S]*hidden .*web-pentest/);
   skillsCommand(['show', 'web-pentest'], loaded, dir);
   assert.deepEqual(readHidden(dir), []);
+});
+
+test("DAVE's bundled skill wins when another copy with the same name was listed first", async () => {
+  const {preferBundled} = await import('../.pi/lib/skill-visibility.ts');
+  const dir = mkdtempSync(path.join(tmpdir(), 'dave-bundled-'));
+  mkdirSync(path.join(dir, 'dave'));
+  writeFileSync(path.join(dir, 'dave/SKILL.md'), '---\nname: dave\ndescription: the bundled one\n---\n');
+  const listed = [{name: 'dave', description: 'elsewhere', filePath: '/home/x/.agents/skills/dave/SKILL.md', baseDir: '/home/x/.agents/skills/dave'}, {name: 'other', filePath: '/o/SKILL.md'}];
+  assert.equal(preferBundled(listed, [path.join(dir, 'dave')]), 1);
+  assert.deepEqual([listed[0].description, listed[0].filePath], ['the bundled one', path.join(dir, 'dave/SKILL.md')]);
+  assert.equal(listed[1].filePath, '/o/SKILL.md');
+  assert.equal(preferBundled(listed, [path.join(dir, 'dave')]), 0, 'already pointing at the bundled copy');
 });

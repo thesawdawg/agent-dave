@@ -18,7 +18,7 @@ import { boardCard, checkCard, refusalCard } from '../lib/board-card.ts';
 import { askCard, plainPrompt } from '../lib/question-card.ts';
 import { modelsCommand } from '../lib/connections/command.ts';
 import { addSection } from '../lib/prompt-section.ts';
-import { hideFrom, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
+import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
 import { yieldToLoadedCopy } from '../lib/single-copy.ts';
 import { compareSemver, formatSemver } from '../lib/version.ts';
 import { installedVersion, latestRelease, runCommand, whatsNew } from '../lib/version-check.ts';
@@ -84,8 +84,11 @@ export default function dave(pi: ExtensionAPI): void {
   // not a re-read of the whole conversation (roadmap #25b).
   pi.on('before_agent_start', async (event, ctx) => {
     if (event.messageType !== 'custom') await verification.newPrompt(ctx);
-    // Skills you chose to hide are left out of the list the model reads; the list is the same every prompt, so the cache holds.
-    hideFrom((event.systemPromptOptions as {skills?: SkillEntry[]} | undefined)?.skills, readHidden());
+    // DAVE's own skills win over a same-named copy elsewhere, then the skills you chose to hide are left out of the list the model
+    // reads. The list is the same every prompt, so the cache holds.
+    const skills = (event.systemPromptOptions as {skills?: SkillEntry[]} | undefined)?.skills;
+    preferBundled(skills, bundledSkillDirs(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')));
+    hideFrom(skills, readHidden());
     const note = boardNote(board.state, savedAt);
     const message = note === told ? undefined : {customType: 'dave-board-note', content: boardMessage(note), display: false};
     told = note;

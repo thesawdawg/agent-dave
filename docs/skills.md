@@ -14,24 +14,42 @@ DAVE no longer carries copies of the general skills. They live in
 | `extras` | commit-documentor, cloudflare-temporary-deploy | `node scripts/skills.mjs install extras` |
 | `planning` | ideator, constructor, datasecurer, app-design | `node scripts/skills.mjs install planning` |
 
-They are installed as plain folders (a shallow `git clone` of agent-skills, then a copy; no symlinks, no `npx`) into
-**`~/.pi/agent/skills`** only. What stays in this repo is DAVE's own: `skills/dave`, `.pi/skills/coding-task` and
+They are installed as plain folders (a shallow `git clone` of agent-skills, then a copy; no symlinks, no `npx`) into the shared Agent Skills
+folder, **`~/.agents/skills`**, which pi and other agents read. Skills stay there whether or not DAVE shows them to the model: you
+choose that with `/dave skills` (below). What stays in this repo is DAVE's own: `skills/dave`, `.pi/skills/coding-task` and
 `.pi/skills/android-files`, as real files, so the repo works as cloned.
+
+### Where a skill can be, and what pi does
+
+| Where | Result |
+|---|---|
+| `~/.agents/skills/X` (real folder) | DAVE's home for it. pi and other agents see it. |
+| `~/.pi/agent/skills/X` as a link to the shared one | Fine: pi lists it once, no warning. |
+| `~/.pi/agent/skills/X` as the only real copy | Fine too; DAVE leaves it. |
+| A real copy in both | pi would list it twice; the precheck offers to remove the one in `~/.pi/agent/skills` if they are identical, and leaves them alone if they differ |
+| A copy of a skill DAVE bundles (for example your own `dave`) | pi lists the first copy it finds, and a copy in `~/.agents/skills` beats the bundled one **silently**. DAVE puts the bundled one back in the prompt's list on every request, and the precheck offers to remove the extra copy (so `/skill:dave` loads the bundled one too) |
+
+### Installed, but not loaded automatically
+
+| | Hidden (`/dave skills hide X`) | Slash-only (`disable-model-invocation: true`) |
+|---|---|---|
+| In the prompt's skill list | no | no |
+| `/skill:X` still runs it | yes | yes |
+| Stored in | `dave.json`, by name | the skill's own `SKILL.md` |
+| Affects other agents | no | yes |
+| Survives updating the skill | yes | no |
+
+Use **hide**. Moving or installing never changes either.
 
 ### The precheck
 
-Before installing, `skills.mjs` looks at the two folders pi reads for every project, `~/.pi/agent/skills` and `~/.agents/skills`, and
-reports for each DAVE skill: installed, missing, in the wrong place (a link, or only in `~/.agents/skills`), in both places, or
-a copy of a skill DAVE bundles itself (which only causes a name clash). `node scripts/skills.mjs check` shows it without changing
+Before installing, `skills.mjs` looks at both folders and reports what it found. `node scripts/skills.mjs check` shows it without changing
 anything.
 
-- **Missing** ones are installed after a yes.
-- **Tidying** (moving a skill into `~/.pi/agent/skills`, replacing a link with the real folder, removing a duplicate from
-  `~/.agents/skills`) is a separate question with default **No**, because `~/.agents/skills` is shared with other agents.
-  `DAVE_CONSOLIDATE_SKILLS=yes` answers it without a terminal.
-- A skill you **hid** from the model (`/dave skills hide`) or set to slash-only (`disable-model-invocation: true`) is never moved:
-  it stays where it is and is listed as waiting for your decision.
-- Two different copies of one skill, one in each folder, are left alone and listed.
+- **Missing** recommended skills are installed after a yes.
+- **Removing extra copies** (the two cases above) is a separate question with default **No**. `DAVE_CONSOLIDATE_SKILLS=yes` answers it
+  without a terminal. Nothing is ever moved, and nothing is removed from `~/.agents/skills` except a copy of a skill DAVE bundles.
+- Two different copies of one skill, or a broken link, are left alone and listed.
 - `node scripts/skills.mjs update` replaces the installed ones with the newest copies (after asking; local edits are lost).
 
 ## Hide a skill from the model, keep it installed
