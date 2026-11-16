@@ -311,3 +311,12 @@ Hub dashboard (no compatible version pinned), the Android mode, and the judge mo
 ## Report back
 
 Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail by design today (they map to roadmap #15).
+
+## S. Skills (roadmap #40, #41)
+
+| # | Do this | Expect | Done |
+|---|---|---|---|
+| S1 | In pi, run `/dave skills` | Every installed skill with its size and listed/hidden; `Usage:` line | ☐ |
+| S2 | In a terminal: `node scripts/skills.mjs check`, then `node scripts/skills.mjs install` and answer `y` | Missing recommended skills are installed into `~/.agents/skills` by `npx skills@1.6.0` (first run on a real machine); `check` then shows 9 of 9 | ☐ |
+| S3 | `/dave skills hide web-pentest`, then `/reload` and send any prompt; `/export` the session | `web-pentest` is not in the skills list of the first request; `/skill:web-pentest` still loads it | ☐ |
+| S4 | `/dave skills show web-pentest`, send a prompt | It is listed again | ☐ |

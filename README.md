@@ -30,9 +30,10 @@ check failed or files changed after it. See [Verification and the saved board](d
 | Pocket mode | DAVE on an Android phone with a local model | `.pi/extensions/android.ts`, see [docs/android.md](docs/android.md) |
 | Remote mode | DAVE from your phone over Telegram, running on a Linux server | `.pi/lib/telegram/`, see [docs/telegram.md](docs/telegram.md) |
 | Model connections | Check that models exist, tag them by purpose and keep the default valid (asks first) | `scripts/connections.mjs`, see [docs/connections.md](docs/connections.md) |
+| General skills | One copy in agent-skills, installed in setup (asks first); hide any from the model with `/dave skills hide` | `skills.json`, `scripts/skills.mjs`, see [docs/skills.md](docs/skills.md) |
 
 ### Skills
-Everything in `.pi/skills/` is listed in the model's prompt on every request, which a small local model pays for each time, so keep only what the project uses there. Skills that only some projects need live in [skill-packs/](skill-packs/README.md) (the 14 AWS skills are there, off by default) and are switched on in `.pi/settings.json`.
+Every installed skill is listed in the model's prompt on every request, which a small local model pays for each time. DAVE keeps one copy of the general skills, in [thesawdawg/agent-skills](https://github.com/thesawdawg/agent-skills), installs the recommended ones in setup (after asking), and lets you hide any from the model with `/dave skills hide NAME`: see [docs/skills.md](docs/skills.md). Skills that only some projects need live in [skill-packs/](skill-packs/README.md) (the 14 AWS skills are there, off by default) and are switched on in `.pi/settings.json`.
 
 Skills are folders in `.pi/skills/`, each with a `SKILL.md` DAVE opens only when a task needs it. To write your own, follow the [skill designer guide](docs/skill-designer.md): a folder in `.pi/skills/` with one `SKILL.md`.
 

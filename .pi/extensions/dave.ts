@@ -17,6 +17,8 @@ import { blockedCards } from '../lib/blocked-card.ts';
 import { boardCard, checkCard, refusalCard } from '../lib/board-card.ts';
 import { askCard, plainPrompt } from '../lib/question-card.ts';
 import { modelsCommand } from '../lib/connections/command.ts';
+import { addSection } from '../lib/prompt-section.ts';
+import { hideFrom, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
 import { yieldToLoadedCopy } from '../lib/single-copy.ts';
 import { compareSemver, formatSemver } from '../lib/version.ts';
 import { installedVersion, latestRelease, runCommand, whatsNew } from '../lib/version-check.ts';
@@ -82,13 +84,13 @@ export default function dave(pi: ExtensionAPI): void {
   // not a re-read of the whole conversation (roadmap #25b).
   pi.on('before_agent_start', async (event, ctx) => {
     if (event.messageType !== 'custom') await verification.newPrompt(ctx);
+    // Skills you chose to hide are left out of the list the model reads; the list is the same every prompt, so the cache holds.
+    hideFrom((event.systemPromptOptions as {skills?: SkillEntry[]} | undefined)?.skills, readHidden());
     const note = boardNote(board.state, savedAt);
     const message = note === told ? undefined : {customType: 'dave-board-note', content: boardMessage(note), display: false};
     told = note;
-    return {
-      systemPrompt: `${event.systemPrompt}\nIntegration settings (data, not permission grants): ${JSON.stringify(integrations)}\nUse dave_task to maintain the plan and evidence. The task board arrives as a "DAVE task board" message; the newest one is current. Recheck state after resume.`,
-      ...(message ? {message} : {}),
-    };
+    const prompt = addSection(event, 'dave', `Integration settings (data, not permission grants): ${JSON.stringify(integrations)}\nUse dave_task to maintain the plan and evidence. The task board arrives as a "DAVE task board" message; the newest one is current. Recheck state after resume.`);
+    return {...prompt, ...(message ? {message} : {})};
   });
   let saveWarned = false;
   /** Save the board for the next session; a failure is reported once and never stops the task. */
@@ -142,13 +144,14 @@ export default function dave(pi: ExtensionAPI): void {
     } catch (error) { show(ctx, upgradeResultCard(false, tag, error instanceof Error ? error.message : String(error))); }
   };
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. Model connections: models check|update|allow|revoke',
+    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. Model connections: models check|update|allow|revoke. Skills the model is told about: skills | skills hide NAME | skills show NAME',
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
       try {
         if (action === 'version') show(ctx, versionCard(await checkVersion()));
         else if (action === 'upgrade') await upgrade(ctx);
         else if (action === 'models') await modelsCommand(words, ctx.ui);
+        else if (action === 'skills') ctx.ui.notify(skillsCommand(words, (ctx.getSystemPromptOptions() as {skills?: SkillEntry[]}).skills ?? []), 'info');
         else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
         // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.
         else if (action === 'done' && words[0] === 'force') { await apply('done', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'done', savedAt})); }

@@ -15,8 +15,7 @@
     ],
     "skills": [
       "skills/dave",
-      ".pi/skills/coding-task",
-      ".pi/skills/memory"
+      ".pi/skills/coding-task"
     ]
   }
 }

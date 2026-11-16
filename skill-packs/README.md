@@ -1,6 +1,6 @@
 # Skill packs
 
-Skills that are useful on some projects but not on all of them. Everything in `.pi/skills/` is listed in DAVE's system
+Skills that are useful on some projects but not on all of them. Every installed skill is listed in DAVE's system
 prompt on every request (name, description and path, about 250 characters each), and a small local model reads all of
 it every time. These packs live outside `.pi/skills/` so they cost nothing until you ask for them.
 

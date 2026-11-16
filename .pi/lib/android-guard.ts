@@ -10,6 +10,7 @@
  */
 import { constants, promises as fs } from "node:fs";
 import os from "node:os";
+import { addSection } from "./prompt-section.ts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -188,20 +189,12 @@ export function reachNote(places: Places, config: Config): string {
   return lines.join("\n");
 }
 
-/**
- * Puts the reach note into a before_agent_start event. Pi 1.5.2 hands handlers a `sections` map
- * to edit in place; other versions may not, so then the note is appended to the returned prompt.
- */
+/** Puts the reach note into a before_agent_start event (see addSection). */
 export function addReachNote(
   event: { systemPrompt: string; systemPromptOptions?: { sections?: Record<string, string> } },
   note: string,
 ): { systemPrompt: string } | undefined {
-  const sections = event.systemPromptOptions?.sections;
-  if (sections && typeof sections === "object") {
-    sections.android_files = note;
-    return undefined;
-  }
-  return { systemPrompt: `${event.systemPrompt}\n\n<android_files>\n${note}\n</android_files>` };
+  return addSection(event, "android_files", note);
 }
 
 /** The real paths of every reachable place: home, plus the mount when one is set. */

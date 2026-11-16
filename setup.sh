@@ -205,6 +205,8 @@ if [ "$USER_MODE" = 1 ]; then
   node scripts/connect.mjs --user
   step "7b. Keep model connections accurate"
   node scripts/connections.mjs setup
+  step "7c. General skills"
+  node scripts/skills.mjs setup
 
   step "Done"
   printf '\nStart DAVE in any project folder:\n\n  cd <your project> && pi\n\n'
@@ -251,6 +253,9 @@ node scripts/connect.mjs
 
 step "7b. Keep model connections accurate"
 node scripts/connections.mjs setup
+
+step "7c. General skills"
+node scripts/skills.mjs setup
 
 # ---------- 8. Personal coding integrations ----------
 step "8. DAVE coding integrations"

@@ -100,7 +100,7 @@ When you're done, reply with [Step 4: the reply].
 
 | Folder                                   | Who it's for                                                 |
 | ---------------------------------------- | ------------------------------------------------------------ |
-| `.pi/skills/<name>/` in DAVE's repo      | DAVE. This is where his starter skills live.                 |
+| `.pi/skills/<name>/` in DAVE's repo      | DAVE's own skills only. General skills live in [agent-skills](https://github.com/thesawdawg/agent-skills) ([docs/skills.md](skills.md)). |
 | `.agents/skills/<name>/` in any project  | That project only. Also works in other agents that read skills. |
 | `~/.pi/agent/skills/<name>/`             | You, in every folder                                         |
 
