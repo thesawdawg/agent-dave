@@ -173,7 +173,7 @@ New in this session: **every prompt start missed the prompt cache** (roadmap #25
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| L11 | Run 3 prompts in a row in one session without recording evidence or changing the board in between, then `/export` | `cacheRead` above 0 on the first call of prompts 2 and 3. After a prompt that changes the board (a `dave_check`), the next prompt's first call is still expected to miss once | ☐ |
+| L11 | Run 3 prompts in a row in one session without recording evidence or changing the board in between, then `/export` | `cacheRead` above 0 on the first call of prompts 2 and 3. After a prompt that changes the board (a `dave_check`), the next prompt's first call also hits (only the few hundred tokens of the new board message are read) | ☐ |
 | L12 | After the `AGENTS.md` change, ask "What should we work on?" in a resumed session | It does not call `dave_task status` first, and it loads the `dave` skill | ☐ |
 
 ## M. Reviewer model, judge and audit settings (per user; new, never run in live pi)

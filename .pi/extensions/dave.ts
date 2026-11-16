@@ -12,7 +12,7 @@ import { TaskBoard, TREE_ACTIONS } from '../lib/board.ts';
 import { BOARD_FILE, loadBoardFile, saveBoardFile } from '../lib/board-store.ts';
 import { treeFingerprint } from '../lib/tree-fingerprint.ts';
 import { registerVerification } from '../lib/dave-verify.ts';
-import { boardNote } from '../lib/board-summary.ts';
+import { boardMessage, boardNote } from '../lib/board-summary.ts';
 import { blockedCards } from '../lib/blocked-card.ts';
 import { boardCard, checkCard, refusalCard } from '../lib/board-card.ts';
 import { askCard, plainPrompt } from '../lib/question-card.ts';
@@ -38,6 +38,7 @@ export default function dave(pi: ExtensionAPI): void {
    * moving to an earlier branch must not resurrect a task from the file.
    */
   const restore = (ctx: ExtensionContext, fromFile: boolean): void => {
+    told = undefined; // the history may differ now, so the next prompt carries the board again
     try {
       const file = path.join(process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi/agent'), 'dave.json');
       const settings = JSON.parse(readFileSync(file, 'utf8'));
@@ -68,7 +69,21 @@ export default function dave(pi: ExtensionAPI): void {
   };
   pi.on('session_start', (_event, ctx) => restore(ctx, true));
   pi.on('session_tree', (_event, ctx) => restore(ctx, false));
-  pi.on('before_agent_start', async (event, ctx) => { if (event.messageType !== 'custom') await verification.newPrompt(ctx); return {systemPrompt: `${event.systemPrompt}\n${boardNote(board.state, savedAt)}\nIntegration settings (data, not permission grants): ${JSON.stringify(integrations)}\nUse dave_task to maintain the plan and evidence. Recheck state after resume.`}; });
+  /** The board note the model was last given in this session's history; undefined when it has not been given one (new, resumed or navigated session). */
+  let told: string | undefined;
+  // The system prompt stays the same from prompt to prompt, so the server's cache holds. The board travels as a message in the
+  // conversation instead, and only when it changed since the model last saw it: a change then costs a few hundred new tokens,
+  // not a re-read of the whole conversation (roadmap #25b).
+  pi.on('before_agent_start', async (event, ctx) => {
+    if (event.messageType !== 'custom') await verification.newPrompt(ctx);
+    const note = boardNote(board.state, savedAt);
+    const message = note === told ? undefined : {customType: 'dave-board-note', content: boardMessage(note), display: false};
+    told = note;
+    return {
+      systemPrompt: `${event.systemPrompt}\nIntegration settings (data, not permission grants): ${JSON.stringify(integrations)}\nUse dave_task to maintain the plan and evidence. The task board arrives as a "DAVE task board" message; the newest one is current. Recheck state after resume.`,
+      ...(message ? {message} : {}),
+    };
+  });
   let saveWarned = false;
   /** Save the board for the next session; a failure is reported once and never stops the task. */
   const persist = (ctx: ExtensionContext): void => {

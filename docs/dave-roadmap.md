@@ -86,7 +86,7 @@ the model misread `needsReview` and kept a stale board after `dave_check`.
   - [x] Plain-language summary in the prompt (evidence stale / failing / fresh, "not a code-review request", how long ago it was saved)
   - [x] `dave_check` result ends with the board's current state, so it is not stale within a run
   - [-] Rename `needsReview`: skipped; the summary line fixes the misreading without touching every doc and test
-  - [-] Move the board from the system prompt to a `context` message (cache-friendly): deferred until it can be tested live with the local model
+  - [x] Move the board from the system prompt to a message sent only when it changes (cache-friendly): done 2026-11-16 under #25(b), checked live
   - [ ] Hand test: L6, L7
 - [x] **#21 Useful `dave_check` evidence.** Live: evidence reads `ℹ tests 90; ℹ pass 90; ℹ fail 0`. Optional `"summary"` regex per check in `.pi/checks.json`; both shipped profiles use it. Hand test: L8.
 - [~] **#22 Fewer skills in the prompt.** Live: first call 10,409 tokens (was 13,204) in 27.0 s (was 36.7 s); 25 skills, 14,113 characters (was 39, 26,922).
@@ -115,9 +115,11 @@ Five prompts, 513 s. Generation 233 s (1,890 output tokens), 107 s waiting on a 
   would have avoided. Cause: the system prompt differs between prompts: the board note's "last saved N min ago" (added under #20) and the
   raw board, which changes whenever evidence is recorded. Options were:
   - [x] (a) day-granular age ("saved today / 2 days ago") so the text is stable all day: fixes the age part only, low risk
-  - [ ] (b) as (a), plus the board sent as a trailing message through pi's `context` event (the system prompt becomes constant, so
-    even a board change costs only the last few hundred tokens): fixes all of it, but changes how the 27B quantized model sees the
-    board, so it needs a live A/B (checklist L11)
+  - [x] (b) done 2026-11-16, as a persistent message instead of the `context` event: the system prompt is now constant, and the board is sent
+    as a message in the conversation only when its text changed since the model last saw it (always after a resume or `/tree`), saying it
+    replaces any earlier one. Live A/B (pi 1.5.2, the 27B model, 6 prompts in one session): unchanged board, 10,116 of 10,251 tokens cached;
+    first prompt after a `/dave start`, 239 new tokens and 10,268 cached (was a full re-read of 16,798 tokens, 43.6 s); after a `/dave queue`
+    the model still named the right task and queue. Hand test: L11 now expects a cache hit after a board change too.
 - [x] **#26 `2>/dev/null` made read-only commands ask.** `namesOnlyHere` counted `/dev/null` as a real file outside the project; it now uses the
   guard's existing list of non-file targets (`/dev/null`, `/dev/stdout`, `/dev/stderr`, `/dev/tty`). `> out.txt` still asks.
 - [x] **#29 A task loaded from an old file read "today" in later sessions.** The age came from the session entry's own timestamp (when it was

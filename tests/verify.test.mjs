@@ -94,7 +94,7 @@ test('a task loaded from an old file keeps its real age in later sessions, so th
   const board = new TaskBoard();
   board.apply('start', 'Fix parser');
   saveBoardFile(cwd, board.state, new Date(Date.now() - 3 * 86400000));
-  const prompt = async (s) => (await s.handlers.before_agent_start({messageType: 'user', systemPrompt: ''}, s.ctx)).systemPrompt;
+  const prompt = async (s) => (await s.handlers.before_agent_start({messageType: 'user', systemPrompt: ''}, s.ctx)).message.content;
   const first = session(cwd);
   await first.handlers.session_start({}, first.ctx);
   assert.match(await prompt(first), /last saved 3 days ago/);
@@ -102,6 +102,22 @@ test('a task loaded from an old file keeps its real age in later sessions, so th
   const later = session(cwd, first.entries.map(e => ({...e, timestamp: new Date().toISOString()})));
   await later.handlers.session_start({}, later.ctx);
   assert.match(await prompt(later), /last saved 3 days ago/);
+});
+
+test('the board reaches the model as a message, only when it changed, and the system prompt never changes', async () => {
+  const s = session(repo());
+  const start = () => s.handlers.before_agent_start({messageType: 'user', systemPrompt: 'base'}, s.ctx);
+  const first = await start();
+  assert.match(first.message.content, /No active task\./);
+  assert.equal(first.message.display, false);
+  assert.ok(!first.systemPrompt.includes('No active task'), 'the board is not in the system prompt');
+  assert.equal((await start()).message, undefined, 'unchanged board: nothing new is sent');
+  await s.run('start Fix parser');
+  const changed = await start();
+  assert.match(changed.message.content, /Active task: "Fix parser"[\s\S]*replaces any earlier/);
+  assert.equal(changed.systemPrompt, first.systemPrompt, 'the system prompt is byte-identical, so the cache holds');
+  await s.handlers.session_tree({}, s.ctx); // history changed: the model has to be told again
+  assert.ok((await start()).message);
 });
 
 test('dave_check records what it ran, blocks done while failing, and the stop gate speaks once', async () => {

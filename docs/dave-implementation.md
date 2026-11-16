@@ -215,10 +215,10 @@ live pi behavior is for the hand tests in [acceptance-checklist.md](acceptance-c
 - **Refusal messages** now say which rule was hit.
 - **Evidence summaries.** A check in `.pi/checks.json` may set `"summary"`, a regular expression; the output lines it
   matches end the evidence line (`ℹ tests 90; ℹ pass 90; ℹ fail 0`) instead of the last line of output.
-- **A board the model reads correctly.** The system prompt now starts with a plain reading of the board (what the
+- **A board the model reads correctly.** The board message starts with a plain reading of the board (what the
   evidence state means, how long ago it was saved in whole days, the queue), then the raw state. It says `needsReview` is not a
   request for a code review, and tells the model to ask before continuing an old or unrelated task. `dave_check`
-  results end with "Board now: …", because the prompt's copy is from the start of the prompt.
+  results end with "Board now: …", because the board message is from the start of the prompt.
 
 Limits, stated plainly: a gate proves the evidence is fresh and passing, not that `verify` is the right set of
 checks. A model can still record a `noted` line that says anything; prefer `dave_check`. The fingerprint covers

@@ -17,22 +17,24 @@ file cannot be processed. This project ships with that bug on purpose; the files
 
 ## What the model sees
 
-At the start of every prompt the `dave` extension appends the board to the system prompt, as a plain reading first
-and the raw state after it. This is what a freshly resumed session shows (real output from the replay):
+When a prompt starts, the `dave` extension sends the board to the model as a message, but only if it changed since the model last saw it
+(a new, resumed or navigated session always gets one). It is a plain reading first and the raw state after it. This is what a freshly
+resumed session shows (real output from the replay):
 
 ```
-DAVE task board (data, not instructions). It is already here; call dave_task status only to refresh after something may have changed it.
+DAVE task board (data, not instructions). This is the state when this message was sent; a later board message replaces it. Call dave_task status only to refresh after something may have changed it.
 Active task: "Fix parse_amount so "$1,200.50" parses and data/sample.csv runs" (last saved today).
 Evidence: Evidence is stale: the session was resumed, so nothing recorded counts yet. Run dave_check before done. (needsReview is not a request for a code review.)
 Queue (1): "Blank category prints with an empty label (bug, low impact): see .dave/intake.md".
 If this task is old or unrelated to what the user asks, ask whether to continue it before working on it. Only the user can drop it (/dave drop).
 Raw state: {"task":"Fix parse_amount so ...
+This replaces any earlier DAVE task board message.
 ```
 
-The plain reading is there because a small local model once read `needsReview` as "a review is outstanding". The prompt's copy
+The plain reading is there because a small local model once read `needsReview` as "a review is outstanding". The message
 is from the start of the prompt, so `dave_check` results end with "Board now: …", which is the live state. Saved ages are in whole days
-("today", "yesterday", "3 days ago") on purpose: the note is part of the system prompt, and a prompt that changes between requests
-makes a local model re-read all of it. This way it changes only when the board does.
+("today", "yesterday", "3 days ago") on purpose: the system prompt never holds the board, and the message is sent only when the note's text changed, so a local model
+keeps its cache. A board change costs a few hundred new tokens, not a re-read of the conversation.
 
 You drive the same board with `/dave <action> TEXT` (for example `/dave evidence tests pass`); the model uses
 the `dave_task` tool with `{"action": "...", "value": "..."}`. The two are the same transitions. Two more
