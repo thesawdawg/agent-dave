@@ -67,7 +67,8 @@ Environment variables also support unattended setup:
 
 | Variable | Meaning |
 | --- | --- |
-| `DAVE_GITHUB_REPOSITORY` | `owner/repository`; empty disables the DAVE GitHub server |
+| `DAVE_GITHUB_READ` | `yes` turns on the read-only GitHub service (across all repositories your token can see); default `no` |
+| `DAVE_GITHUB_REPOSITORY` | `owner/repository` of your own copy of DAVE, for draft update pull requests; empty skips it (independent of `DAVE_GITHUB_READ`) |
 | `DAVE_GITHUB_BASE` | Base branch; default `main` |
 | `DAVE_GITHUB_MCP_URL` | GitHub MCP endpoint; defaults to GitHub's hosted service |
 | `DAVE_GITHUB_TOKEN` | Token exported when running Pi, not persisted by setup |

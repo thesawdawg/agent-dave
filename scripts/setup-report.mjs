@@ -38,7 +38,7 @@ const rows = [
   [settings.defaultModel ? "ok" : "warn", "Model", settings.defaultModel ? `${settings.defaultProvider}/${settings.defaultModel} (${modelCount} model${modelCount === 1 ? "" : "s"} known)` : "no default yet: run /model in pi"],
   [consent.mayModify ? "ok" : "off", "Model upkeep", consent.mayModify ? "DAVE may tag and check your models (backed up first)" : "off (node scripts/connections.mjs allow)"],
   [haveSkills.length === recommended.length ? "ok" : "off", "Skills", `${haveSkills.length} of ${recommended.length} recommended installed${hidden.length ? `; ${hidden.length} hidden from the model` : ""}`],
-  [dave.github?.repository ? "ok" : "off", "GitHub", dave.github?.repository || "off (./setup.sh --integrations)"],
+  [dave.github?.mcpUrl || dave.github?.repository ? "ok" : "off", "GitHub", dave.github?.mcpUrl || dave.github?.repository ? [dave.github?.mcpUrl ? "read-only lookups" : "", dave.github?.repository ? `update PRs to ${dave.github.repository}` : ""].filter(Boolean).join("; ") : "off (./setup.sh --integrations)"],
   [dave.redmine?.url ? (dave.redmine.mcpUrl || connectorReady ? "ok" : "warn") : "off", "Redmine", dave.redmine?.url ? `${dave.redmine.project || "project?"}${dave.redmine.mcpUrl || connectorReady ? "" : ", connector not installed: ./setup.sh --integrations"}` : "off (connector not downloaded)"],
   [dave.workers?.max > 0 ? "ok" : "off", "Helpers", dave.workers?.max > 0 ? `up to ${dave.workers.max} reviewers or writers, ${dave.workers.minutes} min each` : "off"],
 ];

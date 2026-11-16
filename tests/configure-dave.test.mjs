@@ -8,7 +8,7 @@ import {configure, serviceUrl} from '../scripts/configure-dave.mjs';
 test('configuration merges native MCP and does not persist secrets', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'dave-config-'));
   await writeFile(path.join(directory, 'mcp.json'), JSON.stringify({mcpServers: {existing: {command: 'local-server'}}}));
-  const env = {PI_CODING_AGENT_DIR: directory, DAVE_GITHUB_REPOSITORY: 'owner/repo', DAVE_GITHUB_BASE: 'main', DAVE_GITHUB_TOKEN: 'secret-test-value', DAVE_REDMINE_URL: 'https://redmine.example', DAVE_REDMINE_PROJECT: 'demo'};
+  const env = {PI_CODING_AGENT_DIR: directory, DAVE_GITHUB_READ: 'yes', DAVE_GITHUB_REPOSITORY: 'owner/repo', DAVE_GITHUB_BASE: 'main', DAVE_GITHUB_TOKEN: 'secret-test-value', DAVE_REDMINE_URL: 'https://redmine.example', DAVE_REDMINE_PROJECT: 'demo'};
   await configure(env);
   const text = await readFile(path.join(directory, 'mcp.json'), 'utf8');
   const mcp = JSON.parse(text);
@@ -18,8 +18,12 @@ test('configuration merges native MCP and does not persist secrets', async () =>
   assert.equal(mcp.mcpServers['dave-github'].headers['X-MCP-Readonly'], 'true');
   assert.ok(!text.includes('secret-test-value'));
   assert.equal((await stat(path.join(directory, 'dave.json'))).mode & 0o777, 0o600);
+  // The two GitHub answers are independent: reading without a repository of your own, and a repository without reading.
   await configure({...env, DAVE_GITHUB_REPOSITORY: ''});
+  assert.notEqual(JSON.parse(await readFile(path.join(directory, 'mcp.json'))).mcpServers['dave-github'].enabled, false, 'still reads');
+  await configure({...env, DAVE_GITHUB_READ: 'no'});
   assert.equal(JSON.parse(await readFile(path.join(directory, 'mcp.json'))).mcpServers['dave-github'].enabled, false);
+  assert.equal(JSON.parse(await readFile(path.join(directory, 'dave.json'))).github.repository, 'owner/repo');
 });
 test('unsafe URLs and invalid limits fail before writing', async () => {
   for (const url of ['http://remote.example', 'https://user:secret@example.com', 'https://example.com?key=secret']) assert.throws(() => serviceUrl(url));

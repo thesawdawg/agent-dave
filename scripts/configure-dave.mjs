@@ -2,6 +2,7 @@
 /** Configure personal DAVE integrations without storing credentials in this repo. */
 import {readFile, mkdir, writeFile, chmod, rename} from 'node:fs/promises';
 import {createInterface} from 'node:readline/promises';
+import {execFileSync} from 'node:child_process';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
@@ -32,16 +33,27 @@ async function saveJson(file, value) {
   await chmod(file, 0o600);
 }
 
-const GITHUB_HELP = [
-  'GitHub (optional; press Enter to skip)',
-  '  What it is for:',
-  "    - reading the repository's issues, code and Actions runs, read-only, so DAVE can use them while it works;",
-  "    - opening a DRAFT pull request with a reviewed update to DAVE's own package list (never a merge or a push, and DAVE asks you first).",
-  '  What to enter: owner/repository, for example thesawdawg/agent-dave. That is the repository DAVE reads and opens draft pull requests in.',
-  '    Blank turns GitHub off.',
-  '  Your token is never asked for or saved here. Later, create a fine-grained personal access token for that repository and export it',
-  '    as DAVE_GITHUB_TOKEN before you start pi. Read access to contents, issues and Actions is enough to look; add write access to',
-  '    contents and pull requests only if you want draft pull requests.',
+const READ_HELP = [
+  'GitHub, part 1: looking things up (optional; the default is No)',
+  '  What it is for: lets me read issues, code and Actions runs on GitHub while I work. Read-only, across all your repositories.',
+  '  Which repositories I can see is decided by your token, not by anything you type here.',
+  '  Your token is never asked for or saved. Later, create a fine-grained personal access token limited to the repositories you want me',
+  '    to see (read access to contents, issues and Actions) and export it as DAVE_GITHUB_TOKEN before you start pi.',
+].join('\n');
+
+/** The "owner/repo" of this folder's git remote, to show as a hint (never used as an answer). */
+function remoteHint() {
+  try {
+    const url = execFileSync('git', ['-C', fileURLToPath(new URL('..', import.meta.url)), 'remote', 'get-url', 'origin'], {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']}).trim();
+    return url.match(/github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1] ?? '';
+  } catch { return ''; }
+}
+const maintainHelp = () => [
+  'GitHub, part 2: your own copy of DAVE (optional; most people leave this blank)',
+  "  What it is for: if you keep your own copy of DAVE on GitHub, I can open a DRAFT pull request there with a reviewed update to DAVE's",
+  '  own package list. I never merge or push, and I ask first. It has nothing to do with the projects you work on.',
+  `  What to enter: owner/repository of your copy of DAVE${remoteHint() ? `, for example ${remoteHint()} (this folder's git remote)` : ''}. Blank skips it.`,
+  '  It uses the same DAVE_GITHUB_TOKEN, which then also needs write access to contents and pull requests on that repository.',
 ].join('\n');
 
 /** Collect and validate settings, then merge native MCP entries without connecting. */
@@ -61,11 +73,14 @@ export async function configure(env = process.env) {
     return (await reader.question(q(`  ${label}${fallback ? ` [${fallback}]` : ''}: `))).trim() || String(fallback);
   };
   try {
-    const repository = await ask('DAVE_GITHUB_REPOSITORY', 'GitHub owner/repository (blank skips GitHub)', old.github?.repository || '', GITHUB_HELP);
+    // Part 1: read-only GitHub across repositories. Off unless you say yes (a re-run keeps what you chose before).
+    const read = /^y/i.test(await ask('DAVE_GITHUB_READ', 'Let me read GitHub for you? (y/n)', old.github?.mcpUrl ? 'y' : 'n', READ_HELP));
+    const githubUrl = read ? serviceUrl(await ask('DAVE_GITHUB_MCP_URL', 'GitHub read-only service URL', old.github?.mcpUrl || 'https://api.githubcopilot.com/mcp/', "GitHub's own read-only service. Press Enter to keep the default; change it only for GitHub Enterprise.")) : '';
+    // Part 2: the repository that holds your own copy of DAVE, for draft update pull requests.
+    const repository = await ask('DAVE_GITHUB_REPOSITORY', 'Your copy of DAVE as owner/repository (blank to skip)', old.github?.repository || '', maintainHelp());
     if (repository && !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('GitHub repository must be owner/repository, for example thesawdawg/agent-dave.');
-    const base = repository ? await ask('DAVE_GITHUB_BASE', 'Branch for draft pull requests', old.github?.base || 'main', 'The branch DAVE opens draft pull requests against. Press Enter for main unless your repository uses another default branch.') : String(old.github?.base || 'main');
+    const base = repository ? await ask('DAVE_GITHUB_BASE', 'Branch for draft pull requests', old.github?.base || 'main', 'The branch I open draft pull requests against. Press Enter for main unless your copy uses another default branch.') : String(old.github?.base || 'main');
     if (!base || /[\s~^:?*\[\\]/.test(base) || base.includes('..') || base.startsWith('-')) throw new Error('Invalid base branch.');
-    const githubUrl = repository ? serviceUrl(await ask('DAVE_GITHUB_MCP_URL', 'GitHub read-only service URL', old.github?.mcpUrl || 'https://api.githubcopilot.com/mcp/', "GitHub's own read-only service, which lets DAVE look at issues, code and Actions runs. Press Enter to keep the default; change it only for GitHub Enterprise.")) : '';
     const redmineUrl = serviceUrl(await ask('DAVE_REDMINE_URL', 'Redmine website URL (blank disables)', old.redmine?.url || ''));
     const project = redmineUrl ? await ask('DAVE_REDMINE_PROJECT', 'Redmine project identifier', old.redmine?.project || '') : '';
     const redmineMcp = redmineUrl ? serviceUrl(await ask('DAVE_REDMINE_MCP_URL', 'Redmine MCP bridge URL (optional; not the website URL)', old.redmine?.mcpUrl || '')) : '';
