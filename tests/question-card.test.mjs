@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {askCard, plainMeasure, plainPrompt, renderCard} from '../.pi/lib/question-card.ts';
+import {askCard, plainMeasure, plainPrompt, renderCard, renderCardView} from '../.pi/lib/question-card.ts';
 
 /** A fake theme that emits real ANSI, so tests can check that styling doesn't change visible width. */
 const CODES = {accent: 36, muted: 90, dim: 2, success: 32, error: 31, warning: 33, text: 39, border: 90, mdCodeBlock: 37};
@@ -101,13 +101,54 @@ test('a card shows control and direction characters instead of obeying them', ()
   assert.ok(plainPrompt({...card, blocks: [{label: 'bash', text}]}).includes('␛[2K␍git push▯'));
 });
 
-test('a long command never hides its highlighted lines', () => {
+test('a long command is shown in full, never condensed, and the risky line stays highlighted', () => {
   const text = [...Array.from({length: 20}, (_, i) => `echo step${i}`), 'python3 evil.py', 'echo done'].join('\n');
   const at = text.indexOf('python3');
   const lines = renderCard({...card, blocks: [{label: 'bash', text, highlights: [{start: at, end: at + 15}]}]}, 0, 80, theme, plainMeasure).map(plain);
-  assert.ok(lines.some(l => l.includes('python3 evil.py')), 'the risky line is shown');
-  assert.ok(lines.some(l => /… \d+ lines …/.test(l)), 'and the lines left out are counted');
-  assert.ok(lines.length < 40);
+  for (let i = 0; i < 20; i++) assert.ok(lines.some(l => l.includes(`echo step${i}`)), `step${i} is shown`);
+  assert.ok(lines.some(l => l.includes('python3 evil.py')) && lines.some(l => l.includes('echo done')));
+  assert.ok(!lines.some(l => /… \d+ lines …/.test(l)), 'nothing is left out');
+});
+
+test('a tall card scrolls inside its rows with the options pinned, and paging shows every line', () => {
+  const body = Array.from({length: 60}, (_, i) => `line ${i}`);
+  const at = body.join('\n').indexOf('line 45');
+  const tall = {...card, blocks: [{label: 'bash', text: body.join('\n'), highlights: [{start: at, end: at + 7}]}]};
+  const rows = 20;
+  const first = renderCardView(tall, 0, 80, theme, plainMeasure, {rows, scroll: 0});
+  assert.ok(first.lines.length <= rows && first.maxScroll > 0);
+  assert.ok(first.focus > first.room, 'the highlighted line starts out of view, so the card opens scrolled to it');
+  const seen = new Set();
+  for (let scroll = 0; ; scroll += first.room - 2) {
+    const win = renderCardView(tall, 0, 80, theme, plainMeasure, {rows, scroll});
+    const text = win.lines.map(plain);
+    assert.ok(text.length <= rows, 'never taller than the terminal');
+    assert.ok(text.some(l => l.includes('Yes, once')) && text.some(l => l.includes('esc block this call')) && /^╰─+╯$/.test(text.at(-1)), 'options and hints are always visible');
+    assert.ok(text.every(l => [...l].length <= 80));
+    body.forEach(l => { if (text.some(t => t.includes(`│ ${l} `))) seen.add(l); });
+    if (win.scroll >= win.maxScroll) break;
+  }
+  assert.equal(seen.size, body.length, 'every line was visible in some position');
+  const middle = renderCardView(tall, 0, 80, theme, plainMeasure, {rows, scroll: 10}).lines.map(plain).join('\n');
+  assert.match(middle, /▲ 10 more lines above/);
+  assert.match(middle, /▼ \d+ more lines below/);
+});
+
+test('long titles, labels, headings and values wrap in full at any width instead of being cut or overflowing', () => {
+  const long = 'a-very-long-name-' + 'x'.repeat(60);
+  const wide = {title: `guard · ${long}`, tone: 'ask', lead: `Lead ${long}`,
+    blocks: [{label: `label ${long}`, text: `body ${long}`}],
+    details: [['folder', `/home/${long}/${long}`]],
+    sections: [{heading: `heading ${long}`, rows: [{badge: 'ALLOW', tone: 'good', label: long, text: `row ${long}`, sub: `sub ${long}`}]}],
+    note: `note ${long}`, options: [{label: `option ${long}`, kind: 'yes'}], escHint: 'x'};
+  for (const width of [80, 40, 24]) {
+    const lines = renderCard(wide, 0, width, theme, plainMeasure).map(plain);
+    for (const line of lines) assert.ok([...line].length <= width, `${width}: "${line}"`);
+    const text = lines.join('').replace(/[│┌┐└┘╭╮╰╯─❯✔▲●·\s]/g, '');
+    for (const piece of ['guard', 'Lead', 'label', 'body', 'heading', 'row', 'sub', 'note', 'option', '/home/'])
+      assert.ok(text.includes(piece), `${width}: "${piece}" is shown`);
+    assert.equal(text.split('x'.repeat(60)).length - 1 >= 8 || text.split('x').length - 1 >= 8 * 60, true, `${width}: every long value is fully present`);
+  }
 });
 
 test('a report card draws headed sections of badged rows, in colour, within the width, and reads as plain text too', () => {
@@ -130,4 +171,31 @@ test('a report card draws headed sections of badged rows, in colour, within the 
   assert.ok(coloured.some(l => l.includes('\x1b[1m\x1b[32m✔ ALLOW')), 'allow is bold green');
   assert.ok(coloured.some(l => l.includes('\x1b[1m\x1b[31m✖ NEVER')), 'never is bold red');
   assert.match(plainPrompt(report), /Your rules \(2\):\n  \[ALLOW\] 3  tool: dave_task\n      maintain local task records/);
+});
+
+test('in the terminal UI a tall card opens on its risky line, pgup/pgdn scroll it, and the options never leave the screen', async () => {
+  const body = Array.from({length: 60}, (_, i) => `line ${i}`);
+  const at = body.join('\n').indexOf('line 45');
+  const tall = {...card, blocks: [{label: 'bash', text: body.join('\n'), highlights: [{start: at, end: at + 7}]}]};
+  let component, result;
+  const keys = {matches: (data, id) => data === id};
+  const ctx = {mode: 'tui', ui: {select: async () => undefined, custom: (factory) => new Promise(resolve => {
+    component = factory({terminal: {rows: 24}, requestRender() {}}, theme, keys, value => { result = value; resolve(value); });
+  })}};
+  const asked = askCard(ctx, tall, {loadMeasure: async () => plainMeasure});
+  await new Promise(r => setTimeout(r, 0));
+  const view = () => component.render(80).map(plain);
+  const opened = view();
+  assert.ok(opened.length <= 24);
+  assert.ok(opened.some(l => l.includes('line 45')), 'opens with the risky line in view');
+  assert.ok(opened.some(l => l.includes('Yes, once')) && opened.some(l => l.includes('pgup/pgdn scroll')));
+  component.handleInput('tui.select.pageDown');
+  const down = view();
+  assert.notDeepEqual(down, opened, 'pgdn moved the body');
+  assert.ok(down.some(l => l.includes('Yes, once')), 'options pinned');
+  for (let i = 0; i < 6; i++) component.handleInput('tui.select.pageUp');
+  assert.ok(view().some(l => l.includes('line 0 ')) && view().some(l => l.includes('guard · approval needed')), 'back at the top: the title is there');
+  component.handleInput('tui.select.confirm');
+  assert.equal(await asked, 'Yes, once');
+  assert.equal(result, 'Yes, once');
 });

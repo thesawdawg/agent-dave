@@ -134,7 +134,6 @@ function shown(card: QuestionCard): QuestionCard {
 }
 
 const MAX_WIDTH = 96;
-const MAX_CODE_LINES = 12;
 const TONE: Record<CardTone, CardColor> = { ask: "warning", danger: "error", never: "error", info: "accent" };
 const GLYPH: Record<CardTone, string> = { ask: "◆", danger: "▲", never: "✖", info: "●" };
 const BADGE: Record<BadgeTone, readonly [glyph: string, color: CardColor]> = {
@@ -187,8 +186,17 @@ export function lazyMeasure(load: () => Promise<Measure> = loadPiMeasure): Measu
 /** A run of plain text plus how to paint it; rows are built from segments so padding is measured before styling. */
 type Seg = readonly [text: string, paint?: (text: string) => string];
 
-/** Lay the card out for one terminal width. Pure: same input, same lines. */
-export function renderCard(card: QuestionCard, selected: number, width: number, theme: CardTheme, measure: Measure): string[] {
+/** How much of a tall card to show: the terminal's rows for the card, and how far the body has scrolled. */
+export interface CardView { rows: number; scroll: number }
+/** A laid-out card: the lines to draw, the scroll actually used, the furthest it can go, and where the first highlighted line is. */
+export interface CardWindow { lines: string[]; scroll: number; maxScroll: number; focus: number; room: number }
+
+/**
+ * Lay the card out for one terminal width. Pure: same input, same lines. Nothing is ever left out: every line of every block,
+ * label, heading and row is wrapped, never cut. A card taller than `view.rows` is drawn as a window onto its body, with the
+ * options and key hints pinned underneath, ▲/▼ lines saying how much is above and below, and `view.scroll` choosing where it starts.
+ */
+export function renderCardView(card: QuestionCard, selected: number, width: number, theme: CardTheme, measure: Measure, view?: CardView): CardWindow {
   card = shown(card);
   const w = Math.max(20, Math.min(width, MAX_WIDTH));
   const inner = w - 4; // "│ " + content + " │"
@@ -200,11 +208,14 @@ export function renderCard(card: QuestionCard, selected: number, width: number, 
   const blank = () => row();
   /** Wrap text to `room` columns; the first line gets `first`, the rest `hang` (same width). */
   const hanging = (text: string, room: number, first: Seg[], hang: Seg[], style?: (s: string) => string) =>
-    measure.wrap(text, room).map((line, i) => row(...(i === 0 ? first : hang), [line, style]));
+    measure.wrap(text, Math.max(1, room)).map((line, i) => row(...(i === 0 ? first : hang), [line, style]));
 
   const lines: string[] = [];
-  const title = measure.wrap(`${GLYPH[card.tone]} ${card.title}`, w - 6)[0] ?? "";
-  lines.push(frame("╭─ ") + theme.bold(frame(title)) + frame(" " + "─".repeat(Math.max(0, w - 5 - measure.width(title))) + "╮"));
+  let focus = -1;
+  const titleLines = measure.wrap(`${GLYPH[card.tone]} ${card.title}`, w - 6);
+  const titleFirst = titleLines[0] ?? "";
+  lines.push(frame("╭─ ") + theme.bold(frame(titleFirst)) + frame(" " + "─".repeat(Math.max(0, w - 5 - measure.width(titleFirst))) + "╮"));
+  for (const more of titleLines.slice(1)) lines.push(row([more, s => theme.bold(frame(s))]));
   lines.push(blank());
   lines.push(...hanging(card.lead, inner, [], [], s => theme.bold(s)));
 
@@ -212,13 +223,15 @@ export function renderCard(card: QuestionCard, selected: number, width: number, 
   const marked = (s: string) => theme.underline(theme.bold(frame(s)));
   if (card.blocks?.length) lines.push(blank());
   for (const block of card.blocks ?? []) {
-    const label = measure.wrap(block.label, inner - 6)[0] ?? "";
+    const labelLines = measure.wrap(block.label, inner - 6);
+    const label = labelLines[0] ?? "";
     lines.push(row([`┌ ${label} ${"─".repeat(Math.max(0, inner - 4 - measure.width(label)))}┐`, muted]));
-    let wrapped = withOffsets(block.text, measure.wrap(block.text, inner - 4));
-    if (wrapped.length > MAX_CODE_LINES) wrapped = condense(wrapped, block.highlights ?? []);
+    for (const more of labelLines.slice(1)) lines.push(row(["│ ", muted], [more, muted], [" ".repeat(Math.max(0, inner - 4 - measure.width(more))) + " │", muted]));
+    const wrapped = withOffsets(block.text, measure.wrap(block.text, inner - 4));
     for (const { line, at } of wrapped) {
       const style = block.prose ? (s: string) => theme.fg("text", s) : code;
       const body = at < 0 ? [[line, style] as Seg] : highlighted(line, at, block.highlights ?? [], style, marked);
+      if (focus < 0 && at >= 0 && (block.highlights ?? []).some(h => h.start < at + line.length && h.end > at)) focus = lines.length;
       lines.push(row(["│ ", muted], ...body, [" ".repeat(Math.max(0, inner - 4 - measure.width(line))) + " │", muted]));
     }
     lines.push(row([`└${"─".repeat(inner - 2)}┘`, muted]));
@@ -226,29 +239,37 @@ export function renderCard(card: QuestionCard, selected: number, width: number, 
 
   if (card.details?.length) {
     if (!card.blocks?.length) lines.push(blank());
-    const pad = Math.max(...card.details.map(([label]) => measure.width(label))) + 2;
+    const pad = Math.min(Math.max(...card.details.map(([label]) => measure.width(label))) + 2, Math.max(4, Math.floor(inner / 3)));
     for (const [label, value] of card.details) {
-      lines.push(...hanging(value, inner - pad, [[label.padEnd(pad), muted]], [[" ".repeat(pad)]], muted));
+      const shortLabel = measure.wrap(label, pad - 1)[0] ?? "";
+      lines.push(...hanging(value, inner - pad, [[shortLabel + " ".repeat(Math.max(0, pad - measure.width(shortLabel))), muted]], [[" ".repeat(pad)]], muted));
     }
   }
 
   for (const section of card.sections ?? []) {
     lines.push(blank());
-    const head = measure.wrap(section.heading, inner - 4)[0] ?? "";
+    const headLines = measure.wrap(section.heading, inner - 4);
+    const head = headLines[0] ?? "";
     lines.push(row([head, s => theme.bold(theme.fg("accent", s))], [" " + "─".repeat(Math.max(0, inner - measure.width(head) - 1)), muted]));
+    for (const more of headLines.slice(1)) lines.push(row([more, s => theme.bold(theme.fg("accent", s))]));
     const badges = section.rows.map(r => (r.badge ? measure.width(`${BADGE[r.tone ?? "muted"][0]} ${r.badge}`) : 0));
-    const badgeW = Math.min(MAX_BADGE, Math.max(0, ...badges));
-    const labelW = Math.min(MAX_LABEL, Math.max(0, ...section.rows.map(r => (r.label ? measure.width(r.label) : 0))));
+    const badgeW = Math.min(MAX_BADGE, Math.floor(inner / 4), Math.max(0, ...badges));
     const lead = badgeW ? badgeW + 1 : 0;
+    // Columns for badge, label and text; the text keeps at least 20 columns, and a label too wide for its column wraps in it.
+    const labelW = Math.min(MAX_LABEL, Math.max(0, inner - lead - 21), Math.max(0, ...section.rows.map(r => (r.label ? measure.width(r.label) : 0))));
     const gutter = lead + (labelW ? labelW + 1 : 0);
     const room = Math.max(10, inner - gutter);
     for (const r of section.rows) {
       const [glyph, color] = BADGE[r.tone ?? "muted"];
-      const badgeText = r.badge ? `${glyph} ${r.badge}` : "";
-      const first: Seg[] = [];
-      if (badgeW) first.push([badgeText + " ".repeat(Math.max(0, badgeW - measure.width(badgeText)) + 1), s => (r.badge ? theme.bold(theme.fg(color, s)) : s)]);
-      if (labelW) first.push([(r.label ?? "") + " ".repeat(Math.max(0, labelW - measure.width(r.label ?? "")) + 1), muted]);
-      lines.push(...hanging(r.text, room, first, [[" ".repeat(gutter)]]));
+      const badgeText = r.badge ? measure.wrap(`${glyph} ${r.badge}`, Math.max(1, badgeW))[0] ?? "" : "";
+      const labelLines = labelW && r.label ? measure.wrap(r.label, labelW) : [];
+      const textLines = measure.wrap(r.text, room);
+      for (let i = 0; i < Math.max(textLines.length, labelLines.length); i++) {
+        const segs: Seg[] = [];
+        if (badgeW) segs.push([(i === 0 ? badgeText : "") + " ".repeat(Math.max(0, badgeW - measure.width(i === 0 ? badgeText : "")) + 1), s => (i === 0 && r.badge ? theme.bold(theme.fg(color, s)) : s)]);
+        if (labelW) segs.push([(labelLines[i] ?? "") + " ".repeat(Math.max(0, labelW - measure.width(labelLines[i] ?? "")) + 1), muted]);
+        lines.push(row(...segs, [textLines[i] ?? ""]));
+      }
       if (r.sub) lines.push(...hanging(r.sub, room, [[" ".repeat(gutter)]], [[" ".repeat(gutter)]], muted));
     }
   }
@@ -258,23 +279,53 @@ export function renderCard(card: QuestionCard, selected: number, width: number, 
     lines.push(...hanging(card.note, inner, [], []));
   }
 
-  lines.push(blank());
+  // Everything above scrolls; everything from here (the options and the key hints) stays in view.
+  const head = lines;
+  const tail: string[] = [blank()];
+  const optionAt: number[] = [];
   if (!card.options?.length) {
-    lines.push(frame("╰" + "─".repeat(w - 2) + "╯"));
-    return lines;
+    tail.push(frame("╰" + "─".repeat(w - 2) + "╯"));
+  } else {
+    card.options.forEach((option, i) => {
+      const on = i === selected;
+      const [icon, color] = ICON[option.kind ?? "more"];
+      const pointer: Seg = [on ? "❯ " : "  ", s => theme.fg("accent", s)];
+      const label = (s: string) => (on ? theme.bold(theme.fg("accent", s)) : s);
+      optionAt[i] = tail.length;
+      tail.push(...hanging(option.label, inner - 4, [pointer, [icon + " ", s => theme.fg(color, s)]], [["    "]], label));
+    });
+    tail.push(blank());
+    const scrollable = !!view && head.length + tail.length > view.rows;
+    tail.push(...hanging(`↑↓ move · enter choose${scrollable ? " · pgup/pgdn scroll" : ""}${card.escHint ? ` · esc ${card.escHint}` : ""}`, inner, [], [], s => theme.fg("dim", s)));
+    tail.push(frame("╰" + "─".repeat(w - 2) + "╯"));
   }
-  card.options.forEach((option, i) => {
-    const on = i === selected;
-    const [icon, color] = ICON[option.kind ?? "more"];
-    const pointer: Seg = [on ? "❯ " : "  ", s => theme.fg("accent", s)];
-    const label = (s: string) => (on ? theme.bold(theme.fg("accent", s)) : s);
-    lines.push(...hanging(option.label, inner - 4, [pointer, [icon + " ", s => theme.fg(color, s)]], [["    "]], label));
-  });
 
-  lines.push(blank());
-  lines.push(...hanging(`↑↓ move · enter choose${card.escHint ? ` · esc ${card.escHint}` : ""}`, inner, [], [], s => theme.fg("dim", s)));
-  lines.push(frame("╰" + "─".repeat(w - 2) + "╯"));
-  return lines;
+  if (!view || head.length + tail.length <= view.rows) return { lines: [...head, ...tail], scroll: 0, maxScroll: 0, focus, room: head.length };
+  const note = (text: string) => row([text, muted]);
+  // A terminal too short to pin the options: scroll the whole card instead, keeping the chosen option in view.
+  if (tail.length > view.rows - 4) {
+    const all = [...head, ...tail];
+    const room = Math.max(3, view.rows);
+    const maxScroll = Math.max(0, all.length - room);
+    const wanted = selected >= 0 && optionAt[selected] !== undefined ? head.length + optionAt[selected] : -1;
+    let scroll = Math.max(0, Math.min(view.scroll, maxScroll));
+    if (wanted >= 0 && wanted < scroll) scroll = wanted;
+    if (wanted >= 0 && wanted >= scroll + room) scroll = Math.min(maxScroll, wanted - room + 1);
+    return { lines: all.slice(scroll, scroll + room), scroll, maxScroll, focus, room };
+  }
+  const room = view.rows - tail.length;
+  const maxScroll = Math.max(0, head.length - room);
+  const scroll = Math.max(0, Math.min(view.scroll, maxScroll));
+  const body = head.slice(scroll, scroll + room);
+  // The ▲/▼ lines stand in for one body line each. Paging by `room - 2` shows every line in some position.
+  if (scroll > 0) body[0] = note(`▲ ${scroll} more line${scroll === 1 ? "" : "s"} above · pgup`);
+  if (scroll < maxScroll) body[body.length - 1] = note(`▼ ${head.length - scroll - room + 1} more line${head.length - scroll - room + 1 === 1 ? "" : "s"} below · pgdn`);
+  return { lines: [...body, ...tail], scroll, maxScroll, focus, room };
+}
+
+/** The card as lines, in full. */
+export function renderCard(card: QuestionCard, selected: number, width: number, theme: CardTheme, measure: Measure): string[] {
+  return renderCardView(card, selected, width, theme, measure).lines;
 }
 
 /** Where each wrapped line starts in the original text (-1 if wrapping changed it beyond recognition). */
@@ -285,31 +336,6 @@ function withOffsets(text: string, wrapped: string[]): Array<{ line: string; at:
     if (at >= 0) cursor = at + line.length;
     return { line, at };
   });
-}
-
-/** Most lines a condensed block keeps; past this even highlighted lines lose their context. */
-const MAX_KEPT_LINES = 30;
-
-/**
- * Shorten a long block without hiding what matters: keep its first two lines, its last line, and
- * every highlighted line with one line around it; count what's left out ("… 14 lines …").
- */
-function condense(lines: Array<{ line: string; at: number }>, highlights: ReadonlyArray<CardSpan>): Array<{ line: string; at: number }> {
-  const hot = (l: { line: string; at: number }) => l.at >= 0 && highlights.some(h => h.start < l.at + l.line.length && h.end > l.at);
-  const ends = [0, 1, lines.length - 1];
-  let keep = new Set(ends);
-  lines.forEach((l, i) => { if (hot(l)) for (const j of [i - 1, i, i + 1]) if (j >= 0 && j < lines.length) keep.add(j); });
-  if (keep.size > MAX_KEPT_LINES) keep = new Set([...ends, ...lines.flatMap((l, i) => (hot(l) ? [i] : []))]);
-  const out: Array<{ line: string; at: number }> = [];
-  let gap = 0;
-  lines.forEach((l, i) => {
-    if (!keep.has(i)) { gap++; return; }
-    if (gap) out.push({ line: `… ${gap} lines …`, at: -1 });
-    gap = 0;
-    out.push(l);
-  });
-  if (gap) out.push({ line: `… ${gap} lines …`, at: -1 });
-  return out;
 }
 
 /** Split one line (starting at offset `at` of the text) into plain and highlighted segments. */
@@ -403,7 +429,7 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
     let selected = 0;
     let shown: QuestionCard = { ...card, options: [...(card.options ?? []), ...button] };
     let finished = false;
-    let cache: { width: number; lines: string[] } | undefined;
+    let cache: { width: number; rows: number | undefined; lines: string[] } | undefined;
     // While the explainer works: when it started, and the timer that animates the spinner.
     let working: { by: string; since: number; timer: ReturnType<typeof setInterval> } | undefined;
     const refresh = () => { cache = undefined; if (!finished) tui.requestRender(); };
@@ -425,15 +451,42 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
         error => { shown = { ...withExplanation(card, failed(error)), options: [...(card.options ?? []), ...button] }; },
       ).finally(() => { stopWorking(); refresh(); });
     };
+    // A tall card scrolls inside the terminal's height, with the options pinned (see renderCardView).
+    let scroll = 0, room = 0, started = false;
+    const termRows = (): number | undefined => {
+      const rows = (tui as unknown as { terminal?: { rows?: number } }).terminal?.rows;
+      return typeof rows === "number" && rows > 0 ? Math.max(8, rows - 3) : undefined;
+    };
+    const lay = (width: number): CardWindow => {
+      const rows = termRows();
+      const card = working ? current() : shown;
+      if (!rows) return renderCardView(card, selected, width, theme, measure);
+      let result = renderCardView(card, selected, width, theme, measure, { rows, scroll });
+      // On first sight, start where the highlighted (risky) line is, if it would be out of view.
+      if (!started) {
+        started = true;
+        if (result.maxScroll > 0 && result.focus >= result.room - 1) {
+          scroll = Math.min(result.maxScroll, Math.max(0, result.focus - 2));
+          result = renderCardView(card, selected, width, theme, measure, { rows, scroll });
+        }
+      }
+      scroll = result.scroll;
+      room = result.room;
+      return result;
+    };
+    const page = (by: number) => { const before = scroll; scroll = Math.max(0, scroll + by * Math.max(1, room - 2)); refresh(); if (scroll === before) cache = undefined; };
     return {
       render(width) {
-        if (working) return renderCard(current(), selected, width, theme, measure); // animating: no cache
-        if (cache?.width !== width) cache = { width, lines: renderCard(shown, selected, width, theme, measure) };
+        const rows = termRows();
+        if (working) return lay(width).lines; // animating: no cache
+        if (cache?.width !== width || cache.rows !== rows) cache = { width, rows, lines: lay(width).lines };
         return cache.lines;
       },
       handleInput(data) {
         if (keys.matches(data, "tui.select.up")) move(-1);
         else if (keys.matches(data, "tui.select.down")) move(1);
+        else if (keys.matches(data, "tui.select.pageUp")) page(-1);
+        else if (keys.matches(data, "tui.select.pageDown")) page(1);
         else if (keys.matches(data, "tui.select.cancel")) finish(undefined);
         else if (keys.matches(data, "tui.select.confirm")) {
           const label = current().options?.[selected]?.label;

@@ -332,6 +332,15 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | U3 | **Always allow** in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` with no extra question; in a folder with both files, a "Save the rule where?" card | ☐ |
 | U4 | `/guard dial …` and save, in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` (before, it quietly fell back to this session) | ☐ |
 
+## W. Cards that fit (roadmap #47)
+
+| # | Do this | Expect | Done |
+|---|---|---|---|
+| W1 | Get a command with 40+ lines (a pasted script) asked, in a short terminal | The card fits the screen: a ▲/▼ line says how much is above or below, the choices and key hints stay at the bottom, PgUp/PgDn scroll the body | ☐ |
+| W2 | In that card, find the highlighted line | The card opens with the highlighted (rule-triggering) line in view, not at the top | ☐ |
+| W3 | Ask about a file with a very long path, in a narrow terminal (about 40 columns) | Every line wraps inside the frame; the path is complete when read across its lines; no right border is pushed off screen | ☐ |
+| W4 | Resize the terminal while a card is open | The card re-flows to the new width and height | ☐ |
+
 ## V. Making patterns (roadmap #46)
 
 | # | Do this | Expect | Done |
