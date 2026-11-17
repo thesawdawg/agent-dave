@@ -7,6 +7,7 @@ it every time. These packs live outside `.pi/skills/` so they cost nothing until
 | Pack | Skills | Prompt cost when on |
 |---|---|---|
 | `aws/` | 14: Bedrock, CDK, compute, containers, database, deployment, IAM, observability, serverless, storage, SDK usage, sign-in | about 12,000 characters (roughly 3,000 tokens) |
+| `worker/` | 1: `worker-task`, for running DAVE as a sub-agent on a small model. See [worker/README.md](worker/README.md) | about 250 characters |
 
 ## Turn a pack on
 
