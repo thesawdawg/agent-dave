@@ -38,6 +38,7 @@ export const composeArgs = (file: string, ...rest: string[]): string[] => ["comp
 export interface StackOptions {
   serverName: string;
   exposure: Exposure;
+  clientUrl?: string;
   /** Named tunnels only — token from the Cloudflare dashboard. */
   tunnelToken?: string;
   /** Container uid/gid = host user so files it writes stay owned by you. */
@@ -87,7 +88,7 @@ services:
     environment:
       CONDUIT_CONFIG: ""
       CONDUIT_SERVER_NAME: \${CONDUIT_SERVER_NAME}
-      CONDUIT_DATABASE_BACKEND: rocksdb
+${o.clientUrl ? "      CONDUIT_WELL_KNOWN_CLIENT: ${CONDUIT_WELL_KNOWN_CLIENT}\n" : ""}      CONDUIT_DATABASE_BACKEND: rocksdb
       CONDUIT_DATABASE_PATH: /var/lib/matrix-conduit/
       CONDUIT_ADDRESS: 0.0.0.0
       CONDUIT_PORT: "6167"
@@ -184,6 +185,7 @@ export function renderEnvFile(o: StackOptions): string {
     `CONDUIT_REGISTRATION_TOKEN=${o.registrationToken}`,
     `TZ=${o.timezone}`,
   ];
+  if (o.clientUrl) lines.push(`CONDUIT_WELL_KNOWN_CLIENT=${o.clientUrl}`);
   if (o.exposure === "named") lines.push(`TUNNEL_TOKEN=${o.tunnelToken ?? ""}`);
   return `${lines.join("\n")}\n`;
 }

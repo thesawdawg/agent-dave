@@ -112,6 +112,7 @@ cancels with nothing written; nothing is written until the final summary confirm
 | Exposure | pick: LAN · +quick tunnel · +named tunnel · +existing tunnel | compose services |
 | ↳ named: tunnel token | the `eyJ…` token from Zero Trust → Networks → Tunnels | `.env` `TUNNEL_TOKEN` (0600) |
 | ↳ named/existing: hostname | `matrix.example.com` — your domain; existing tunnels also need an ingress rule → `http://<box>:6167` | default server name |
+| ↳ LAN: account provider URL | Full address reachable from your phone, e.g. `http://192.168.1.10:6167` or your HTTPS proxy origin | `CONDUIT_WELL_KNOWN_CLIENT`, the base URL returned by Matrix discovery |
 | Matrix server name | `name.tld` — letters, digits, dots, dashes. **Permanent** — it's the MXID domain and baked into Conduit's db | `.env` `CONDUIT_SERVER_NAME` |
 | Bot account | pick: keep saved token (re-runs) · register fresh | `matrix.accessToken` |
 | ↳ bot username | `dave-bot` default; the password is generated internally, used once, never stored or shown | token straight from `/register` |
@@ -131,6 +132,23 @@ container states, the config, and whether Conduit answers on :6167. Manual contr
 `docker compose -f ~/.pi/agent/relay/docker-compose.yml ps|logs|down`. The whole stack —
 config, database, crypto store — lives in `~/.pi/agent/relay/` and comes down with
 `docker compose down`.
+
+### Element X cannot reach the account provider
+
+On the phone, connect to the relay’s Wi-Fi and open the provider URL with
+`/_matrix/client/versions` appended. A JSON versions list confirms the phone
+can reach the Matrix API. If it times out, check the LAN address, guest Wi-Fi
+isolation, and the Docker host firewall.
+
+Then open `/.well-known/matrix/client` at the same origin. Take the exact
+`m.homeserver.base_url` it returns and repeat the versions check there. Older
+wizard stacks can publish HTTP on port 6167 while advertising HTTPS on port 443.
+To repair one, set `CONDUIT_WELL_KNOWN_CLIENT` under the Conduit service’s
+Compose environment to the full reachable provider URL. Apply with
+`docker compose -f ~/.pi/agent/relay/docker-compose.yml up -d conduit`.
+Keep the existing Matrix server name and account data. Verify discovery again
+and enter the base URL in Element X. For encrypted transport use a phone-trusted
+HTTPS endpoint that forwards requests to Conduit.
 
 ## Using it
 

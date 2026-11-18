@@ -78,7 +78,7 @@ test('relay wizard docker path: writes the stack, registers accounts, deploys', 
   try {
     const ui = fakeUi({
       selects: [1, 'LAN only', 'Register a fresh bot', 'Create my Matrix account', 'On', 'Single project'],
-      inputs: ['dave.test', 'dave-bot', 'sawyer', 'pw', '/tmp/workdir'],
+      inputs: ['http://192.168.1.10:6167', 'dave.test', 'dave-bot', 'sawyer', 'pw', '/tmp/workdir'],
       confirms: [true],
     });
     const exec = fakeExec([
@@ -100,6 +100,8 @@ test('relay wizard docker path: writes the stack, registers accounts, deploys', 
     assert.doesNotMatch(compose, /cloudflared/, 'LAN mode should not include the tunnel');
     assert.ok(existsSync(path.join(dir, 'Dockerfile')));
     const dotenv = readFileSync(path.join(dir, '.env'), 'utf8');
+    assert.ok(dotenv.includes('CONDUIT_WELL_KNOWN_CLIENT=http://192.168.1.10:6167'));
+    assert.ok(compose.includes('CONDUIT_WELL_KNOWN_CLIENT: ${CONDUIT_WELL_KNOWN_CLIENT}'));
     assert.match(dotenv, /CONDUIT_SERVER_NAME=dave\.test/);
     assert.match(dotenv, /RELAY_WORKDIR=\/tmp\/workdir/);
     assert.match(dotenv, /CONDUIT_REGISTRATION_TOKEN=\S+/);

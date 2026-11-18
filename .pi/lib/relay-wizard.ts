@@ -303,6 +303,7 @@ export async function relayWizard(deps: WizardDeps): Promise<{ text: string; war
   // ---- 7. confirm + write -------------------------------------------------------
   const summary = [
     `Homeserver   ${homeserver}`,
+    ...(clientUrl ? [`Account provider  ${clientUrl}`] : []),
     `Bot account  ${botUserId || "(token accepted — whoami pending)"}`,
     `Trusted user ${adminRaw} (only this account can drive DAVE)`,
     `E2EE         ${encryption ? "on" : "off"}`,
@@ -423,9 +424,27 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     if (!publicHostname) return CANCELLED;
   }
 
+  if (publicHostname && !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]+$/i.test(publicHostname)) {
+    return { text: "Enter a hostname such as matrix.example.com, without a scheme, port or path.", warning: true };
+  }
+  const lanIp = (await probe(exec, "hostname", ["-I"]))?.split(/\s+/)[0];
+  let clientUrl = publicHostname ? `https://${publicHostname}` : undefined;
+  if (exposure === "lan") {
+    const suggested = envVals.CONDUIT_WELL_KNOWN_CLIENT || (lanIp ? `http://${lanIp}:6167` : "");
+    const input = (await ui.input("Account provider URL your phone can reach, e.g. http://192.168.1.10:6167 or https://matrix.example.com", suggested))?.trim();
+    if (!input) return CANCELLED;
+    try {
+      const url = new URL(input);
+      if (!/^https?:$/.test(url.protocol) || ![url.origin, url.origin + "/"].includes(input)) throw new Error();
+      clientUrl = url.origin;
+    } catch {
+      return { text: "Enter a full HTTP or HTTPS origin, including the published port for direct LAN access (e.g. http://192.168.1.10:6167).", warning: true };
+    }
+  }
+
   // ---- server name (baked into MXIDs and the Conduit db) ------------------------
-  const serverDefault = publicHostname || envVals.CONDUIT_SERVER_NAME || `${hostname().split(".")[0] || "dave"}.local`;
-  const serverName = ((await ui.input("Matrix server name — the domain in user IDs (@you:NAME), permanent once the database initializes:", serverDefault)) ?? "").trim();
+  const serverDefault = envVals.CONDUIT_SERVER_NAME || publicHostname || `${hostname().split(".")[0] || "dave"}.local`;
+  const serverName = ((await ui.input("Matrix server name (e.g. dave.local, without scheme or port) — the domain in user IDs (@you:NAME), permanent once the database initializes:", serverDefault)) ?? "").trim();
   if (!serverName) return CANCELLED;
   if (!/^[a-z0-9][a-z0-9.\-]*$/i.test(serverName)) return { text: `"${serverName}" isn't a valid server name (letters, digits, dots, dashes).`, warning: true };
   const nameChanged = Boolean(envVals.CONDUIT_SERVER_NAME) && envVals.CONDUIT_SERVER_NAME !== serverName;
@@ -498,6 +517,7 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     `Stack        ${dir} (docker-compose.yml + Dockerfile + .env@0600)`,
     `Server name  ${serverName}${nameChanged ? " — WARNING: differs from the existing database's name; Conduit will refuse to start unless data/conduit is wiped" : ""}`,
     `Exposure     ${exposure === "lan" ? "LAN only" : exposure === "quick" ? "LAN + quick tunnel (URL changes on restart)" : exposure === "named" ? `LAN + named tunnel (https://${publicHostname})` : `LAN + existing tunnel (https://${publicHostname})`}`,
+    ...(clientUrl ? [`Account provider  ${clientUrl}`] : []),
     `Bot account  ${registerBot ? `@${botUsername}:${serverName} (registered fresh)` : "saved token kept"}`,
     `Trusted user ${adminMxid}${adminUser ? " (account will be created)" : ""}`,
     `E2EE         ${encryption ? "on" : "off"}`,
@@ -511,6 +531,7 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   const piVersion = piProbe && /^\d+\.\d+\.\d+/.test(piProbe.replace(/^v/, "")) ? piProbe.replace(/^v/, "") : "latest";
   const written = writeRelayStack(env, {
     serverName,
+    clientUrl,
     exposure,
     tunnelToken,
     uid: process.getuid?.() ?? 1000,
@@ -599,7 +620,6 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   );
 
   // Where your client points.
-  const lanIp = (await probe(exec, "hostname", ["-I"]))?.split(/\s+/)[0];
   const clientUrls = [`LAN: http://${lanIp ?? "<this-box>"}:6167`];
   if (exposure === "named") clientUrls.push(`WAN: https://${publicHostname}`);
   if (exposure === "existing") clientUrls.push(`WAN: https://${publicHostname} — via your tunnel (make sure its ingress rule targets this box:6167)`);
@@ -613,7 +633,8 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     clientUrls.push(quickUrl ? `WAN: ${quickUrl} (changes on restart)` : "WAN: quick tunnel starting — the URL is in `docker compose -f <file> logs cloudflared`");
   }
   lines.push(
-    `Point your Matrix client at: ${clientUrls.join("  ·  ")}`,
+    ...(clientUrl ? [`Element X account provider: ${clientUrl}`, `On your phone, open ${clientUrl}/_matrix/client/versions and check for a JSON versions list.`] : []),
+    `Matrix endpoints: ${clientUrls.join("  ·  ")}`,
     `Sign in as ${adminMxid} and DM the bot (${botUserId || `@${botUsername}:${serverName}`}).`,
     `Manage it from here with /dave relay status|logs|restart, or on the host: docker compose -f ${compose} ps|logs|down`,
   );
