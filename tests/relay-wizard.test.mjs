@@ -175,6 +175,7 @@ test('relay wizard docker path: existing tunnel adds no cloudflared container', 
     assert.doesNotMatch(dotenv, /TUNNEL_TOKEN/, 'no token asked or stored');
     assert.match(result.text, /https:\/\/matrix\.example\.com/);
     assert.match(result.text, /ingress rule/);
+    assert.match(result.text, /LAN DNS.*matrix\.example\.com/);
   } finally {
     rmSync(root, {recursive: true, force: true});
   }

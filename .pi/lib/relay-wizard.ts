@@ -640,7 +640,10 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   // Where your client points.
   const clientUrls = [`LAN: http://${lanIp ?? "<this-box>"}:6167`];
   if (exposure === "named") clientUrls.push(`WAN: https://${publicHostname}`);
-  if (exposure === "existing") clientUrls.push(`WAN: https://${publicHostname} — via your tunnel (make sure its ingress rule targets this box:6167)`);
+  if (exposure === "existing") {
+    clientUrls.push(`WAN: https://${publicHostname} — set the existing tunnel ingress rule to HTTP on the relay host, e.g. http://${lanIp ?? "<relay-LAN-IP>"}:6167`);
+    lines.push(`For offline Wi-Fi access, configure LAN DNS to resolve ${publicHostname} to your LAN HTTPS proxy. The proxy must present a phone-trusted certificate for that name and forward to Conduit on port 6167.`);
+  }
   if (exposure === "quick") {
     let quickUrl = "";
     for (let i = 0; i < 5 && !quickUrl; i++) {
