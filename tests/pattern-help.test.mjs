@@ -53,18 +53,12 @@ test('a model suggestion is only a proposal: a pattern that does not fit the cal
   writeFileSync(path.join(cwd, '.pi/guard.jsonc'), JSON.stringify({rules: [{command: 'cat', mode: 'ask'}], otherCommands: 'ask', noOneToAsk: 'never'}, null, 2));
   const hooks = {}, notes = [], asked = [];
   guard({on: (n, f) => {hooks[n] = f;}, registerCommand() {}, getAllTools: () => [], registerEntryRenderer() {}, registerTool() {}, appendEntry() {}});
-  const replies = ['PATTERN: cat other/*.md\nWHY: wrong folder', 'PATTERN: cat docs/*.md\nWHY: any markdown file in docs'];
-  const answers = ['Allow a pattern…', 'Suggest one for me (AI)…', 'Suggest one for me (AI)…', l => l.find(x => x.startsWith('Save for this session'))];
+  const answers = ["Yes, and don't ask again for: cat under this project"];
   const ctx = {cwd, hasUI: true, model: {provider: 'p', id: 'm'},
-    modelRegistry: {find: () => undefined, complete: async () => ({stopReason: 'stop', content: [{type: 'text', text: replies.shift()}]})},
+    modelRegistry: {find: () => undefined, complete: async () => ({stopReason: 'stop', content: [{type: 'text', text: ''}]})},
     ui: {notify: m => notes.push(m), editor: async () => undefined, select: async (prompt, labels) => { asked.push({prompt, labels}); const a = answers.shift(); return typeof a === 'function' ? a(labels) : a; }}};
   assert.equal(await hooks.tool_call({toolName: 'bash', input: {command: 'cat docs/a.md'}}, ctx), undefined);
-  assert.ok(notes.some(n => /doesn't fit the pattern rules or this call/.test(n)), 'the first suggestion was refused');
-  const review = asked.at(-1).prompt;
-  assert.match(review, /Allow: Run `cat` on any \.md file in `docs`/);
-  assert.match(review, /2 files match here right now/);
-  assert.match(review, /suggested by p\/m · AI-written, can be wrong/);
-  assert.equal(await hooks.tool_call({toolName: 'bash', input: {command: 'cat docs/b.md'}}, ctx), undefined, 'the saved pattern covers the next file');
-  assert.equal(asked.length, 4, 'and nothing was asked about it');
+  assert.equal(await hooks.tool_call({toolName: 'bash', input: {command: 'cat docs/b.md'}}, ctx), undefined, 'the saved approval covers the next file');
+  assert.equal(asked.length, 1, 'and nothing was asked about it');
   assert.deepEqual(parseGuide('PATTERN: `cat *.md`\nWHY: x'), {glob: 'cat *.md', why: 'x'});
 });

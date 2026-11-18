@@ -140,7 +140,8 @@ export default function dave(pi: ExtensionAPI): void {
     if (!newer) return show(ctx, versionCard(report));
     const tag = `v${formatSemver(newer)}`;
     if (!report.installed.isGit || report.installed.dirty || report.installed.ahead) return show(ctx, versionCard(report));
-    const picked = await askCard(ctx as unknown as Parameters<typeof askCard>[0], {...versionCard(report), options: [{label: `Upgrade to ${tag} now`, kind: 'yes'}, {label: 'Not now', kind: 'no'}], escHint: 'not now'});
+    const card = versionCard(report);
+    const picked = await askCard(ctx as unknown as Parameters<typeof askCard>[0], {...card, tone: card.tone ?? 'ask', options: [{label: `Upgrade to ${tag} now`, kind: 'yes'}, {label: 'Not now', kind: 'no'}], escHint: 'not now'});
     if (picked !== `Upgrade to ${tag} now`) return;
     try {
       const output = await runCommand('env', [`DAVE_REF=${tag}`, 'sh', path.join(packageRoot, 'setup.sh'), '--update'], packageRoot);

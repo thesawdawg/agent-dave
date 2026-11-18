@@ -52,6 +52,13 @@ export interface CardSection {
 export interface CardOption {
   label: string;
   kind?: OptionKind;
+  /** A single key that picks this option outright ("y", "a", "n", "m"), drawn as [k] in the terminal UI. */
+  key?: string;
+  /** A value the left/right arrows cycle through inside the label, where `{value}` appears.
+   *  The caller reads `index` after askCard returns; hosts without arrow keys get the first choice. */
+  adjust?: { choices: readonly string[]; index: number };
+  /** This option may carry a one-line note for what DAVE is told (Tab opens it in the terminal UI). */
+  notePrompt?: string;
 }
 
 export interface QuestionCard {
@@ -187,7 +194,7 @@ export function lazyMeasure(load: () => Promise<Measure> = loadPiMeasure): Measu
 type Seg = readonly [text: string, paint?: (text: string) => string];
 
 /** How much of a tall card to show: the terminal's rows for the card, and how far the body has scrolled. */
-export interface CardView { rows: number; scroll: number }
+export interface CardView { rows: number; scroll: number; noteLine?: string }
 /** A laid-out card: the lines to draw, the scroll actually used, the furthest it can go, and where the first highlighted line is. */
 export interface CardWindow { lines: string[]; scroll: number; maxScroll: number; focus: number; room: number }
 
@@ -291,12 +298,19 @@ export function renderCardView(card: QuestionCard, selected: number, width: numb
       const [icon, color] = ICON[option.kind ?? "more"];
       const pointer: Seg = [on ? "❯ " : "  ", s => theme.fg("accent", s)];
       const label = (s: string) => (on ? theme.bold(theme.fg("accent", s)) : s);
+      const text = option.label.replace(/\{value\}/g, () => option.adjust?.choices[option.adjust.index] ?? "");
+      const keyTag: Seg[] = option.key ? [[`[${option.key}] `, s => theme.bold(theme.fg("accent", s))]] : [];
       optionAt[i] = tail.length;
-      tail.push(...hanging(option.label, inner - 4, [pointer, [icon + " ", s => theme.fg(color, s)]], [["    "]], label));
+      tail.push(...hanging(text, inner - 4, [pointer, [icon + " ", s => theme.fg(color, s)], ...keyTag], [["    "]], label));
     });
     tail.push(blank());
+    // While a note is being typed it sits above the key hints, with a block cursor at the end.
+    if (view?.noteLine !== undefined) tail.push(row(["note ▸ ", muted], [view.noteLine + "▌"]));
+    const keys = card.options.some(o => o.key) ? "y/a/n/m keys or ↑↓ move" : "↑↓ move";
+    const scope = card.options.some(o => o.adjust) ? " · ←→ scope" : "";
+    const tab = card.options.some(o => o.notePrompt) ? " · tab add a note" : "";
     const scrollable = !!view && head.length + tail.length > view.rows;
-    tail.push(...hanging(`↑↓ move · enter choose${scrollable ? " · pgup/pgdn scroll" : ""}${card.escHint ? ` · esc ${card.escHint}` : ""}`, inner, [], [], s => theme.fg("dim", s)));
+    tail.push(...hanging(`${keys}${scope} · enter choose${tab}${scrollable ? " · pgup/pgdn scroll" : ""}${card.escHint ? ` · esc ${card.escHint}` : ""}`, inner, [], [], s => theme.fg("dim", s)));
     tail.push(frame("╰" + "─".repeat(w - 2) + "╯"));
   }
 
@@ -392,6 +406,8 @@ export interface AskOptions {
   explain?: ExplainButton;
   /** How to measure text; pi-tui's helpers by default. */
   loadMeasure?: () => Promise<Measure>;
+  /** Filled with the full answer when the card closes: the label, any note typed after Tab, the selected scope. */
+  out?: { label?: string; note?: string; adjust?: number };
 }
 
 /** The card with an explanation block (or its progress) right after the first block, the call. */
@@ -407,8 +423,14 @@ const failed = (error: unknown): CodeBlock => ({ label: "couldn't explain", text
  * Draws the card in pi's terminal UI; elsewhere it uses ctx.ui.select with plainPrompt().
  * The Explain button never answers the question: after it, the same choices are offered again.
  */
-export async function askCard(ctx: CardContext, card: QuestionCard, { explain, loadMeasure = loadPiMeasure }: AskOptions = {}): Promise<string | undefined> {
-  const labels = (card.options ?? []).map(option => option.label);
+export async function askCard(ctx: CardContext, card: QuestionCard, { explain, loadMeasure = loadPiMeasure, out }: AskOptions = {}): Promise<string | undefined> {
+  const answer = (label: string | undefined, note?: string, adjust?: number): string | undefined => {
+    if (out) { out.label = label; out.note = note; out.adjust = adjust; }
+    return label;
+  };
+  // Hosts that only have ctx.ui.select can't move the scope arrows: each adjustable label shows
+  // its default value instead of the {value} marker.
+  const labels = (card.options ?? []).map(option => option.label.replace(/\{value\}/g, () => option.adjust?.choices[option.adjust.index] ?? ""));
   const button: CardOption[] = explain ? [{ label: explain.label, kind: "explain" }] : [];
   if (ctx.mode !== "tui" || !ctx.ui.custom) {
     let current = card;
@@ -418,7 +440,7 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
       const offered = offer ? [...labels, explain!.label] : labels;
       const picked = await ctx.ui.select(plainPrompt(current), offered.map(visible));
       const choice = picked === undefined ? undefined : offered[offered.map(visible).indexOf(picked)] ?? picked;
-      if (!offer || choice !== explain!.label) return choice;
+      if (!offer || choice !== explain!.label) return answer(choice);
       offer = false;
       current = withExplanation(card, await explain!.run().then(text => explained(explain!.by, text), failed));
     }
@@ -436,7 +458,9 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
     const count = () => shown.options?.length ?? 0;
     const move = (by: number) => { selected = (selected + by + count()) % count(); refresh(); };
     const stopWorking = () => { if (working) clearInterval(working.timer); working = undefined; };
-    const finish = (result: string | undefined) => { finished = true; stopWorking(); done(result); };
+    // A one-line note for what DAVE is told, typed after Tab; noting is true while it is being edited.
+    let note = "", noting = false;
+    const finish = (result: string | undefined) => { finished = true; stopWorking(); done(answer(result, note || undefined, card.options?.[selected]?.adjust?.index)); };
     /** The card as it looks right now: with the spinner frame for this moment while explaining. */
     const current = (): QuestionCard => working
       ? { ...withExplanation(card, { label: `${spinnerFrame()} explaining · ${elapsed(working.since)}`, text: `Asking ${working.by} in a clean session, with only this call to go on.` }), options: card.options }
@@ -460,8 +484,9 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
     const lay = (width: number): CardWindow => {
       const rows = termRows();
       const card = working ? current() : shown;
-      if (!rows) return renderCardView(card, selected, width, theme, measure);
-      let result = renderCardView(card, selected, width, theme, measure, { rows, scroll });
+      const noteLine = noting ? note : undefined;
+      if (!rows) return renderCardView(card, selected, width, theme, measure, { rows: Number.MAX_SAFE_INTEGER, scroll: 0, noteLine });
+      let result = renderCardView(card, selected, width, theme, measure, { rows, scroll, noteLine });
       // On first sight, start where the highlighted (risky) line is, if it would be out of view.
       if (!started) {
         started = true;
@@ -483,6 +508,22 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
         return cache.lines;
       },
       handleInput(data) {
+        if (noting) {
+          // While the note is open the keyboard types into it; Enter, Esc or Tab close it.
+          if (data === "\r" || data === "\x1b" || data === "\t") { noting = false; refresh(); }
+          else if (data === "\x7f" || data === "\b") { note = note.slice(0, -1); refresh(); }
+          else if (!data.startsWith("\x1b")) { note += data; refresh(); }
+          return;
+        }
+        // A key on an option picks it outright; ←→ cycle an adjustable {value}; Tab opens the note.
+        const keyed = current().options?.findIndex(o => o.key === data);
+        if (keyed !== undefined && keyed >= 0) { selected = keyed; finish(current().options![keyed].label); return; }
+        if (data === "\x1b[C" || data === "\x1b[D") {
+          const option = current().options?.[selected];
+          if (option?.adjust) { const n = option.adjust.choices.length; option.adjust.index = (option.adjust.index + (data === "\x1b[C" ? 1 : n - 1)) % n; refresh(); }
+          return;
+        }
+        if (data === "\t") { if (current().options?.some(o => o.notePrompt)) { noting = true; refresh(); } return; }
         if (keys.matches(data, "tui.select.up")) move(-1);
         else if (keys.matches(data, "tui.select.down")) move(1);
         else if (keys.matches(data, "tui.select.pageUp")) page(-1);

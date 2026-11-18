@@ -76,6 +76,17 @@ export function shellPaths(line: string, cwd: string): TouchedPath[] {
     const runWords = new Set<number>(step.dynamic ? [] : [first?.start, script?.start].filter((n): n is number => n !== undefined));
     // cp and install read every operand but the last (the destination), unless -t names the destination first.
     const sources = new Set((step.program === "cp" || step.program === "install") && !flags.some(f => /^(-\w*t\w*|--target-directory.*)$/.test(f)) ? args.slice(0, -1).map(w => w.start) : []);
+    // tar with c or t reads the files it names; only the archive (the word after the f flag) is written
+    // in create mode. Extraction (x) and everything else stays a write.
+    const tarRead = new Set<number>(), tarWrite = new Set<number>();
+    if (step.program === "tar") {
+      const fi = args.findIndex(w => /^-{0,2}[a-zA-Z]*[ctx][a-zA-Z]*$/.test(w.text));
+      if (fi >= 0 && !/x/.test(args[fi].text)) {
+        const archive = /f/.test(args[fi].text) ? args[fi + 1] : undefined;
+        const creates = /c/.test(args[fi].text);
+        for (const w of args.slice(fi + 1)) (w === archive && creates && w.text !== "-" ? tarWrite : tarRead).add(w.start);
+      }
+    }
     const readsAll = READS_ALL.has(step.program) || (READS_ALL_WITH_FLAG.has(step.program) && flags.some(f => /^-\w*[rRa]\w*$|^--recursive$/.test(f)) && step.program !== "ls");
     // "X=.env" (alone, in front of a command, or after export) sets a variable; it doesn't touch the file. A later "cat $X" is decided at run time.
     const assigned = new Set<number>();
@@ -96,8 +107,8 @@ export function shellPaths(line: string, cwd: string): TouchedPath[] {
         seen.add(key);
         const expanded = expandHome(text);
         const abs = path.isAbsolute(expanded) ? expanded : path.resolve(base ?? cwd, expanded);
-        const changes = writes.has(`${w.start}:${w.text}`) || changed.has(w.start);
-        const access = changes || (!readOnly && !sources.has(w.start)) ? "write" : "read";
+        const changes = writes.has(`${w.start}:${w.text}`) || changed.has(w.start) || tarWrite.has(w.start);
+        const access = tarRead.has(w.start) ? "read" : changes || (!readOnly && !sources.has(w.start)) ? "write" : "read";
         out.push({ text, start, end, abs, access, glob: isGlob(expanded), nameOnly: !base && !path.isAbsolute(expanded), readsAll, changes, runs: runWords.has(w.start) && text === w.text });
       }
     }

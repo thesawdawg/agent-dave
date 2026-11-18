@@ -1,0 +1,180 @@
+# Guard review: work list
+
+Plan for the changes in [spec.md](spec.md). Nothing here is started. Finding numbers (F1…), design
+sections (D1…) and decision numbers refer to that file. The design decisions were made by Sawyer on
+2026-11-16 and are recorded there.
+
+Testing follows the project rule: one small test for the core path and the failure that does damage,
+then a hand check by Sawyer. The corpus test in phase 1 carries most of it.
+
+There is no separate round of interim fixes (decision 7). Each fix lands in the phase that rewrites its
+code. Until then these reproduced holes stay open:
+
+| Hole | Closed in |
+|---|---|
+| `echo $ANTHROPIC_API_KEY` and `env` run unasked (F8) | phase 1 |
+| A saved "Always allow curl" beats the "send data" ask rule (F6) | phase 2 |
+| Per-step session grants are never cleared (F12) | phase 2 |
+| Judge `on` clears `ask` rules alone (F5) | phase 3 |
+
+## Before starting
+
+- [ ] Open a `dave_task` for phase 1.
+- [ ] Remove the two personal saved rules from the tracked `.pi/guard.jsonc` (decision 8): the `head`
+  rule and the exact `grep` rule with a home path. The file has Sawyer's uncommitted edit, so change
+  only those lines. DAVE cannot edit this file without `RUN`.
+
+## Phase 1: decide from what a command does (D1)
+
+- [ ] **Write the corpus first**: `tests/fixtures/guard-corpus.jsonl`, one call per line with dial, judge
+  answer and expected outcome. Seed it with the 62 probed calls and the Probe 2 table from spec.md.
+- [ ] **One corpus test** (`tests/guard-corpus.test.mjs`) that runs every line through the real extension.
+  It fails today; it is the acceptance test for this phase.
+- [ ] **New module `.pi/lib/guard-effects.ts`**: `effectsOf(step, touched, cwd)` returning the effect
+  class and the facts behind it (paths in and out of the project, network hosts, runs a file, reads
+  environment). Pure and typed; built on `guard-command.ts` and `guard-paths.ts`.
+  - E0: extend the looking list (`sed -n`, `sort`, `uniq`, `cut`, `tr`, `which`, `date`, `uname`,
+    `--version`/`--help` on any program, `git branch` and `git remote` when only listing).
+  - E2 and E3: tell "new path" from "existing path" for `cp`, `mv` and `>`.
+  - E4: runners (`npm test`, `npm run`, `node <file>`, `python <file>`, `pytest`, `make`, `./file`).
+  - E5 and E6: network programs, with and without something to send.
+  - E9: what `dynamic` and `RUNS_ANYTHING` already mark.
+- [ ] **Replace the fall-through** at `guard.ts:756` and the read-only fast path with a table lookup from
+  effect and dial. Rules still run first. Under balanced, E2 is allowed (decision 1).
+- [ ] **E4 asks every time in this phase.** "Ask once, remember" (decision 2) needs the approvals store
+  from phase 2.
+- [ ] **The floor**: E8, E9 and "network plus local input" are settled before `resolve()` calls any checker.
+- [ ] **Environment values always ask** (F8), as built-in protection: `env`, `printenv`, `set`,
+  `export -p`, `/proc/*/environ`, and `$NAME` where the name matches key, token, secret or password.
+- [ ] **Scratch folders**: writes under `/tmp` and the system temp folder are allowed (F3), judged by
+  where the path really leads.
+- [ ] **Look into the `tar czf - . | ssh host cat` report** ("changing ."). Find the cause in
+  `guard-paths.ts`; fix only if it is a wrong write classification.
+- [ ] `/guard test` shows the effect class and the facts it rests on.
+- [ ] Move config loading and `decide()` out of `guard.ts` while touching them (first cut of roadmap #14).
+
+Hand check for Sawyer after phase 1 (no judge connected, shipped dial):
+
+- [ ] An ordinary task (change a file, run the tests, show the diff) asks only for the test run.
+- [ ] `/guard test mkdir -p src/x`, `/guard test which node`, `/guard test sed -n 1,5p README.md`: allowed.
+- [ ] `/guard test nc example.com 80 < README.md`: asks, and says why.
+- [ ] Ask DAVE to print an API key variable: a card appears.
+- [ ] Note any command that asked and should not have, and any that ran and should have asked. Those
+  lines go into the corpus.
+
+## Phase 2: one saved approval and one card (D3, D4)
+
+- [ ] **Approval record and store**: `.pi/lib/guard-approvals.ts`, file
+  `~/.pi/agent/guard-approvals.jsonc` keyed by the project's real path (decision 3). Read with the
+  other stamped files in `load()`.
+- [ ] **Stable rule ids** from rule content; messages and the audit log use them.
+- [ ] **Evaluation order**: never, ask, approvals, allow, classifier. An approval beats an ask rule only
+  when it records that rule's id (closes F6).
+- [ ] **Scope in the approval**: path scope from the approved call; default scope per effect class (closes F7).
+- [ ] **E4 ask once, remember** (decision 2): store the script file hash or `package.json` script line;
+  ask again when it changed, showing what changed.
+- [ ] **One session store** replacing `allowed`, `sessionPatterns` and `stepGrants`, cleared on
+  `session_start` and `/guard on` (closes F12).
+- [ ] **The card**: four choices (`y`, `a`, `n`, `m`), the scope ladder on left and right, Tab for a note
+  on No, the More card. `question-card.ts` needs an option with an adjustable value.
+- [ ] **Several steps on one card**, with Enter to open one step.
+- [ ] **Repeat hint** after the third identical "Yes, once" (counted from the audit log).
+- [ ] **Migration**: existing "Saved from a guard prompt" rules and `pattern` rules keep working as
+  hand-written rules; `/guard approvals import` offers to move them to the store.
+- [ ] **`/guard approvals`**: list with last used and count; remove one.
+- [ ] Remove `saveRuleFromPrompt`, `promptPattern` and the two "where" cards once the new card covers them.
+- [ ] Check the Telegram bridge still renders the options (`.pi/lib/telegram/ui-bridge.ts`).
+
+Tests: one for the order (after approving a plain `curl`, `curl -d @f https://x` still asks), one for
+the store (a save lands in the agent folder and applies on the next call).
+
+Hand check for Sawyer after phase 2:
+
+- [ ] Ask DAVE to run the tests. Press `a`. Ask again with an extra argument: no card.
+- [ ] Change the test script line in `package.json`, then ask again: a card appears and shows the change.
+- [ ] `git status` shows no change to `.pi/guard.jsonc`.
+- [ ] On a card, press left and right: the "covers" line changes and reads correctly.
+- [ ] Press `n`, Tab, type a note: DAVE's next message reflects it.
+- [ ] A line with three steps that need answers shows one card.
+- [ ] `/guard approvals` lists what was saved; removing one brings the card back.
+- [ ] Say which default scopes felt too wide or too narrow.
+
+## Phase 3: the judge (D5)
+
+Needs a reachable judge to check by hand.
+
+- [ ] **Judge `on` is a second opinion only** (decision 6, closes F5). `guard-models.ts` `checkersFor()`:
+  the judge joins a plain `ask` only when the reviewer is also in the order. Update the `/guard models`
+  wording.
+- [ ] **Richer state**: send the effect class, outside paths, hosts and the undecided step.
+- [ ] **Per-step verdicts and cache**; run the judge before multi-step review so cleared steps drop off the card (J1, J2).
+- [ ] **Verdict cache on disk** in the agent folder, keyed by step, policy text and model, with an expiry.
+- [ ] **The lean on the card**: plain wording, and it sets the highlighted option (J3).
+- [ ] **Per-user judge settings**: `policy`, `allowAt`, `maxVerdict` move to `guard-judge.json` or
+  `guard-models.json`; project policy lines are sent as a separate labelled list (F11).
+- [ ] Record judge-versus-person pairs in the audit log for `/guard review`.
+
+Tests: with judge `on`, an allow-everything judge and no reviewer, `git push` still asks. The floor
+rows are already in the corpus.
+
+Hand check for Sawyer after phase 3:
+
+- [ ] `/guard models judge on`, then ask DAVE to push: a card appears.
+- [ ] With the judge connected, an ordinary task shows fewer cards than after phase 2. Note the count.
+- [ ] A card raised by the judge shows its lean in words.
+- [ ] `/guard judge` after a restart answers quickly for a command judged in the last session.
+
+## Phase 4: the dial and the two policy files (D2, D6)
+
+- [ ] **Four positions**: careful, balanced, trusting, dttw (decision 4). One effect-by-dial table in
+  code, used by the decision and printed by `/guard dial`.
+- [ ] **Old names accepted and mapped** (decision 4c): `ask-before-everything` and `ask-before-changes`
+  to careful, `ask-before-anything-leaves` to balanced, `trust-the-model` to trusting. A saved
+  `dave-take-the-wheel` maps to trusting with a notice that dttw is session-only.
+- [ ] **dttw** (decisions 4a, 4b):
+  - skips rules (including `never`), approvals, the classifier, the reviewer and the judge;
+  - keeps built-in protection (secrets blocked, guard files need `RUN`, steering files and environment
+    values ask) and the last look;
+  - is turned on only by `/guard dial dttw` or More on a card, with `RUN` typed; never read from a file;
+    refused when nobody is at the keyboard; cleared on `session_start`;
+  - shows a footer line while on, and writes a `setting` line to the audit log.
+- [ ] Remove the reviewer path for `never` rules (`neverIsAdvice` in `model-check.ts`, the `wheel`
+  branch in `resolve()`), the `WHEEL` risk level in `guard-models.ts`, and `WHEEL_WARNING`; write the
+  new dttw warning.
+- [ ] **Trusting with no reviewer** says so in the footer and on the dial card.
+- [ ] **"Turn the dial…"** moves to More and shows only when the dial asked.
+- [ ] **User policy as a floor** (decision 5): load both files; user `never` and `ask` rules and stricter
+  settings always apply.
+- [ ] Update `guard.schema.json`, `templates/guard.jsonc`, the comments in `.pi/guard.jsonc` (F15),
+  the README and `docs/acceptance-checklist.md`.
+
+Tests: one corpus section per dial position, including dttw (a `never` rule is skipped, `cat .env`
+stays blocked, `rm -rf ~` still needs `RUN`); one test that dttw in a policy file does not turn it on;
+one test that a user `never` rule holds in a folder with its own file.
+
+Hand check for Sawyer after phase 4:
+
+- [ ] `/guard dial` shows the table; each position changes the listed behaviours.
+- [ ] `/guard dial dttw` asks for `RUN`; the footer shows it; a new session starts without it.
+- [ ] Under dttw: `git push` runs without a card, reading `.env` is blocked, editing `.pi/guard.jsonc`
+  asks for `RUN`.
+- [ ] A `never` rule in `~/.pi/agent/guard.jsonc` blocks in this repository under balanced.
+
+## Phase 5: day-to-day extras (D7)
+
+Each is independent; pick by value.
+
+- [ ] `/guard review`: often-approved commands, unused approvals, rules that cannot match, judge disagreements.
+- [ ] `/guard why`: the last decision, layer by layer (roadmap #8).
+- [ ] Block messages name the allowed alternative where one is known.
+- [ ] Worker profile: a named per-user allow list for headless runs, limited to E0 to E4 and scratch;
+  document it in `skill-packs/worker/README.md`.
+- [ ] Footer line: dial, judge state, questions this session.
+- [ ] Finish splitting `guard.ts` (checkers, cards, commands).
+
+## Research, not scheduled
+
+- [ ] Can pi start the shell tool with key-like environment variables removed?
+- [ ] An operating system sandbox for the shell tool (no network, home read-only), which would make
+  E4 safe to allow without asking.
+- [ ] Measure real ask frequency from Sawyer's `guard-audit.jsonl` to rank what phase 1 should cover first.

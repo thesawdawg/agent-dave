@@ -15,7 +15,7 @@ function harness(config, hasUI = false) {
   let prompts = 0;
   guard({on: (name, fn) => {hooks[name] = fn;}, registerCommand: (name, cmd) => {commands[name] = cmd;}, getAllTools: () => [],
     registerEntryRenderer() {}, registerTool: (tool) => {tools[tool.name] = tool;}, appendEntry: (customType, data) => entries.push({customType, data})});
-  const ctx = {cwd, hasUI, ui: {notify() {}, select: async () => {prompts++; return 'Yes, for the rest of this session';}}};
+  const ctx = {cwd, hasUI, ui: {notify() {}, select: async () => {prompts++; return 'Yes, once';}}};
   return {hooks, commands, tools, ctx, entries, prompts: () => prompts,
     call: (toolName, input) => hooks.tool_call({toolName, input}, ctx)};
 }
@@ -34,11 +34,14 @@ test('explicit denies and unresolved headless actions remain blocked', async () 
 });
 test('session grant applies only to the approved action', async () => {
   const h = harness(config, true);
+  let n = 0;
+  const answers = ['More…', 'This session only', 'Yes, once'];
+  h.ctx.ui.select = async () => { n++; return answers.shift() ?? 'Yes, once'; };
   await h.call('bash', {command: 'rm first.md'});
   await h.call('bash', {command: 'rm first.md'});
-  assert.equal(h.prompts(), 1);
+  assert.equal(n, 2, 'the session approval covers the same command, unasked');
   await h.call('bash', {command: 'rm second.md'});
-  assert.equal(h.prompts(), 2);
+  assert.equal(n, 3, 'a different command asks again');
 });
 test('permissive dial cannot bypass explicit approval', async () => {
   const h = harness({...config, dial: 'ask-before-anything-leaves'});
@@ -77,10 +80,10 @@ test('an approval shows the matching rule and marks the words it matched', async
   await h.call('bash', {command: 'cd x && rm notes.md'});
   assert.match(prompt, /rule 2 · \.pi\/guard\.jsonc:1/);
   assert.ok(prompt.includes('{"command":"rm","mode":"ask"}'));
-  // cd x has no allow rule here, so it's highlighted too: every step that isn't allowed is.
-  assert.ok(prompt.includes('  cd x && rm notes.md\n  ^^^^    ^^\n'), prompt);
+  // cd x only looks, so the classifier lets it run: just the asking step's match is highlighted.
+  assert.match(prompt, /cd x && rm notes\.md\n\s+\^\^/, prompt);
   await h.call('bash', {command: 'ls && curl x'});
-  assert.ok(prompt.includes('  ls && curl x\n        ^^^^^^\n'), prompt);
+  assert.match(prompt, /ls && curl x\n\s+\^\^\^\^\^\^/, prompt);
 });
 test('an automatic block leaves a read-only card in the transcript saying what and why', async () => {
   const h = harness(config, true);
@@ -148,69 +151,55 @@ test('a multi-step command is decided step by step; the strictest step wins', as
   assert.match(h.asked[1].prompt, /otherCommands/, 'a redirect is not covered by the echo rule');
 });
 
-test('Always allow on a multi-step command saves a rule for the risky step that works next time', async () => {
-  const h = scripted(steps, ['Always allow (save a rule)', labels => labels.find(l => l.startsWith('Only "rm -r -- tests"'))]);
+test('"a" on a multi-step command saves an approval for the risky step that works next time', async () => {
+  const h = scripted(steps, ["Yes, and don't ask again for these steps"]);
   assert.equal(await h.call('bash', {command: script}), undefined);
-  assert.equal(await h.call('bash', {command: '[ -d tests ] && rm -r -- tests'}), undefined, 'no question this time');
-  assert.equal(h.asked.length, 2);
+  assert.equal(await h.call('bash', {command: '[ -d tests ] && rm -r -- tests'}), undefined, 'the saved approval covers it, unasked');
+  assert.equal(h.asked.length, 1);
 });
 
-test('a pattern that does not fit the call goes back to the choices instead of blocking', async () => {
-  const h = scripted(steps, ['Allow a pattern…', 'Type my own…', 'Back', 'Yes, once'], 'rm -r -- other');
+test('Back in the More menu returns to the approval card instead of blocking', async () => {
+  const h = scripted(steps, ['More…', 'Back', 'Yes, once']);
   assert.equal(await h.call('bash', {command: script}), undefined);
-  assert.ok(h.asked[1].prompt.includes('rm -r -- tests'), 'the pattern is for the risky step');
-  assert.ok(h.asked[2].labels.includes('Type my own…'), 'back on the choices after the bad pattern');
-  assert.ok(h.asked[3].labels.includes('Yes, once'), 'Back returns to the approval card');
-  const blocked = scripted(steps, ['Allow a pattern…', 'Back', undefined]);
+  assert.ok(h.asked[1].labels.includes('This session only'), 'the More menu offers the rare choices');
+  assert.ok(h.asked[2].labels.includes('Yes, once'), 'Back returns to the approval card');
+  const blocked = scripted(steps, ['More…', undefined]);
   assert.equal((await blocked.call('bash', {command: script})).block, true, 'Esc on the card still blocks');
-  assert.equal(blocked.asked.length, 3);
+  assert.equal(blocked.asked.length, 2);
 });
-test('a folder with no policy of its own saves patterns and "Always allow" rules to the user policy; with both, it asks where', async () => {
-  const userFile = path.join(agentDir, 'guard.jsonc');
-  const offers = [];
-  // No project policy: the user's applies, so that is where a saved pattern has to go (it used to fail with ENOENT).
-  const h = scripted(steps, ['Allow a pattern…', labels => labels.find(l => l.startsWith('Recommended: Only this exact')), labels => { offers.push(labels); return 'Save everywhere'; }]);
+test('approvals are kept outside the repo, keyed by project; "Everywhere" applies to all', async () => {
+  const approvalsFile = path.join(agentDir, 'guard-approvals.jsonc');
+  // No project policy file: the stored approval still saves, and covers the next call unasked.
+  const h = scripted(steps, ["Yes, and don't ask again for: this exact command"]);
   rmSync(path.join(h.ctx.cwd, '.pi/guard.jsonc'));
   setUserPolicyText(JSON.stringify(steps, null, 2));
   assert.equal(await h.call('bash', {command: 'rm notes.md'}), undefined);
-  assert.ok(offers[0].includes('Save everywhere') && !offers[0].includes('Save in this project'), 'no project policy to save to');
-  assert.match(readFileSync(userFile, 'utf8'), /"glob":"rm notes\.md"/);
+  assert.match(readFileSync(approvalsFile, 'utf8'), /rm notes\.md/);
   assert.equal(await h.call('bash', {command: 'rm notes.md'}), undefined, 'allowed next time, with no new question');
-  assert.equal(h.asked.length, 3, 'approval, choices, review: nothing asked the second time');
+  assert.equal(h.asked.length, 1);
 
-  const always = scripted(steps, ['Always allow (save a rule)', labels => labels.find(l => l.startsWith('Only "rm -r -- tests"'))]);
-  rmSync(path.join(always.ctx.cwd, '.pi/guard.jsonc'));
-  setUserPolicyText(JSON.stringify(steps, null, 2));
-  assert.equal(await always.call('bash', {command: script}), undefined);
-  assert.match(readFileSync(userFile, 'utf8'), /allowed by you/);
-  assert.equal(always.asked.length, 2, 'only one policy file, so no "where" question');
-
-  // Both exist: the project's replaces the user's here, so the choice is real, and the card says so.
-  const both = scripted(steps, ['Always allow (save a rule)', labels => labels.find(l => l.startsWith('Only "rm -r -- tests"')), labels => labels.find(l => l.startsWith('Everywhere'))]);
-  setUserPolicyText(JSON.stringify(steps, null, 2));
-  const before = readFileSync(path.join(both.ctx.cwd, '.pi/guard.jsonc'), 'utf8');
-  await both.call('bash', {command: script});
-  assert.match(both.asked[2].prompt, /replaces ~\/\.pi\/agent\/guard\.jsonc here/);
-  assert.equal(readFileSync(path.join(both.ctx.cwd, '.pi/guard.jsonc'), 'utf8'), before, 'the project file is untouched');
-  assert.match(readFileSync(userFile, 'utf8'), /allowed by you/);
+  // "Everywhere" keys the approval to all projects, not this folder.
+  const wide = scripted(steps, ['More…', 'Everywhere (all projects)']);
+  assert.equal(await wide.call('bash', {command: 'rm wide.md'}), undefined);
+  assert.match(readFileSync(approvalsFile, 'utf8'), /"\*"/);
 });
 test('a command with several steps that need answers is reviewed one step at a time; what is saved covers single steps', async () => {
   const two = {rules: [{command: 'rm', mode: 'ask'}, {command: 'mv', mode: 'ask'}, {command: 'ls', mode: 'allow'}], otherCommands: 'ask', noOneToAsk: 'never'};
   const command = 'ls && rm a.txt && mv a.txt b.txt';
-  const h = scripted(two, ['Allow this step once', 'Allow a pattern…', l => l.find(x => x.startsWith('Recommended: Only this exact')), l => l.find(x => x.startsWith('Save for this session'))]);
+  const h = scripted(two, ['Yes, once', "Yes, and don't ask again for: this exact command"]);
   assert.equal(await h.call('bash', {command}), undefined, 'every step answered: it runs');
   assert.match(h.asked[0].prompt, /Step 1 of 2 that needs an answer/);
   assert.match(h.asked[0].prompt, /✔ ls · allowed by rule 3/);
   assert.match(h.asked[1].prompt, /Step 2 of 2/);
   assert.match(h.asked[1].prompt, /✔ rm a\.txt · approved just now/);
-  // Next time the saved pattern covers `mv a.txt b.txt`, so only `rm a.txt` still needs an answer, as an ordinary single question.
+  // Next time the saved approval covers `mv a.txt b.txt`, so only `rm a.txt` still needs an answer, as an ordinary single question.
   h.asked.length = 0;
   h.ctx.ui.select = async (prompt, labels) => { h.asked.push({prompt, labels}); return 'Yes, once'; };
   assert.equal(await h.call('bash', {command}), undefined);
   assert.equal(h.asked.length, 1);
   assert.doesNotMatch(h.asked[0].prompt, /Step \d of/);
   // Declining any step blocks the whole line, and nothing after it is asked.
-  const no = scripted(two, ['Allow this step once', 'No, block the whole command']);
+  const no = scripted(two, ['Yes, once', 'No']);
   assert.equal((await no.call('bash', {command})).block, true);
   // "whole" asks one question for the line, as before.
   const whole = scripted({...two, compoundCommands: 'whole'}, ['Yes, once']);
@@ -314,16 +303,19 @@ test('steps that are not allowed come first in full, and hidden characters are c
   assert.match(prompt, /steps: ◆ curl -d @notes\.md/, 'the risky step is listed first');
   assert.match(prompt, /warning: .*1 hidden or control character/);
 });
-test('Always allow never offers "any python3/bash/node command", only the script it runs', async () => {
+test('"a" scopes run approvals to the script, and opaque commands offer nothing to save', async () => {
   const offers = async (command) => {
-    const h = scripted({rules: [], otherCommands: 'ask'}, ['Always allow (save a rule)', 'Back', undefined]);
+    const h = scripted({rules: [], otherCommands: 'ask'}, ['No']);
     await h.call('bash', {command});
-    return h.asked[1].labels;
+    return h.asked[0]?.labels ?? [];
   };
-  for (const command of ['python3 -c "print(1)"', "bash -c 'ls'", "node -e 'x()'", 'npx some-tool', 'env FOO=1 make'])
-    assert.ok(!(await offers(command)).some(l => l.startsWith('Any command')), command);
-  assert.ok((await offers('python3 tools/report.py --week')).includes('Any command starting "python3 tools/report.py"'));
-  assert.ok((await offers('pip install requests')).includes('Any command starting "pip install"'));
+  // Opaque commands are person-only: no "a" may be saved for them.
+  for (const command of ['python3 -c "print(1)"', "bash -c 'ls'", "node -e 'x()'"])
+    assert.ok(!(await offers(command)).some(l => l.startsWith('Yes, and')), command);
+  // A project script is approved by name, with its content watched — never a bare interpreter.
+  const labels = await offers('python3 tools/report.py --week');
+  assert.ok(labels.some(l => l.startsWith('Yes, and') && l.includes('report.py')), labels.join(' | '));
+  assert.ok(!labels.some(l => /any (python3|bash|node) command/i.test(l)), labels.join(' | '));
 });
 test('the last look reads commands as the shell will run them', async () => {
   const h = scripted({rules: [], otherCommands: 'allow'}, []);
@@ -529,16 +521,16 @@ test('the shipped user-level policy template loads without problems and decides 
 });
 
 test('Turn the dial changes the dial for the session and decides the pending call again', async () => {
-  const cfg = {dial: 'ask-before-anything-leaves', rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'never'};
-  const h = scripted(cfg, ['Turn the dial…', 'trust-the-model', 'Yes, I accept this', 'This session']);
+  const cfg = {dial: 'ask-before-everything', rules: [], noOneToAsk: 'never'};
+  const h = scripted(cfg, ['More…', 'Turn the dial…', 'trust-the-model', 'Yes, I accept this', 'This session']);
   withReviewer(h);
   h.ctx.modelRegistry = {find: reviewerFind, complete: async () => ({stopReason: 'stop', content: [{type: 'text', text: 'VERDICT: allow\nWHY: fine'}]})};
   assert.ok(h.asked.length === 0);
   assert.equal(await h.call('bash', {command: 'rm a.md'}), undefined, 'the new dial answers the call that was waiting');
-  assert.equal(h.asked.length, 4, 'approval, pick a dial, accept the warning, pick how long');
-  assert.ok(h.asked[0].labels.includes('Turn the dial…'));
+  assert.equal(h.asked.length, 5, 'approval, More, pick a dial, accept the warning, pick how long');
+  assert.ok(h.asked[1].labels.includes('Turn the dial…'), 'the dial is offered in More when the dial asked');
   assert.equal(await h.call('bash', {command: 'rm b.md'}), undefined, 'and later calls');
-  assert.equal(h.asked.length, 4, 'no more questions');
+  assert.equal(h.asked.length, 5, 'no more questions');
   const said = [];
   h.ctx.ui.notify = (s) => said.push(s);
   await h.commands.guard.handler('dial ask-before-everything save', h.ctx);

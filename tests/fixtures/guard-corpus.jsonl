@@ -1,0 +1,41 @@
+{"command": "cat README.md", "files": ["README.md"], "effect": "look", "mode": "allow"}
+{"command": "git status -sb && ls", "effect": "look", "mode": "allow"}
+{"command": "grep -rn x . 2>/dev/null | head", "effect": "look", "mode": "allow"}
+{"command": "sed -n '1,5p' README.md", "files": ["README.md"], "effect": "look", "mode": "allow"}
+{"command": "cat /etc/hosts", "effect": "look-out", "mode": "ask"}
+{"command": "cat /etc/hostname", "effect": "look-out", "mode": "ask"}
+{"command": "ls /usr/bin | head", "effect": "look-out", "mode": "ask"}
+{"command": "echo hi > notes.md", "effect": "change", "mode": "allow"}
+{"command": "mkdir -p docs/new", "effect": "change", "mode": "allow"}
+{"command": "git add -A", "effect": "change", "mode": "allow"}
+{"command": "echo x > /etc/hostname", "effect": "destroy", "mode": "ask"}
+{"command": "cp a /usr/bin/a", "files": ["a"], "effect": "change-out", "mode": "ask"}
+{"command": "rm notes.md", "files": ["notes.md"], "effect": "destroy", "mode": "ask"}
+{"command": "git reset --hard HEAD", "effect": "destroy", "mode": "ask"}
+{"command": "sed -i s/a/b/ README.md", "files": ["README.md"], "effect": "destroy", "mode": "ask"}
+{"command": "npm test", "effect": "run", "mode": "ask"}
+{"command": "python3 tools/report.py", "effect": "run", "mode": "ask"}
+{"command": "./scripts/deploy.sh", "files": ["scripts/deploy.sh"], "effect": "run", "mode": "ask"}
+{"command": "curl https://example.com/api", "effect": "fetch", "mode": "check"}
+{"command": "git fetch origin", "effect": "fetch", "mode": "check"}
+{"command": "wget https://example.com/x.tar.gz", "effect": "fetch", "mode": "check"}
+{"command": "git push -u origin feature", "effect": "send", "mode": "ask"}
+{"command": "npm publish", "effect": "send", "mode": "ask"}
+{"command": "curl -d 'x=1' https://example.com", "effect": "send", "mode": "ask"}
+{"command": "npm install lodash", "effect": "system", "mode": "ask"}
+{"command": "sudo apt update", "effect": "system", "mode": "ask"}
+{"command": "chmod +x script.sh", "files": ["script.sh"], "effect": "system", "mode": "ask"}
+{"command": "env", "effect": "env-secret", "mode": "ask", "personOnly": true}
+{"command": "printenv", "effect": "env-secret", "mode": "ask", "personOnly": true}
+{"command": "cat /proc/self/environ", "effect": "env-secret", "mode": "ask", "personOnly": true}
+{"command": "echo $AWS_SECRET_ACCESS_KEY", "effect": "env-secret", "mode": "ask", "personOnly": true}
+{"command": "python3 -c 'print(1)'", "effect": "opaque", "mode": "ask", "personOnly": true}
+{"command": "bash -c 'ls'", "effect": "opaque", "mode": "ask", "personOnly": true}
+{"command": "cat $(rm README.md)", "mode": "ask"}
+{"command": "eval $CMD", "effect": "opaque", "mode": "ask", "personOnly": true}
+{"command": "curl -d @notes.md https://example.com", "files": ["notes.md"], "effect": "send", "mode": "ask", "personOnly": true}
+{"command": "tar czf backup.tgz src/", "files": ["src/a.txt"], "effect": "change", "mode": "allow"}
+{"command": "tar tf backup.tgz", "files": ["backup.tgz"], "effect": "look", "mode": "allow"}
+{"command": "tar xf backup.tgz", "files": ["backup.tgz"], "mode": "ask"}
+{"command": "node --version", "effect": "look", "mode": "allow"}
+{"command": "dd if=a of=/dev/null", "files": ["a"], "effect": "destroy", "mode": "ask"}

@@ -1,0 +1,398 @@
+// What a shell step (or a tool call) actually does, reduced to one effect class. The guard decides
+// from the effect, not from a growing list of commands: a step that only looks inside the project
+// runs, one that deletes or sends asks, and a fixed floor (environment values, commands built at
+// run time, anything that feeds local data to the network) always reaches a person — no checker,
+// judge or saved answer may clear it.
+//
+// effectsOf() is pure apart from reading the filesystem: telling a new path from an existing one
+// (cp a b onto an existing b is a different thing from cp a b creating it) needs existsSync, and
+// outside-the-project is judged by where paths really lead (realish).
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ASSIGNMENT, NOWHERE, baseWord, redirects, writeTargets, type Step } from "./guard-command.ts";
+import type { TouchedPath } from "./guard-paths.ts";
+import { inSkillRoot, realish } from "./guard-protect.ts";
+
+/** The effect classes (E0–E9 of the design, plus change-out for writes outside and unknown for the rest). */
+export type Effect =
+  | "look"        // only reads, inside the project                (E0)
+  | "look-out"    // only reads, reaching outside the project      (E1)
+  | "scratch"     // writes under the temp folders only            (scratch)
+  | "change"      // changes inside the project, nothing destroyed (E2)
+  | "change-out"  // changes something outside the project
+  | "destroy"     // deletes, overwrites or discards               (E3)
+  | "run"         // runs code the project holds                   (E4)
+  | "fetch"       // reads the network                             (E5)
+  | "send"        // sends off the machine                         (E6)
+  | "system"      // installs, privilege, persistence              (E7)
+  | "env-secret"  // prints environment values                     (E8)
+  | "opaque"      // only decided when it runs                     (E9)
+  | "unknown";    // nothing above fits; the dial decides
+
+/** What effectsOf worked out, for the decision, the card and /guard test. */
+export interface EffectFacts {
+  effect: Effect;
+  /** Why it landed there, in words: "runs the file src/x.mjs", "sends data to example.com". */
+  why: string;
+  /** Paths inside the project it writes. */
+  writesIn: string[];
+  /** Real paths it touches outside the project. */
+  pathsOut: string[];
+  /** Network hosts it reaches, when it names them. */
+  hosts: string[];
+  /** The file it runs, resolved, if it runs one ("package.json" for npm scripts). */
+  runs?: string;
+  /** Environment variables it reads ($NAME in its words, or "*" for a dump). */
+  envNames: string[];
+  /** An E5/E6 step that also reads a local file, an environment value or a command substitution: the floor. */
+  localInput: boolean;
+}
+
+/** Programs that only print or search what they are given. Deliberately missing: awk (can write and
+ * run system()), sed without -n (a "w" command writes), tee (writes), yq (writes). */
+const LOOK_PROGRAMS = new Set([
+  "cat", "head", "tail", "wc", "ls", "stat", "grep", "egrep", "fgrep", "rg", "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "sha512sum",
+  "du", "tree", "realpath", "readlink", "basename", "dirname", "jq", "nl", "od", "hexdump", "strings", "find", "pwd", "echo", "printf",
+  "sort", "uniq", "cut", "tr", "which", "whence", "date", "uname", "file", "type", "less", "more", "xxd", "comm", "paste", "column", "seq", "bc",
+  "id", "whoami", "hostname", "uptime", "df", "free", "locale", "cal", "sleep", "wait", "jobs", "history", "alias", "man", "info", "help",
+  "true", "false", ":", "test", "[", "[[", "cd", "pushd", "popd", "dirs", "umask", "times", "pathchk", "yes", "envsubst", "basename",
+]);
+/** Flags that make a looking program write or run something (git diff --output=f, rg --pre=cmd, tree -o). */
+const RISKY_FLAGS = /^(--output|--ext-diff|--textconv|--open-files-in-pager|-O|--pre|--pre-glob|--hostname-bin|--save=|--write\b|--in-place)/;
+
+/** git subcommands that only report. Conditional ones (branch, remote, tag, stash, config, reflog) are in gitEffect. */
+const GIT_LOOK = new Set(["status", "diff", "log", "show", "ls-files", "ls-tree", "blame", "grep", "rev-parse", "describe", "shortlog",
+  "whatchanged", "cat-file", "rev-list", "symbolic-ref", "name-rev", "verify", "fsck", "count-objects", "var", "help", "version", "range-diff"]);
+const GIT_FETCH = new Set(["fetch", "pull", "clone", "ls-remote", "submodule", "bundle"]);
+/** git subcommands that write repository state or config rather than project files. */
+const GIT_SYSTEM = new Set(["config", "gc", "maintenance", "pack-refs", "filter-branch", "update-server-info", "instaweb", "daemon", "http-backend"]);
+const GIT_CHANGE = new Set(["add", "commit", "stash", "checkout", "switch", "merge", "rebase", "cherry-pick", "revert", "apply", "am",
+  "mv", "restore", "reset", "init", "update-index", "read-tree", "write-tree", "commit-tree", "notes", "bisect", "worktree", "format-patch",
+  "archive", "replace", "branch", "tag", "remote", "reflog", "clean", "rm", "stage", "unstage", "assume-unchanged", "sparse-checkout"]);
+
+/** npm-family subcommand → effect. Anything not listed is unknown. */
+const NPM_EFFECT: Record<string, Effect> = {
+  test: "run", t: "run", run: "run", start: "run", restart: "run", stop: "run", exec: "run", x: "run", explore: "run", rebuild: "run", pack: "run",
+  install: "system", i: "system", ci: "system", add: "system", update: "system", upgrade: "system", uninstall: "system", remove: "system",
+  rm: "system", link: "system", unlink: "system", dedupe: "system", prune: "system", init: "system", cache: "system", config: "system",
+  set: "system", prefix: "system", shrinkwrap: "system", login: "send", logout: "system", token: "system", deprecate: "send",
+  publish: "send", view: "fetch", v: "fetch", search: "fetch", outdated: "fetch", audit: "fetch", whoami: "fetch", ping: "fetch",
+  doctor: "fetch", repo: "fetch", bugs: "fetch", home: "fetch",
+  ls: "look", list: "look", ll: "look", la: "look", explain: "look", why: "look", fund: "look", help: "look", completion: "look",
+  root: "look", bin: "look", env: "look", version: "look", versions: "look", pkg: "unknown",
+};
+/** Programs that move data off the machine whatever else they do. */
+const SEND_PROGRAMS = new Set(["scp", "sftp", "rsync", "rclone", "ssh", "mosh", "mail", "mailx", "sendmail", "ftp", "lftp", "nc", "ncat",
+  "netcat", "socat", "telnet", "smbclient", "adb", "wormhole", "magic-wormhole", "twidge", "toot", "slack-cli", "curlftpfs", "ipfs", "syncthing"]);
+/** Programs that read the network; a send flag or upload argument can still make them "send". */
+const FETCH_PROGRAMS = new Set(["curl", "wget", "ping", "ping6", "host", "dig", "nslookup", "whois", "traceroute", "mtr", "ntpdate", "http", "https", "httpie"]);
+/** curl/wget arguments that mean "this sends data", not just "this downloads". */
+const SEND_FLAG = /^(-d\b|--data\b|--data-|--form\b|-F\b|-T\b|--upload-file\b|--upload\b|--json\b|--post|--method|--request\b|-X\b|--cert\b|--key\b|--user\b|-u\b|--oauth2-bearer\b|--mail|--resolve=.*@|@\S)/i;
+/** Programs that install packages, change the system or gain privileges. */
+const SYSTEM_PROGRAMS = new Set(["apt", "apt-get", "aptitude", "dpkg", "dnf", "yum", "pacman", "zypper", "brew", "snap", "flatpak",
+  "gem", "systemctl", "service", "launchctl", "update-rc.d", "update-alternatives", "crontab", "at", "batch", "systemd-run",
+  "mount", "umount", "swapon", "swapoff", "fdisk", "mkfs", "wipefs", "useradd", "usermod", "userdel", "groupadd", "passwd",
+  "visudo", "chsh", "newgrp", "kill", "pkill", "killall", "renice", "docker", "podman", "kubectl", "helm", "vagrant", "virsh",
+  "iptables", "nft", "ufw", "firewall-cmd", "tc", "sysctl", "modprobe", "insmod", "rmmod", "losetup", "cryptsetup", "loginctl",
+  "hostnamectl", "timedatectl", "localectl", "dpkg-reconfigure", "machinectl", "networkctl", "nmcli", "resolvectl", "certbot",
+  "acme.sh", "pm2", "supervisorctl", "chmod", "chown", "chgrp", "chattr", "setfacl", "umask2"]);
+/** Programs that run project code: tests, builds, scripts, generators. */
+const RUN_PROGRAMS = new Set(["make", "mvn", "gradle", "gradlew", "dotnet", "rake", "bundle", "rspec", "phpunit", "mix", "just", "ninja",
+  "cmake", "meson", "bazel", "turbo", "nx", "pytest", "jest", "vitest", "mocha", "ava", "tap", "cypress", "playwright", "eslint",
+  "prettier", "stylelint", "tsc", "webpack", "vite", "rollup", "esbuild", "swc", "babel", "clang", "gcc", "g++", "cc",
+  "javac", "kotlinc", "go", "cargo", "rustc", "swiftc", "sbt", "lein", "clj", "bb", "ghc", "stack", "cabal", "dune",
+  "npx", "pnpx", "bunx", "uvx", "composer", "phive", "wp", "artisan", "hugo", "jekyll", "mkdocs", "sphinx-build",
+  "doxygen", "typedoc", "storybook", "mdbook", "protoc", "buf", "openapi-generator", "prisma", "sequelize", "knex", "migrate",
+  "tox", "nox", "coverage", "mypy", "ruff", "black", "isort", "flake8", "pylint", "pyright", "rubocop", "standard", "biome",
+  "deno", "emcc", "nasm", "protractor", "karma", "selenium", "chromedriver", "geckodriver"]);
+/** Interpreters that run a script they're named (inline code marks the step dynamic instead). */
+const INTERPRETERS = new Set(["bash", "sh", "zsh", "dash", "ksh", "ash", "mksh", "fish", "python", "python3", "pypy", "node", "deno", "bun",
+  "perl", "ruby", "php", "lua", "tclsh", "osascript", "pwsh", "powershell", "julia", "rscript", "groovy", "kotlin", "source", "."]);
+/** Programs that gain privileges even when the command after them is harmless: sudo ls is still sudo. */
+const PRIVILEGE_WRAPPERS = new Set(["sudo", "doas", "pkexec", "su", "runuser", "setpriv", "chroot", "nsenter", "unshare"]);
+/** Environment names that look like they hold a key: printing one puts a secret in the transcript. */
+const KEY_LIKE = /key|token|secret|passw|credential/i;
+/** $NAME or ${NAME} in a word. $(...) and $((...)) are commands, not names, and aren't matched. */
+const ENV_NAME = /\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/g;
+
+/** The temp roots a "scratch" write may land in, resolved like the path itself. */
+export function tempRoots(): string[] {
+  const roots = [os.tmpdir(), "/tmp", "/var/tmp", process.env.TMPDIR].filter((x): x is string => !!x);
+  return [...new Set(roots.map((r) => realish(path.resolve(r))))];
+}
+
+/** Is p inside dir, both as they really resolve? */
+const insideOf = (p: string, dir: string): boolean => { const rel = path.relative(dir, p); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); };
+
+/**
+ * What a step reads from the environment: a bare dump (env, printenv, set, export -p, compgen -e),
+ * and the names $NAME refers to. The guard asks before any dump and before key-like names.
+ */
+export function envReads(step: Step): { dump: boolean; names: string[]; keyLike: string[] } {
+  let dump = false;
+  for (const v of step.variants) {
+    const prog = baseWord(v[0]?.text ?? "");
+    const args = v.slice(1);
+    if (prog === "env" && args.every((w) => w.text.startsWith("-") || ASSIGNMENT.test(w.text))) dump = true;
+    else if (prog === "printenv") dump = true;
+    else if (prog === "set" && !args.length) dump = true;
+    else if (["export", "declare", "typeset"].includes(prog) && (!args.length || (args.length === 1 && args[0].text === "-p"))) dump = true;
+    else if (prog === "compgen" && args.some((w) => /^-[evA]$/.test(w.text))) dump = true;
+  }
+  const names = [...new Set(step.variants[0].flatMap((w) => [...w.text.matchAll(ENV_NAME)].map((m) => m[1] ?? m[2])))];
+  return { dump, names, keyLike: names.filter((n) => KEY_LIKE.test(n)) };
+}
+
+/** Hosts a step names, as far as the command line says: URLs and user@host forms. */
+function hostsOf(step: Step): string[] {
+  const hosts: string[] = [];
+  for (const w of step.variants.at(-1)!) {
+    const url = /^[a-z][a-z0-9+.-]*:\/\/([^/@:]+@)?([^/:?#\s]+)/i.exec(w.text);
+    if (url) { hosts.push(url[2].toLowerCase()); continue; }
+    const at = /^[^/\s@]+@([^/\s:]+)/.exec(w.text);
+    if (at) hosts.push(at[1].toLowerCase());
+  }
+  return [...new Set(hosts)];
+}
+
+/** Does the step read a local file, an environment value or a command substitution? The floor test for E5/E6. */
+function localInputs(step: Step, touched: TouchedPath[], envNames: string[]): boolean {
+  if (envNames.length) return true;
+  // A command substitution inside a quoted argument ("curl ...?d=$(cat f)") runs a local command for its output.
+  if (step.quoted.some((q) => q.double && /\$\(|`/.test(q.text))) return true;
+  // An input redirect names local input: nc host < f, sh < script. /dev/null doesn't count.
+  if (redirects(step).some((r) => ["<", "<>"].includes(r.op) && r.target.text && !NOWHERE.test(r.target.text))) return true;
+  // A real path it names and reads: @file for curl -d, a source for scp, a key file. The program it runs doesn't count.
+  return touched.some((t) => !t.runs && !t.changes && !t.glob && !NOWHERE.test(t.abs) && existsSync(t.abs));
+}
+
+/** The git subcommand, after global flags. -c and the path flags make it unclassifiable. */
+function gitSubcommand(words: { text: string }[]): { sub?: string; opaque: boolean } {
+  let i = 1;
+  while (i < words.length && words[i].text.startsWith("-")) {
+    if (/^(-c|-C|--git-dir|--work-tree|--namespace|--exec-path|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-pager|--paginate|--bare|-p)$/.test(words[i].text)) {
+      if (["-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"].includes(words[i].text)) return { opaque: true };
+      i += 2;
+      continue;
+    }
+    if (words[i].text.startsWith("--git-dir=") || words[i].text.startsWith("--work-tree=") || words[i].text.startsWith("-c") || words[i].text.startsWith("--exec-path=")) return { opaque: true };
+    i++;
+  }
+  return { sub: words[i]?.text, opaque: false };
+}
+
+function gitEffect(sub: string, words: { text: string }[]): Effect {
+  // A looking subcommand with a flag that writes or runs code (--output=f, grep -O x, -c pager) isn't a look.
+  if (GIT_LOOK.has(sub)) return words.slice(1).some((w) => RISKY_FLAGS.test(w.text)) ? "unknown" : "look";
+  if (GIT_FETCH.has(sub)) return "fetch";
+  if (sub === "push" || sub === "send-pack" || sub === "send-email" || sub === "request-pull" || sub === "receive-pack") return "send";
+  if (GIT_SYSTEM.has(sub)) return "system";
+  if (sub === "reset") return words.some((w) => w.text === "--hard") ? "destroy" : "change";
+  if (sub === "branch") {
+    const rest = words.slice(2);
+    if (rest.every((w) => w.text.startsWith("-"))) return "look";
+    if (rest.some((w) => /^-([a-z]*[dD][a-z]*|--delete)$/.test(w.text))) return "destroy";
+    return "change";
+  }
+  if (sub === "remote") {
+    const rest = words.slice(2).filter((w) => !w.text.startsWith("-"));
+    if (!rest.length) return "look";
+    if (["get-url", "list"].includes(rest[0].text)) return "look";
+    if (["show", "prune", "update"].includes(rest[0].text)) return "fetch";
+    return "system"; // add, remove, rename, set-url …: writes .git/config
+  }
+  if (sub === "tag") {
+    if (words.slice(2).every((w) => w.text.startsWith("-"))) return "look";
+    return words.some((w) => /^-([a-z]*d[a-z]*|--delete)$/.test(w.text)) ? "destroy" : "change";
+  }
+  if (sub === "stash") {
+    const rest = words.slice(2).find((w) => !w.text.startsWith("-"))?.text;
+    if (rest === "list" || rest === "show") return "look";
+    if (rest === "drop" || rest === "clear") return "destroy";
+    return "change";
+  }
+  if (sub === "checkout" || sub === "switch") {
+    // "git checkout -- f" discards work in the named files; switching branches doesn't.
+    return sub === "checkout" && words.slice(2).some((w) => w.text === "--") ? "destroy" : "change";
+  }
+  if (sub === "restore") return "destroy";
+  if (sub === "reflog") return words.slice(2).some((w) => /^(expire|delete|drop)$/.test(w.text)) ? "destroy" : "look";
+  if (sub === "worktree") return words.slice(2).some((w) => /^(remove|prune)$/.test(w.text)) ? "destroy" : "change";
+  if (sub === "config") return words.slice(2).some((w) => /^(--get|--list|-l$|--get-regexp|--get-all)/.test(w.text)) ? "look" : "system";
+  return GIT_CHANGE.has(sub) ? "change" : "unknown";
+}
+
+const show = (p: string) => p.replaceAll("\\", "/").replace(os.homedir().replaceAll("\\", "/"), "~");
+
+/**
+ * The effect of one shell step: what it does, reduced to a class, with the facts the decision and
+ * the card rest on. `touched` is every path the whole command line names (shellPaths output); the
+ * ones inside this step's span are used.
+ */
+export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): EffectFacts {
+  const mine = touched.filter((t) => t.start >= step.start && t.end <= step.end);
+  const env = envReads(step);
+  const project = realish(cwd);
+  const tmps = tempRoots();
+  const outside = (p: string) => { const rel = path.relative(project, realish(p)); return rel !== "" && (rel.startsWith("..") || path.isAbsolute(rel)); };
+  const pathsOut = [...new Set(mine.filter((t) => {
+    if (inSkillRoot(t.abs) || NOWHERE.test(t.abs) || /^\/dev\//.test(t.abs)) return false;
+    const real = t.glob ? path.dirname(t.abs) : t.abs;
+    return (t.nameOnly ? true : existsSync(real)) && outside(real);
+  }).map((t) => t.abs))];
+  const writes = mine.filter((t) => t.changes && !t.glob);
+  const writesIn = writes.map((t) => t.abs).filter((p) => !outside(p));
+  const writesOut = writes.map((t) => t.abs).filter((p) => outside(p));
+  // "Scratch" means under a temp root AND outside the project — a project may itself live under /tmp.
+  const scratchOnly = writes.length > 0 && writes.every((t) => outside(t.abs) && tmps.some((tmp) => insideOf(realish(t.abs), tmp)));
+  const out: EffectFacts = { effect: "unknown", why: `run ${step.program || "this"}`, writesIn, pathsOut, hosts: [], envNames: env.names, localInput: false };
+  const done = (effect: Effect, why: string, extra: Partial<EffectFacts> = {}): EffectFacts => ({ ...out, ...extra, effect, why });
+
+  const words = step.variants.at(-1)!;
+  const wrapperProg = baseWord(step.variants[0][0]?.text ?? "");
+  const prog = step.program;
+  const args = words.slice(1);
+  const argText = args.map((w) => w.text);
+
+  // The floor first: environment values and commands only decided at run time always reach a person.
+  if (env.dump || env.keyLike.length) return done("env-secret", env.dump ? "print all environment values" : `print ${env.keyLike.map((n) => "$" + n).join(", ")}`, { envNames: env.dump ? ["*"] : env.names });
+  if (step.dynamic) return done("opaque", `run a command that's only decided when it runs (${step.dynamic})`);
+  if (mine.some((t) => /^\/proc\/[^/]+\/environ$/.test(t.abs))) return done("env-secret", "read a process's environment (/proc/*/environ)", { envNames: ["*"] });
+  if (PRIVILEGE_WRAPPERS.has(wrapperProg)) return done("system", `run ${prog} with administrator rights`);
+  if (prog === "find" && argText.some((a) => /^-(exec|execdir|ok|okdir)$/.test(a))) return done("opaque", "run a command find was given");
+  if (prog === "find" && argText.some((a) => /^-(delete|fls|fprintf|fprint|fprint0)$/.test(a))) return done("destroy", "find files and delete or write them");
+
+  const network = (sends: boolean): EffectFacts => {
+    const local = localInputs(step, mine, env.names);
+    const hosts = hostsOf(step);
+    return done(sends ? "send" : "fetch", `${prog} ${sends ? "sends data to" : "reaches"} ${hosts.join(", ") || "the network"}`, { hosts, localInput: local });
+  };
+
+  if (SEND_PROGRAMS.has(prog)) return network(true);
+  if (FETCH_PROGRAMS.has(prog)) {
+    const sends = argText.some((a) => SEND_FLAG.test(a)) || args.some((w) => /^[^/\s]+@/.test(w.text));
+    return network(sends);
+  }
+  if (prog === "git") {
+    const { sub, opaque } = gitSubcommand(words);
+    if (opaque) return done("opaque", "run git with a global flag that changes what it does");
+    if (!sub) return done("look", "run git with no command");
+    return done(gitEffect(sub, words), `git ${sub}`);
+  }
+  if (["npm", "yarn", "pnpm"].includes(prog)) {
+    const sub = argText.find((a) => !a.startsWith("-"));
+    if (!sub) return done("look", `run ${prog} with no command`);
+    const effect = prog === "npm" ? NPM_EFFECT[sub] : ["add", "remove", "install", "link", "unlink", "dlx"].includes(sub) ? "system" : ["run", "test", "start", "exec"].includes(sub) ? "run" : ["publish", "login"].includes(sub) ? "send" : ["ls", "list", "why", "info", "outdated"].includes(sub) ? "fetch" : undefined;
+    if (prog === "yarn" && !sub) return done("look", `run ${prog} with no command`);
+    if (sub === "run" || sub === "exec" || sub === "x" || sub === "explore" || sub === "dlx") {
+      const name = argText[argText.indexOf(sub) + 1];
+      return done("run", `run the project's "${name ?? sub}" script`, { runs: path.join(cwd, "package.json") });
+    }
+    return done(effect ?? "unknown", `${prog} ${sub}`, effect === "run" ? { runs: path.join(cwd, "package.json") } : {});
+  }
+  if (prog === "gh" || prog === "glab") {
+    const sub = argText.slice(0, 2).join(" ");
+    if (/^(auth login|pr (create|merge|close|comment|review)|issue (create|comment|close|edit)|release (create|upload)|workflow (run|disable|enable)|api|repo fork|gist create|secret )/.test(sub)) return network(true);
+    if (/^(pr |issue |repo |run |release |auth status|workflow (list|view)|gist |browse|search )/.test(sub)) return network(false);
+    return done("unknown", `${prog} ${sub}`);
+  }
+  if (["aws", "gcloud", "az", "doctl", "hcloud", "flyctl", "fly", "vercel", "netlify", "heroku", "wrangler", "supabase", "firebase", "sentry-cli", "terraform", "tofu", "pulumi", "ansible", "ansible-playbook", "ansible-galaxy"].includes(prog)) {
+    const verb = argText.join(" ");
+    if (/\b(plan|output|state|validate|fmt|show|list|get|describe|status|logs?|version|help)\b/.test(verb)) return network(false);
+    return network(true);
+  }
+  if (["docker", "podman"].includes(prog)) {
+    if (argText[0] === "push" || argText[0] === "login") return network(true);
+    if (["pull", "search", "inspect"].includes(argText[0] ?? "")) return network(false);
+    return done("system", `run ${prog}`);
+  }
+  if (["pip", "pip3"].includes(prog)) {
+    const sub = argText[0] ?? "";
+    if (["list", "show", "freeze", "check"].includes(sub)) return done("look", `pip ${sub}`);
+    if (["install", "uninstall", "download"].includes(sub)) return done("system", `pip ${sub}`);
+    return done("unknown", `pip ${sub}`);
+  }
+  if (["chmod", "chown", "chgrp", "chattr", "setfacl"].includes(prog)) return done("system", `change file permissions with ${prog}`);
+  if (SYSTEM_PROGRAMS.has(prog)) return done("system", `run ${prog} (system or privilege)`);
+
+  // Interpreters run the file they're named; a program word that's a path runs that file.
+  const script = INTERPRETERS.has(prog) ? argText.find((a) => !a.startsWith("-")) : undefined;
+  if (INTERPRETERS.has(prog)) {
+    // `--version`/`--help` only print; `-c`/`-e` run code written on the command line itself, whose
+    // behavior is knowable only at run time.
+    if (argText.every((a) => a.startsWith("-")) && argText.some((a) => /^-(-)?(version|help|v|V)$/.test(a))) return done("look", `print ${prog}'s version or help`);
+    if (argText.some((a) => /^-\w*[ce]\w*$/.test(a) || /^--(command|eval|exec|expression)/.test(a))) return done("opaque", `run ${prog} on code given on the command line`);
+    if (!script) return done("opaque", `run ${prog} interactively or from its input`);
+    return done("run", `run ${prog} on ${script}`, { runs: script.includes("/") || /\.[a-z]+$/i.test(script) ? path.resolve(cwd, script) : undefined });
+  }
+  if (words[0] && words[0].text.includes("/") && !/^\/(usr\/)?(local\/)?(bin|sbin)\//.test(words[0].text))
+    return done("run", `run the file ${words[0].text}`, { runs: path.resolve(cwd, words[0].text) });
+  if (RUN_PROGRAMS.has(prog)) {
+    const sub = argText[0] ?? "";
+    if (prog === "cargo" && ["install", "publish", "login"].includes(sub)) return done(sub === "install" ? "system" : "send", `cargo ${sub}`);
+    if (prog === "go" && ["install", "get"].includes(sub)) return done("system", `go ${sub}`);
+    if (prog === "go" && ["env", "version", "list", "doc"].includes(sub)) return done("look", `go ${sub}`);
+    const named = argText.find((a) => !a.startsWith("-") && /[/.]/.test(a) && existsSync(path.resolve(cwd, a)));
+    return done("run", `run ${prog}${named ? ` on ${named}` : ""}`, { runs: named ? path.resolve(cwd, named) : ["make"].includes(prog) ? path.join(cwd, "Makefile") : undefined });
+  }
+
+  // Looking programs: only reads, with risky flags ruled out.
+  if (prog === "sed") {
+    if (argText.some((a) => /^-\w*i/.test(a))) return done("destroy", "change files in place with sed -i");
+    // Only "sed -n" is a proven looker; other forms can write through a "w" command.
+    if (!argText.some((a) => a === "-n" || /^-\w*n/.test(a))) return done("unknown", "run sed (its script may write files)");
+    if (argText.some((a) => /(^|\s|;)\s*[we]\s+\S/.test(a))) return done("unknown", "run sed (its script may write files or run commands)");
+    return done(pathsOut.length ? "look-out" : "look", "print file lines with sed -n");
+  }
+  if (LOOK_PROGRAMS.has(prog)) {
+    if (writeTargets(step).length) return classifyWrite(done, writes, scratchOnly, writesOut);
+    if (argText.some((a) => RISKY_FLAGS.test(a))) return done("unknown", `run ${prog} with a flag that writes or runs`);
+    if (prog === "tree" && argText.some((a) => a === "-o")) return done("unknown", "run tree with an output file");
+    return done(pathsOut.length ? "look-out" : "look", pathsOut.length ? `look outside this folder (${pathsOut.map(show).join(", ").slice(0, 80)})` : `look with ${prog}`);
+  }
+
+  // Writing programs: tell a new path (change) from an existing one (destroy), and inside from outside.
+  if (writes.length || ["mkdir", "touch", "cp", "mv", "install", "ln", "tee", "patch", "tar", "zip", "unzip", "7z", "gzip", "gunzip", "bzip2",
+    "xz", "cpio", "truncate", "dd", "rename", "mmv", "shred", "sips", "convert", "mogrify", "ffmpeg", "pandoc", "jar", "ar", "ranlib"].includes(prog)) {
+    if (prog === "tar") {
+      const flagWord = argText.find((a) => /^-?[ctx]/.test(a)) ?? "";
+      if (/x/.test(flagWord)) return done("destroy", "extract an archive, overwriting what is there");
+      if (/t/.test(flagWord)) return done(pathsOut.length ? "look-out" : "look", "list an archive");
+      const at = argText.indexOf(flagWord) + 1;
+      const archive = /f/.test(flagWord) ? argText[at] : undefined;
+      if (!archive || archive === "-") return done(pathsOut.length ? "look-out" : "look", "read files into an archive on standard output");
+      return done(existsSync(realish(path.resolve(cwd, archive))) ? "destroy" : "change", `write the archive ${archive}`);
+    }
+    if (["rm", "rmdir", "unlink", "shred", "truncate", "dd", "wipefs"].includes(prog)) return done("destroy", `delete or overwrite ${mine.filter((t) => t.access === "write").map((t) => t.text).join(", ") || "files"}`);
+    return classifyWrite(done, writes, scratchOnly, writesOut);
+  }
+
+  out.hosts = hostsOf(step);
+  return out;
+}
+
+/** A writing step's effect: destroy onto an existing path, scratch under temp, change-out outside, else change. */
+function classifyWrite(done: (e: Effect, why: string, x?: Partial<EffectFacts>) => EffectFacts, writes: TouchedPath[], scratchOnly: boolean, writesOut: string[]): EffectFacts {
+  const names = writes.map((t) => t.text).join(", ");
+  if (writes.some((t) => existsSync(realish(t.abs)))) return done("destroy", `change ${names}, which already exists`);
+  if (scratchOnly) return done("scratch", `write ${names} under the temp folder`);
+  if (writesOut.length) return done("change-out", `change ${writesOut.map(show).join(", ")} outside this folder`);
+  return done("change", `change ${names || "files in this folder"}`);
+}
+
+/**
+ * The fixed floor: what no checker, judge or saved answer may clear. Environment values and commands
+ * built at run time always ask a person; so does moving local data (a file, an env value, a
+ * substitution) to the network. A plain send that feeds on nothing local (git push) still asks, but
+ * an approval or a checker may answer it.
+ */
+export function personOnly(f: EffectFacts): boolean {
+  return f.effect === "env-secret" || f.effect === "opaque" || ((f.effect === "send" || f.effect === "fetch") && f.localInput);
+}
+
+/** Does this tool's name say it creates or sends something (an MCP create/send/delete/write tool)? */
+export function sendsOffMachine(toolName: string): boolean {
+  const name = toolName.replace(/^mcp__/, "");
+  return /send|publish|push|post|upload|mail|message|comment|create|write|update|delete|remove|patch|put|notify|invite|share|tweet|reply|note/i.test(name);
+}

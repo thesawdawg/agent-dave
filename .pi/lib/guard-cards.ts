@@ -99,6 +99,8 @@ export interface TestView {
   verdict: Mode | "run";
   why: string;
   source: string;
+  /** The effect class the call landed in, and the facts behind it (guard-effects.ts). */
+  effect?: { name: string; facts: string[] };
   steps?: { mode: Mode; text: string; verdict: string }[];
   lastLook?: string;
   off: boolean;
@@ -107,6 +109,7 @@ export interface TestView {
 /** `/guard test <command>`: what would happen to one call, and which rule decided. */
 export function testCard(v: TestView): BlockedCard {
   const sections: CardSection[] = [{ heading: "Decision", rows: [{ ...modeBadge(v.verdict), text: v.why, sub: `decided by ${v.source}` }] }];
+  if (v.effect) sections.push({ heading: "Its effect", rows: [{ badge: v.effect.name.toUpperCase().slice(0, 10), tone: "info", text: v.effect.name, sub: v.effect.facts.join(" · ") }] });
   if (v.steps?.length) sections.push({ heading: "Step by step (the strictest step decides)", rows: v.steps.map((s) => ({ ...modeBadge(s.mode), text: s.text, sub: s.verdict })) });
   if (v.lastLook && v.verdict !== "never") sections.push({ heading: "Then the last look", rows: [{ badge: "RUN", tone: "warn", text: `it could ${v.lastLook}`, sub: "it runs only if you type RUN" }] });
   return {

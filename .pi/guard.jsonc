@@ -45,14 +45,6 @@
   // Any of command/file/tool can be a list: "command": ["rm", "rmdir"]
   // End every rule with a comma, even the last one.
   "rules": [
-    // Saved from a guard prompt on 2026-11-14
-    { "command": "git diff", "mode": "allow", "why": "run git diff (allowed by you)" },
-    // Saved from a guard prompt on 2026-11-14
-    { "command": "git log", "mode": "allow", "why": "run git log (allowed by you)" },
-    // Saved from a guard prompt on 2026-11-14
-    { "command": "git status", "mode": "allow", "why": "run git status (allowed by you)" },
-    // Saved from a guard prompt on 2026-11-14
-    { "command": "grep -n \"/dave\" /home/sawyer/.pi/agent/skills/dave/SKILL.md", "exact": true, "mode": "allow", "why": "run \"grep -n \"/dave\" /home/sawyer/.pi/agent/skills/d…\" (allowed by you)" },
     { "tool": ["dave_implement", "dave_publish_update"], "mode": "ask", "why": "create an isolated writer or publish a reviewed update PR" },
     { "tool": "dave_review", "mode": "ask", "why": "run a read-only reviewer using the configured model provider" },
     { "tool": "dave_task", "mode": "allow", "why": "maintain local task records" },
