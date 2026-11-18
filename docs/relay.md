@@ -151,6 +151,22 @@ HTTPS on the public route; direct HTTP on the LAN still depends on LAN access co
 
 #### Keep the same Element X account online during a WAN outage
 
+Choose **Managed LAN HTTPS** in the Docker wizard to run Traefik alongside
+Conduit. Reserve the relay host's LAN IPv4 on the router and make TCP 443
+available on that IP. Supply the hostname, LAN IPv4 and an absolute path to
+a mode-0600 file containing a Cloudflare API token scoped to the hostname’s
+zone with Zone Read and DNS Edit. Store the file outside the relay build
+directory and shared project folders. The wizard mounts it as a Compose
+secret in the proxy. DNS-01 issuance requires internet during setup and renewal.
+The issued certificate and account key persist in the Compose `lan-acme` volume.
+
+Add a local DNS A record on the router pointing the hostname to the relay IP.
+If the router cannot serve local records, configure a LAN DNS resolver for
+Wi-Fi clients. The wizard checks trusted HTTPS directly on the LAN IP and then
+checks discovery through ordinary DNS. Allow time for first issuance. To
+connect an existing tunnel later, route the same hostname to the relay host’s
+HTTP port 6167. The managed proxy operates independently of the tunnel.
+
 Use one HTTPS account-provider hostname for both routes. Configure your local
 DNS resolver to answer for that hostname with the LAN address of an HTTPS
 reverse proxy. The phone must use that resolver on Wi-Fi. The proxy needs a

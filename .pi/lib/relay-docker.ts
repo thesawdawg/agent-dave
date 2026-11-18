@@ -39,6 +39,7 @@ export interface StackOptions {
   serverName: string;
   exposure: Exposure;
   clientUrl?: string;
+  lanProxy?: { address: string; tokenFile: string };
   /** Named tunnels only — token from the Cloudflare dashboard. */
   tunnelToken?: string;
   /** Container uid/gid = host user so files it writes stay owned by you. */
@@ -145,7 +146,33 @@ ${o.clientUrl ? "      CONDUIT_WELL_KNOWN_CLIENT: ${CONDUIT_WELL_KNOWN_CLIENT}\n
       options:
         max-size: 10m
         max-file: "3"
-${tunnel}`;
+${tunnel}${o.lanProxy ? `
+  lan-proxy:
+    image: traefik:v3.7.19
+    restart: unless-stopped
+    depends_on:
+      - conduit
+    command:
+      - --entrypoints.lan.address=:8443
+      - --providers.file.filename=/etc/traefik/lan-route.yml
+      - --certificatesresolvers.lan.acme.storage=/acme/acme.json
+      - --certificatesresolvers.lan.acme.dnschallenge.provider=cloudflare
+    environment:
+      CF_DNS_API_TOKEN_FILE: /run/secrets/cloudflare-dns
+    ports:
+      - "${o.lanProxy.address}:443:8443"
+    secrets:
+      - cloudflare-dns
+    volumes:
+      - ./lan-route.yml:/etc/traefik/lan-route.yml:ro
+      - lan-acme:/acme
+
+secrets:
+  cloudflare-dns:
+    file: ${JSON.stringify(o.lanProxy.tokenFile)}
+volumes:
+  lan-acme:
+` : ""}`;
 }
 
 /** Dockerfile — single stage; npm≥11's install-scripts gate needs the allow flag for E2EE. */
@@ -185,6 +212,7 @@ export function renderEnvFile(o: StackOptions): string {
     `CONDUIT_REGISTRATION_TOKEN=${o.registrationToken}`,
     `TZ=${o.timezone}`,
   ];
+  if (o.lanProxy) lines.push(`LAN_PROXY_IP=${o.lanProxy.address}`, `LAN_PROXY_TOKEN_FILE=${o.lanProxy.tokenFile}`);
   if (o.clientUrl) lines.push(`CONDUIT_WELL_KNOWN_CLIENT=${o.clientUrl}`);
   if (o.exposure === "named") lines.push(`TUNNEL_TOKEN=${o.tunnelToken ?? ""}`);
   return `${lines.join("\n")}\n`;
@@ -226,6 +254,23 @@ export function writeRelayStack(env: NodeJS.ProcessEnv, o: StackOptions): Writte
   };
   const compose = composeFile(env);
   const dotenv = envFile(env);
+  if (o.lanProxy && o.clientUrl) {
+    const host = new URL(o.clientUrl).hostname;
+    write(path.join(dir, "lan-route.yml"), `http:
+  routers:
+    matrix:
+      rule: "Host(\`${host}\`)"
+      entryPoints: [lan]
+      service: conduit
+      tls:
+        certResolver: lan
+  services:
+    conduit:
+      loadBalancer:
+        servers:
+          - url: "${CONDUIT_INTERNAL_URL}"
+`, 0o644);
+  }
   write(compose, renderCompose(o), 0o644);
   write(path.join(dir, "Dockerfile"), renderDockerfile(), 0o644);
   write(dotenv, renderEnvFile(o), 0o600);

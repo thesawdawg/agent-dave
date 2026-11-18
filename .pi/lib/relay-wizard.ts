@@ -7,8 +7,9 @@
  * same file, same field names, same defaults — through selects and inputs so it
  * works in the TUI and over the bridge. Secrets never echo back; files land 0600.
  */
+import { isIPv4 } from "node:net";
 import { randomInt } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
 import type { Exec } from "./relay-command.ts";
@@ -27,6 +28,7 @@ import {
   waitForHomeserver,
   writeRelayStack,
   type Exposure,
+  type StackOptions,
 } from "./relay-docker.ts";
 
 /** The slice of ctx.ui the wizard needs — injected so the flow is testable. */
@@ -303,6 +305,7 @@ export async function relayWizard(deps: WizardDeps): Promise<{ text: string; war
   // ---- 7. confirm + write -------------------------------------------------------
   const summary = [
     `Homeserver   ${homeserver}`,
+    ...(lanProxy ? [`LAN proxy     ${lanProxy.address}:443 (Traefik obtains and renews a certificate using Cloudflare DNS)`] : []),
     ...(clientUrl ? [`Account provider  ${clientUrl}`] : []),
     `Bot account  ${botUserId || "(token accepted — whoami pending)"}`,
     `Trusted user ${adminRaw} (only this account can drive DAVE)`,
@@ -409,11 +412,13 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     "LAN + Cloudflare quick tunnel — no account needed; a random trycloudflare.com URL that changes on every restart",
     "LAN + Cloudflare named tunnel — the stack runs cloudflared; a stable https:// hostname via your tunnel token",
     "LAN + your existing Cloudflare tunnel — cloudflared already runs on this network; no new container, just the hostname",
+    "Managed LAN HTTPS — router DNS + local proxy, optionally add your existing tunnel later",
   ];
   const expPick = await ui.select("Who should reach the homeserver? (LAN is always on — this adds WAN access)", expOptions);
   if (expPick === undefined) return CANCELLED;
+  const managedHttps = expPick === expOptions[4];
   const exposure: Exposure =
-    expPick === expOptions[1] ? "quick" : expPick === expOptions[2] ? "named" : expPick === expOptions[3] ? "existing" : "lan";
+    expPick === expOptions[1] ? "quick" : expPick === expOptions[2] ? "named" : (managedHttps || expPick === expOptions[3]) ? "existing" : "lan";
 
   let tunnelToken: string | undefined;
   let publicHostname = "";
@@ -425,7 +430,7 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     publicHostname = ((await ui.input("Public hostname routed to the tunnel (point it at http://conduit:6167 in the dashboard):", hostnameHint)) ?? "").trim();
     if (!publicHostname) return CANCELLED;
   } else if (exposure === "existing") {
-    publicHostname = ((await ui.input("Public hostname on your tunnel — add an ingress rule for it → http://<this-box>:6167 (or http://localhost:6167 if cloudflared runs here):", hostnameHint)) ?? "").trim();
+    publicHostname = ((await ui.input(managedHttps ? "HTTPS hostname for Element X on Wi-Fi and through your future tunnel (e.g. matrix.example.com):" : "Public hostname on your tunnel — add an ingress rule for it → http://<this-box>:6167 (or http://localhost:6167 if cloudflared runs here):", hostnameHint)) ?? "").trim();
     if (!publicHostname) return CANCELLED;
   }
 
@@ -433,6 +438,19 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     return { text: "Enter a hostname such as matrix.example.com, without a scheme, port or path.", warning: true };
   }
   const lanIp = (await probe(exec, "hostname", ["-I"]))?.split(/\s+/)[0];
+  let lanProxy: StackOptions["lanProxy"];
+  if (managedHttps) {
+    const address = (await ui.input("Relay host LAN IPv4 for HTTPS (e.g. 192.168.1.10). Point the router DNS record here:", envVals.LAN_PROXY_IP ?? lanIp))?.trim();
+    if (!address) return CANCELLED;
+    if (!isIPv4(address) || address.startsWith("127.") || address === "0.0.0.0") return { text: "Enter the relay host’s LAN IPv4 address.", warning: true };
+    const tokenFile = (await ui.input("Absolute path to a private Cloudflare DNS API token file (Zone DNS Edit and Zone Read on this zone only). Enter the path, never the token:", envVals.LAN_PROXY_TOKEN_FILE ?? path.join(homedir(), ".config", "dave", "cloudflare-dns-token")))?.trim();
+    if (!tokenFile) return CANCELLED;
+    const info = /^\/[a-zA-Z0-9_./-]+$/.test(tokenFile) ? statSync(tokenFile, { throwIfNoEntry: false }) : undefined;
+    if (!info?.isFile() || !info.size || (info.mode & 0o077) !== 0) {
+      return { text: "Use an existing nonempty private token file (chmod 600) with an absolute path containing letters, digits, dots, slashes, underscores or dashes.", warning: true };
+    }
+    lanProxy = { address, tokenFile };
+  }
   let clientUrl = publicHostname ? `https://${publicHostname}` : undefined;
   if (exposure === "lan") {
     const suggested = envVals.CONDUIT_WELL_KNOWN_CLIENT || (lanIp ? `http://${lanIp}:6167` : "");
@@ -526,6 +544,7 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     `Stack        ${dir} (docker-compose.yml + Dockerfile + .env@0600)`,
     `Server name  ${serverName}`,
     `Exposure     ${exposure === "lan" ? "LAN only" : exposure === "quick" ? "LAN + quick tunnel (URL changes on restart)" : exposure === "named" ? `LAN + named tunnel (https://${publicHostname})` : `LAN + existing tunnel (https://${publicHostname})`}`,
+    ...(lanProxy ? [`LAN proxy     ${lanProxy.address}:443 (Traefik obtains and renews a certificate using Cloudflare DNS)`] : []),
     ...(clientUrl ? [`Account provider  ${clientUrl}`] : []),
     `Bot account  ${registerBot ? `@${botUsername}:${serverName} (registered fresh)` : "saved token kept"}`,
     `Trusted user ${adminMxid}${adminUser ? " (account will be created)" : ""}`,
@@ -538,9 +557,14 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   const registrationToken = envVals.CONDUIT_REGISTRATION_TOKEN || newRegistrationToken();
   const piProbe = await probe(exec, "pi", ["--version"]);
   const piVersion = piProbe && /^\d+\.\d+\.\d+/.test(piProbe.replace(/^v/, "")) ? piProbe.replace(/^v/, "") : "latest";
+  if (envVals.LAN_PROXY_IP && !lanProxy) {
+    const stop = await exec("docker", composeArgs(compose, "stop", "lan-proxy"), { timeout: TIMEOUT });
+    if (stop.code !== 0) return { text: "Could not stop the previous LAN proxy. Check docker compose ps before changing exposure.", warning: true };
+  }
   const written = writeRelayStack(env, {
     serverName,
     clientUrl,
+    lanProxy,
     exposure,
     tunnelToken,
     uid: process.getuid?.() ?? 1000,
@@ -616,6 +640,11 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   const startedAt = new Date().toISOString();
   const up = await exec("docker", composeArgs(compose, "up", "-d", "--force-recreate", "--no-deps", COURIER), { timeout: 600_000 });
   if (up.code !== 0) return fail("docker compose up", up);
+  if (lanProxy) {
+    const proxy = await exec("docker", composeArgs(compose, "up", "-d", "--force-recreate", "--no-deps", "lan-proxy"), { timeout: 180_000 });
+    if (proxy.code !== 0) return fail("Start LAN HTTPS proxy", proxy);
+    lines.push(`On your router, add a local DNS A record: ${publicHostname} → ${lanProxy.address}. Check certificate issuance with docker compose -f ${compose} logs lan-proxy.`);
+  }
   if (exposure === "quick" || exposure === "named") {
     const tunnel = await exec("docker", composeArgs(compose, "up", "-d", "cloudflared"), { timeout: 180_000 });
     if (tunnel.code !== 0) return fail("Start cloudflared", tunnel);
@@ -653,6 +682,19 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     }
     clientUrls.push(quickUrl ? `WAN: ${quickUrl} (changes on restart)` : "WAN: quick tunnel starting — the URL is in `docker compose -f <file> logs cloudflared`");
   }
+  let localTlsReady = true;
+  if (lanProxy) {
+    const local = await exec("curl", ["--noproxy", "*", "--silent", "--fail", "--max-time", "5",
+      "--resolve", `${publicHostname}:443:${lanProxy.address}`, `${clientUrl}/_matrix/client/versions`], { timeout: TIMEOUT });
+    try {
+      const versions: unknown = JSON.parse(local.stdout)?.versions;
+      localTlsReady = local.code === 0 && Array.isArray(versions) && versions.length > 0;
+    } catch {
+      localTlsReady = false;
+    }
+    lines.push(localTlsReady ? "Trusted HTTPS verified directly against the LAN proxy."
+      : "LAN HTTPS verification pending. Allow time for certificate issuance, then check the proxy logs and retry from Wi-Fi.");
+  }
   let providerReady = false;
   if (clientUrl) {
     try {
@@ -676,5 +718,5 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     `Sign in as ${adminMxid} and DM the bot (${botUserId || `@${botUsername}:${serverName}`}).`,
     `Manage it from here with /dave relay status|logs|restart, or on the host: docker compose -f ${compose} ps|logs|down`,
   );
-  return { text: lines.join("\n"), ...(ready && (!clientUrl || providerReady) ? {} : { warning: true }) };
+  return { text: lines.join("\n"), ...(ready && localTlsReady && (!clientUrl || providerReady) ? {} : { warning: true }) };
 }

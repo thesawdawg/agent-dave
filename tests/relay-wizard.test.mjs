@@ -89,6 +89,7 @@ test('relay wizard docker path: writes the stack, registers accounts, deploys', 
       [['pi', '--version'], ok('1.5.2')],
       [['docker', 'compose', '-f', path.join(env.DAVE_RELAY_DIR, 'docker-compose.yml'), 'logs', '--tail', '40', '--since'], ok('✅ Matrix connected as @dave-bot:dave.test')],
       [['hostname', '-I'], ok('192.168.1.10 10.0.0.2')],
+      [['curl', '--noproxy'], ok(JSON.stringify({versions: ['v1.12']}))],
     ]);
     const fetch = fakeFetch();
     const result = await relayWizard({ui, exec: exec.fn, fetchImpl: fetch.fn, env});
@@ -132,10 +133,12 @@ test('relay wizard docker path: writes the stack, registers accounts, deploys', 
     assert.match(result.text, /Bridge connected/);
     assert.match(result.text, /192\.168\.1\.10:6167/);
 
-    // Switch the existing LAN stack to a tunnel, retaining both identities.
+    // Add local TLS before the public tunnel route exists.
+    const tokenFile = path.join(root, 'dns-token');
+    writeFileSync(tokenFile, 'fixture-only', {mode: 0o600});
     const rerun = fakeUi({
-      selects: [1, 'existing Cloudflare tunnel', 'Keep the saved bot', 'Keep existing account', 'On', 'Single project'],
-      inputs: ['matrix.example.com', '/tmp/workdir'],
+      selects: [1, 'Managed LAN HTTPS', 'Keep the saved bot', 'Keep existing account', 'On', 'Single project'],
+      inputs: ['matrix.example.com', '192.168.1.10', tokenFile, '/tmp/workdir'],
       confirms: [true],
     });
     const before = fetch.calls.length;
@@ -143,6 +146,12 @@ test('relay wizard docker path: writes the stack, registers accounts, deploys', 
     assert.equal(migrated.warning, undefined, migrated.text);
     assert.match(migrated.text, /Provider discovery and Matrix API verified/);
     assert.equal(fetch.calls.slice(before).some(([, url]) => url.endsWith('/register')), false);
+    const proxyCompose = readFileSync(path.join(dir, 'docker-compose.yml'), 'utf8');
+    assert.match(proxyCompose, /lan-proxy:/);
+    assert.match(proxyCompose, /192.168.1.10:443:8443/);
+    assert.doesNotMatch(proxyCompose, /cloudflared|fixture-only|docker.sock/);
+    assert.ok(exec.calls.some(c => c.slice(-5).join(' ') === 'up -d --force-recreate --no-deps lan-proxy'));
+    assert.match(readFileSync(path.join(dir, 'lan-route.yml'), 'utf8'), /Host\(`matrix\.example\.com`\)/);
     const migratedEnv = readFileSync(path.join(dir, '.env'), 'utf8');
     assert.ok(migratedEnv.includes('CONDUIT_WELL_KNOWN_CLIENT=https://matrix.example.com'));
     assert.ok(migratedEnv.includes('CONDUIT_SERVER_NAME=dave.test'));
