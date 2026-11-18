@@ -80,6 +80,8 @@ export default function dave(pi: ExtensionAPI): void {
   pi.on('session_tree', (_event, ctx) => restore(ctx, false));
   /** The board note the model was last given in this session's history; undefined when it has not been given one (new, resumed or navigated session). */
   let told: string | undefined;
+  /** Skill names the model is told about, refreshed each prompt, for `skills hide` completion. */
+  let skillNames: string[] = [];
   // The system prompt stays the same from prompt to prompt, so the server's cache holds. The board travels as a message in the
   // conversation instead, and only when it changed since the model last saw it: a change then costs a few hundred new tokens,
   // not a re-read of the whole conversation (roadmap #25b).
@@ -88,6 +90,7 @@ export default function dave(pi: ExtensionAPI): void {
     // DAVE's own skills win over a same-named copy elsewhere, then the skills you chose to hide are left out of the list the model
     // reads. The list is the same every prompt, so the cache holds.
     const skills = (event.systemPromptOptions as {skills?: SkillEntry[]} | undefined)?.skills;
+    skillNames = (skills ?? []).map(s => s.name);
     preferBundled(skills, bundledSkillDirs(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')));
     hideFrom(skills, readHidden());
     const note = boardNote(board.state, savedAt);
@@ -158,8 +161,67 @@ export default function dave(pi: ExtensionAPI): void {
     const seen = made.world.calls ? `${made.world.calls} guard decisions in ${sessions} session${sessions === 1 ? '' : 's'}` : 'no guard decisions logged yet, so the world is empty until DAVE has done some work';
     ctx.ui.notify(`world · ${seen}.\n${opened ? 'Sent to your browser. If nothing appeared, open this file: ' : 'Open this file in a browser: '}${where}`, 'info');
   };
+  /** The /dave subcommands, for tab completion and one-line help. */
+  const DAVE_SUBS: readonly {name: string; help: string}[] = [
+    {name: 'status', help: 'the task board, where things stand'},
+    {name: 'start', help: 'start a task · start <what>'},
+    {name: 'next', help: 'what is next'},
+    {name: 'queue', help: 'queue a follow-up · queue <what>'},
+    {name: 'plan', help: 'record the plan · plan <text>'},
+    {name: 'question', help: 'record an open question'},
+    {name: 'decision', help: 'record a decision'},
+    {name: 'evidence', help: 'record verification evidence'},
+    {name: 'check', help: 'run the verification checks'},
+    {name: 'done', help: 'finish the task · done force overrides the gates'},
+    {name: 'drop', help: 'abandon the task'},
+    {name: 'version', help: 'installed version and what is new'},
+    {name: 'upgrade', help: 'upgrade to the newest release'},
+    {name: 'world', help: 'an 8-bit page of sessions and guard decisions'},
+    {name: 'models', help: 'model connections · check | update | allow | revoke'},
+    {name: 'skills', help: 'skills the model is told about · hide | show NAME'},
+  ];
+
+  /** Tab completion for /dave: the subcommand first, then the fixed words each one takes.
+   *  `value` replaces the whole argument text, so each item carries the words typed so far. */
+  function daveCompletions(argumentPrefix: string): {value: string; label: string; description?: string}[] | null {
+    const open = argumentPrefix === '' || /\s$/.test(argumentPrefix);
+    const words = argumentPrefix.split(/\s+/).filter(Boolean);
+    const done = open ? words : words.slice(0, -1);
+    const typed = open ? '' : words[words.length - 1] ?? '';
+    const offer = (list: readonly {name: string; help: string}[]) => {
+      const items = list
+        .filter((w) => w.name.startsWith(typed))
+        .map((w) => ({value: `${done.join(' ')}${done.length ? ' ' : ''}${w.name}`, label: w.name, description: w.help}));
+      return items.length ? items : null;
+    };
+    if (!done.length) return offer(DAVE_SUBS);
+    if (done.length === 1) {
+      if (done[0] === 'done') return offer([{name: 'force', help: 'override the freshness and failing-check gates'}]);
+      if (done[0] === 'models') return offer([
+        {name: 'check', help: 'read and report only'},
+        {name: 'update', help: 'apply the plan (asks first, backs up)'},
+        {name: 'allow', help: 'let DAVE edit the model files'},
+        {name: 'revoke', help: 'stop DAVE editing them'},
+      ]);
+      if (done[0] === 'skills') return offer([
+        {name: 'list', help: 'listed and hidden skills'},
+        {name: 'hide', help: 'keep a skill out of the prompt'},
+        {name: 'show', help: 'list a hidden skill again'},
+      ]);
+      return null;
+    }
+    if (done.length === 2) {
+      const pair = `${done[0]} ${done[1]}`;
+      if (pair === 'models check' || pair === 'models update') return offer([{name: '--probe', help: 'ask each server what it has'}]);
+      if (pair === 'skills hide') return offer(skillNames.filter((n) => !readHidden().includes(n)).map((name) => ({name, help: 'listed to the model'})));
+      if (pair === 'skills show') return offer(readHidden().map((name) => ({name, help: 'hidden'})));
+    }
+    return null;
+  }
+
   pi.registerCommand('dave', {
     description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Skills the model is told about: skills | skills hide NAME | skills show NAME',
+    getArgumentCompletions: daveCompletions,
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
       try {
