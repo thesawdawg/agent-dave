@@ -60,8 +60,9 @@ relay runs:
   (pi + pi-courier@1.8.2, with the allow-scripts flag upstream's image misses on npm ≥ 11)
   and a 0600 `.env` into `~/.pi/agent/relay/`, then `docker compose up -d`. The stack is a
   **Conduit** homeserver (env-only config, federation off, token-gated registration) plus the
-  bridge container — which runs as *your* uid with your real `~/.pi` mounted in, so remote
-  sessions share the same model auth, sessions and settings as the terminal. The wizard
+  bridge container — which runs as *your* uid with `~/.pi/agent` mounted in (your pi install
+  and bin shims are shadowed out), so remote sessions share the same model auth, sessions
+  and settings as the terminal. The wizard
   registers the bot account itself through the token-gated client API (and can create your
   account too), writes the bridge config into the stack's `data/config/` volume, and waits
   for the bridge to report a Matrix connection. WAN access is optional: a Cloudflare

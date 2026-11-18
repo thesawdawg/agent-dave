@@ -124,7 +124,13 @@ services:
     entrypoint: ["pi-courier", "run"]
     volumes:
       - ./data/home:/home/node
-      - \${PI_AGENT_HOME}:/home/node/.pi
+      # Only agent state is shared — tmpfs shadows keep the host's pi install
+      # and its host-path bin shims (~170MB) out of the container.
+      - \${PI_AGENT_HOME}/agent:/home/node/.pi/agent
+      - type: tmpfs
+        target: /home/node/.pi/agent/install
+      - type: tmpfs
+        target: /home/node/.pi/agent/bin
       - ./data/config:/home/node/.config/pi-courier
       - ./data/lib:/home/node/.local/share/pi-courier
       - ./data/state:/home/node/.local/state/pi-courier
