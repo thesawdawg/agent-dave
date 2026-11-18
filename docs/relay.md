@@ -45,15 +45,40 @@ and `update` manage the service — or from inside DAVE: `/dave relay status`, `
 `/dave relay restart` (confirms first: restarting ends the channel you're talking on for a few
 seconds).
 
-**`/dave relay wizard` does the whole setup in place.** It installs the pinned pi-courier if
-missing (with the npm ≥ 11 allow-scripts flag so E2EE's native library lands), asks the same
-questions `pi-courier setup` does — homeserver (matrix.org or your URL), bot login or pasted
-token, your trusted Matrix ID, E2EE, workdir, single- vs multi-project — then writes the config
-atomically at 0600 and offers to `enable` (or `restart`, if already running) the service.
-Existing configs are merged: rerunning pre-fills everything and offers to keep the saved token
-when the homeserver is unchanged. It refuses to overwrite a config it can't parse. Run it on
-the server terminal if you can — it works over the bridge too, but warns first that a password
-or token you type becomes a chat message. `/dave relay setup` still lists the manual steps.
+**`/dave relay wizard` does the whole setup in place**, and its first question is how the
+relay runs:
+
+- **Existing homeserver** — matrix.org or a URL you enter; the bridge runs as a
+  `systemd --user` service. It installs the pinned pi-courier if missing (with the npm ≥ 11
+  allow-scripts flag so E2EE's native library lands), asks the same questions `pi-courier
+  setup` does — bot login or pasted token, your trusted Matrix ID, E2EE, workdir, single- vs
+  multi-project — then writes the config atomically at 0600 and offers to `enable` (or
+  `restart`, if already running) the service. Existing configs are merged: rerunning pre-fills
+  everything and offers to keep the saved token when the homeserver is unchanged. It refuses
+  to overwrite a config it can't parse.
+- **Self-hosted Docker stack** — renders `docker-compose.yml`, a pinned `Dockerfile`
+  (pi + pi-courier@1.8.2, with the allow-scripts flag upstream's image misses on npm ≥ 11)
+  and a 0600 `.env` into `~/.pi/agent/relay/`, then `docker compose up -d`. The stack is a
+  **Conduit** homeserver (env-only config, federation off, token-gated registration) plus the
+  bridge container — which runs as *your* uid with your real `~/.pi` mounted in, so remote
+  sessions share the same model auth, sessions and settings as the terminal. The wizard
+  registers the bot account itself through the token-gated client API (and can create your
+  account too), writes the bridge config into the stack's `data/config/` volume, and waits
+  for the bridge to report a Matrix connection. WAN access is optional: a Cloudflare
+  *quick tunnel* (no account, random `trycloudflare.com` URL that changes on restart) or a
+  *named tunnel* (paste the tunnel token; stable hostname). Re-running the wizard
+  reconfigures in place — generated secrets in `.env` are preserved.
+
+Run it on the server terminal if you can — it works over the bridge too, but warns first
+that a password or token you type becomes a chat message. `/dave relay setup` still lists
+the manual steps.
+
+With the Docker stack deployed, `/dave relay status|logs|restart|doctor` automatically talk
+to `docker compose` instead of a systemd unit; `doctor` checks docker, the compose plugin,
+container states, the config, and whether Conduit answers on :6167. Manual control:
+`docker compose -f ~/.pi/agent/relay/docker-compose.yml ps|logs|down`. The whole stack —
+config, database, crypto store — lives in `~/.pi/agent/relay/` and comes down with
+`docker compose down`.
 
 ## Using it
 

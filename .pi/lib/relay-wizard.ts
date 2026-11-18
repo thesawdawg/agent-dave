@@ -1,15 +1,33 @@
 /**
  * `/dave relay wizard`: writes the pi-courier config from inside DAVE and deploys the
- * bridge as a local `systemd --user` service. Mirrors what `pi-courier setup` asks
- * (homeserver, bot token, trusted user, E2EE, workdir, multi-project) — same file,
- * same field names, same defaults — but through selects and inputs so it works in
- * the TUI and over the bridge. Secrets never echo back; the config lands 0600.
+ * bridge either as a local `systemd --user` service against an existing homeserver
+ * (matrix.org or a URL you enter) or as the self-hosted Docker stack in
+ * ~/.pi/agent/relay — Conduit + pi-courier containers (+ optional Cloudflare
+ * tunnel) rendered by relay-docker.ts. Mirrors what `pi-courier setup` asks —
+ * same file, same field names, same defaults — through selects and inputs so it
+ * works in the TUI and over the bridge. Secrets never echo back; files land 0600.
  */
 import { randomInt } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
 import type { Exec } from "./relay-command.ts";
+import {
+  CONDUIT_INTERNAL_URL,
+  composeArgs,
+  composeFile,
+  dockerConfigFile,
+  envFile,
+  matrixRegister,
+  newPassword,
+  newRegistrationToken,
+  parseEnvFile,
+  relayDir,
+  stackExists,
+  waitForHomeserver,
+  writeRelayStack,
+  type Exposure,
+} from "./relay-docker.ts";
 
 /** The slice of ctx.ui the wizard needs — injected so the flow is testable. */
 export interface WizardUi {
@@ -105,10 +123,8 @@ async function matrixWhoami(fetchImpl: typeof fetch, homeserver: string, accessT
 }
 
 /** Write config atomically (temp + rename), 0700 dir / 0600 file — matches upstream. */
-function writeConfig(env: NodeJS.ProcessEnv, config: CourierConfig): string {
-  const dir = configDir(env);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const target = configPath(env);
+function writeConfig(target: string, config: CourierConfig): string {
+  mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
   const temp = `${target}.tmp-${process.pid}`;
   writeFileSync(temp, JSON.stringify(config, null, 2), { mode: 0o600 });
   renameSync(temp, target);
@@ -129,6 +145,23 @@ export async function relayWizard(deps: WizardDeps): Promise<{ text: string; war
   const fetchImpl = deps.fetchImpl ?? fetch;
   const env = deps.env ?? process.env;
 
+  if (deps.overBridge) {
+    const ok = await ui.confirm(
+      "Run the setup wizard through the bridge?",
+      "It works — the questions arrive as chat messages — but the bot's password or token you type becomes a chat message too. On the server terminal nothing you type leaves the box. Continue here anyway?",
+    );
+    if (!ok) return CANCELLED;
+  }
+
+  // ---- 0. deployment target --------------------------------------------------
+  const deployOptions = [
+    "Existing homeserver — matrix.org or a URL you enter; the bridge runs as a systemd service on this machine",
+    `Self-hosted Docker stack — Conduit homeserver + bridge containers in ${relayDir(env)}${stackExists(env) ? " (exists — reconfigures it)" : ""}, optional Cloudflare tunnel`,
+  ];
+  const deployPick = await ui.select("How should the relay run?", deployOptions);
+  if (deployPick === undefined) return CANCELLED;
+  if (deployPick === deployOptions[1]) return dockerFlow(deps);
+
   // Refuse to trample a config we can't read — better to stop than to write over it.
   const existing: CourierConfig = {};
   const target = configPath(env);
@@ -141,14 +174,6 @@ export async function relayWizard(deps: WizardDeps): Promise<{ text: string; war
         warning: true,
       };
     }
-  }
-
-  if (deps.overBridge) {
-    const ok = await ui.confirm(
-      "Run the setup wizard through the bridge?",
-      "It works — the questions arrive as chat messages — but the bot's password or token you type becomes a chat message too. On the server terminal nothing you type leaves the box. Continue here anyway?",
-    );
-    if (!ok) return CANCELLED;
   }
 
   // ---- 1. pi-courier installed? -------------------------------------------
@@ -300,7 +325,7 @@ export async function relayWizard(deps: WizardDeps): Promise<{ text: string; war
     autoConnect: existing.autoConnect ?? true,
     debug: existing.debug ?? true,
   };
-  writeConfig(env, merged);
+  writeConfig(target, merged);
 
   // ---- 8. deploy -------------------------------------------------------------
   const wasActive = (await probe(exec, "systemctl", ["--user", "is-active", COURIER])) === "active";
@@ -331,5 +356,260 @@ export async function relayWizard(deps: WizardDeps): Promise<{ text: string; war
     "To survive logout and reboots: sudo loginctl enable-linger $USER",
     `Bridge version: ${version}`,
   );
+  return { text: lines.join("\n") };
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+const tailOf = (s: string, lines = 6): string => s.split("\n").slice(-lines).join("\n");
+
+/**
+ * The self-hosted path: renders the compose stack (Conduit + pi-courier +
+ * optional cloudflared) into ~/.pi/agent/relay, brings Conduit up, registers
+ * the bot — and optionally the user's account — through the token-gated client
+ * API, writes the bridge config, then starts the full stack. Host-side Matrix
+ * API calls go to the published port (127.0.0.1:6167); the config the container
+ * reads points at the internal service name (http://conduit:6167).
+ */
+async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: boolean }> {
+  const { ui, exec } = deps;
+  const fetchImpl = deps.fetchImpl ?? fetch;
+  const env = deps.env ?? process.env;
+  const dir = relayDir(env);
+  const compose = composeFile(env);
+  const cfgPath = dockerConfigFile(env);
+  const localHs = "http://127.0.0.1:6167"; // Conduit's published port
+
+  // ---- prerequisites ---------------------------------------------------------
+  if (!(await probe(exec, "docker", ["--version"]))) {
+    return { text: "Docker isn't installed on this machine. Install it (docs.docker.com/engine/install), make sure your user is in the docker group, then re-run /dave relay wizard.", warning: true };
+  }
+  if (!(await probe(exec, "docker", ["compose", "version"]))) {
+    return { text: "Docker is installed but the compose plugin isn't — install docker-compose-plugin, then re-run.", warning: true };
+  }
+
+  // Existing stack config: reuse as defaults; refuse an unparseable one.
+  const existing: CourierConfig = {};
+  if (existsSync(cfgPath)) {
+    try {
+      Object.assign(existing, JSON.parse(readFileSync(cfgPath, "utf8")) as CourierConfig);
+    } catch {
+      return { text: `${cfgPath} exists but isn't valid JSON — the wizard won't overwrite it. Fix or remove it, then re-run.`, warning: true };
+    }
+  }
+  const envVals = parseEnvFile(envFile(env)); // keeps generated secrets stable across re-runs
+
+  // ---- exposure ---------------------------------------------------------------
+  const expOptions = [
+    "LAN only — devices on your network reach http://<this-box>:6167",
+    "LAN + Cloudflare quick tunnel — no account needed; a random trycloudflare.com URL that changes on every restart",
+    "LAN + Cloudflare named tunnel — a stable https:// hostname via a tunnel token from the Cloudflare dashboard",
+  ];
+  const expPick = await ui.select("Who should reach the homeserver? (LAN is always on — this adds WAN access)", expOptions);
+  if (expPick === undefined) return CANCELLED;
+  const exposure: Exposure = expPick === expOptions[1] ? "quick" : expPick === expOptions[2] ? "named" : "lan";
+
+  let tunnelToken: string | undefined;
+  let publicHostname = "";
+  if (exposure === "named") {
+    tunnelToken = ((await ui.input("Tunnel token — Cloudflare Zero Trust → Networks → Tunnels → yours → token:", envVals.TUNNEL_TOKEN ?? "")) ?? "").trim();
+    if (!tunnelToken) return CANCELLED;
+    publicHostname = ((await ui.input("Public hostname routed to the tunnel (point it at http://conduit:6167 in the dashboard):", envVals.CONDUIT_SERVER_NAME ?? "matrix.example.com")) ?? "").trim();
+    if (!publicHostname) return CANCELLED;
+  }
+
+  // ---- server name (baked into MXIDs and the Conduit db) ------------------------
+  const serverDefault = publicHostname || envVals.CONDUIT_SERVER_NAME || `${hostname().split(".")[0] || "dave"}.local`;
+  const serverName = ((await ui.input("Matrix server name — the domain in user IDs (@you:NAME), permanent once the database initializes:", serverDefault)) ?? "").trim();
+  if (!serverName) return CANCELLED;
+  if (!/^[a-z0-9][a-z0-9.\-]*$/i.test(serverName)) return { text: `"${serverName}" isn't a valid server name (letters, digits, dots, dashes).`, warning: true };
+  const nameChanged = Boolean(envVals.CONDUIT_SERVER_NAME) && envVals.CONDUIT_SERVER_NAME !== serverName;
+
+  // ---- bot account ----------------------------------------------------------------
+  const deviceId = existing.deviceId ?? newDeviceId();
+  const canKeep = Boolean(existing.matrix?.accessToken) && existing.matrix?.homeserverUrl === CONDUIT_INTERNAL_URL;
+  const tokenOptions = [...(canKeep ? ["Keep the saved bot token"] : []), "Register a fresh bot account on the homeserver"];
+  const tokenPick = await ui.select("The bot needs its own account on the new homeserver:", tokenOptions);
+  if (tokenPick === undefined) return CANCELLED;
+  const registerBot = tokenPick === tokenOptions[tokenOptions.length - 1];
+  let botUsername = "dave-bot";
+  if (registerBot) {
+    botUsername = ((await ui.input("Bot username:", "dave-bot")) ?? "").trim();
+    if (!botUsername) return CANCELLED;
+  }
+
+  // ---- your account ------------------------------------------------------------------
+  const adminOptions = [
+    "Create my Matrix account now — I'll log into my client with it",
+    "I'll register myself later — just mark my ID as trusted",
+  ];
+  const adminPick = await ui.select("Your account — the only one the bot obeys:", adminOptions);
+  if (adminPick === undefined) return CANCELLED;
+  let adminMxid = "";
+  let adminUser = "";
+  let adminPassword = "";
+  if (adminPick === adminOptions[0]) {
+    adminUser = ((await ui.input("Your username:", "sawyer")) ?? "").trim();
+    if (!adminUser) return CANCELLED;
+    adminPassword = (await ui.input(
+      `Your password${deps.overBridge ? " — WARNING: this becomes a chat message" : " (it shows on screen; shield it)"}:`,
+      "",
+    )) ?? "";
+    if (!adminPassword) return CANCELLED;
+    adminMxid = `@${adminUser}:${serverName}`;
+  } else {
+    const existingAdmin = existing.auth?.trustedUsers?.[0] ? nativeMxid(existing.auth.trustedUsers[0]) : "";
+    adminMxid = ((await ui.input("Your Matrix ID:", existingAdmin || `@you:${serverName}`)) ?? "").trim();
+    if (!adminMxid) return CANCELLED;
+    if (!adminMxid.startsWith("@")) return { text: `"${adminMxid}" isn't a Matrix ID (it starts with @) — nothing written.`, warning: true };
+  }
+
+  // ---- E2EE / workdir / mode -------------------------------------------------------------
+  const encPick = await ui.select(
+    "End-to-end encrypt the rooms? On your own server this guards against a later-compromised box reading history.",
+    [`On${existing.matrix?.encryption === false ? "" : " (recommended)"}`, "Off"],
+  );
+  if (encPick === undefined) return CANCELLED;
+  const encryption = encPick.startsWith("On");
+
+  const workdir = (
+    (await ui.input("Project folder the remote session works in (mounted into the container at the same path):", existing.workdir ?? path.join(homedir(), "Projects"))) ??
+    ""
+  ).trim();
+  if (!workdir) return CANCELLED;
+
+  const mpPick = await ui.select(
+    "One room that talks to one project, or a management room plus an isolated room per project?",
+    [
+      `Single project${existing.multiProject === true ? "" : " (recommended)"}`,
+      "Multi-project — a room per project, grouped in a Matrix space",
+    ],
+  );
+  if (mpPick === undefined) return CANCELLED;
+  const multiProject = mpPick.startsWith("Multi-project");
+
+  // ---- confirm + deploy ---------------------------------------------------------------------
+  const summary = [
+    `Stack        ${dir} (docker-compose.yml + Dockerfile + .env@0600)`,
+    `Server name  ${serverName}${nameChanged ? " — WARNING: differs from the existing database's name; Conduit will refuse to start unless data/conduit is wiped" : ""}`,
+    `Exposure     ${exposure === "lan" ? "LAN only" : exposure === "quick" ? "LAN + quick tunnel (URL changes on restart)" : `LAN + named tunnel (https://${publicHostname})`}`,
+    `Bot account  ${registerBot ? `@${botUsername}:${serverName} (registered fresh)` : "saved token kept"}`,
+    `Trusted user ${adminMxid}${adminUser ? " (account will be created)" : ""}`,
+    `E2EE         ${encryption ? "on" : "off"}`,
+    `Workdir      ${workdir}`,
+    `Mode         ${multiProject ? "multi-project + space" : "single project"}`,
+  ].join("\n");
+  if (!(await ui.confirm("Write the stack and deploy it?", `${summary}\n\nThe first docker build takes a few minutes.`))) return CANCELLED;
+
+  const registrationToken = envVals.CONDUIT_REGISTRATION_TOKEN || newRegistrationToken();
+  const piProbe = await probe(exec, "pi", ["--version"]);
+  const piVersion = piProbe && /^\d+\.\d+\.\d+/.test(piProbe.replace(/^v/, "")) ? piProbe.replace(/^v/, "") : "latest";
+  const written = writeRelayStack(env, {
+    serverName,
+    exposure,
+    tunnelToken,
+    uid: process.getuid?.() ?? 1000,
+    gid: process.getgid?.() ?? 1000,
+    piAgentHome: path.join(homedir(), ".pi"),
+    workdir,
+    piVersion,
+    registrationToken,
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+  });
+  const lines = [`Stack written to ${written.dir} — docker-compose.yml, Dockerfile, .env (0600).`];
+  const fail = (step: string, r: { code: number; stdout: string; stderr: string }) =>
+    ({ text: `${lines.join("\n")}\n${step} failed (exit ${r.code}):\n${tailOf(`${r.stdout}\n${r.stderr}`.trim(), 8)}\nFix and retry with: docker compose -f ${compose} up -d`, warning: true });
+
+  // Conduit first — the bot/admin accounts register against it before the bridge starts.
+  const upConduit = await exec("docker", composeArgs(compose, "up", "-d", "conduit"), { timeout: 180_000 });
+  if (upConduit.code !== 0) return fail("docker compose up conduit", upConduit);
+  if (!(await waitForHomeserver(fetchImpl, localHs, 45))) {
+    const logs = await exec("docker", composeArgs(compose, "logs", "--tail", "15", "conduit"), { timeout: TIMEOUT });
+    return {
+      text: `${lines.join("\n")}\nConduit didn't answer on ${localHs} within 45s. Recent logs:\n${tailOf(`${logs.stdout}\n${logs.stderr}`.trim(), 12)}`,
+      warning: true,
+    };
+  }
+
+  // Register the bot (its password is generated, used once, never stored — the config
+  // keeps the access token the registration returns).
+  let accessToken = existing.matrix?.accessToken;
+  let botUserId = "";
+  if (registerBot) {
+    try {
+      const reg = await matrixRegister(fetchImpl, localHs, botUsername, newPassword(), registrationToken, deviceId);
+      accessToken = reg.accessToken;
+      botUserId = reg.userId;
+    } catch (error) {
+      return { text: `${lines.join("\n")}\nBot registration failed: ${error instanceof Error ? error.message : String(error)}\n(If it says the user exists, re-run and keep the saved token, or register via your client.)`, warning: true };
+    }
+  } else {
+    botUserId = await matrixWhoami(fetchImpl, localHs, accessToken!).catch(() => "unknown (saved token didn't verify)");
+  }
+
+  // And your account, if you asked for one.
+  if (adminUser) {
+    try {
+      await matrixRegister(fetchImpl, localHs, adminUser, adminPassword, registrationToken);
+      lines.push(`Account ${adminMxid} created — log into your client with the password you just set.`);
+    } catch (error) {
+      lines.push(`Couldn't create ${adminMxid}: ${error instanceof Error ? error.message : String(error)} — register it in your client (the registration token is in ${written.env}).`);
+    }
+  }
+
+  // Bridge config → the volume the container reads. Homeserver URL is the internal
+  // compose DNS name; your client uses the LAN/tunnel URL instead.
+  const merged: CourierConfig = {
+    ...existing,
+    language: "en",
+    matrix: { homeserverUrl: CONDUIT_INTERNAL_URL, accessToken, encryption },
+    auth: { ...existing.auth, trustedUsers: [`matrix:${adminMxid}`], adminUserId: `matrix:${adminMxid}` },
+    workdir,
+    instanceName: existing.instanceName ?? hostname(),
+    multiProject,
+    ...(multiProject ? { space: { ...existing.space, enabled: true } } : {}),
+    deviceId,
+    autoConnect: existing.autoConnect ?? true,
+    debug: existing.debug ?? true,
+  };
+  writeConfig(cfgPath, merged);
+
+  const up = await exec("docker", composeArgs(compose, "up", "-d"), { timeout: 600_000 });
+  if (up.code !== 0) return fail("docker compose up", up);
+  lines.push(`Containers up (config ${cfgPath}, 0600).`);
+
+  // Watch the bridge log until it reports a Matrix connection.
+  let ready = false;
+  let logTail = "";
+  for (let i = 0; i < 12 && !ready; i++) {
+    const lg = await exec("docker", composeArgs(compose, "logs", "--tail", "40", COURIER), { timeout: TIMEOUT });
+    logTail = `${lg.stdout}\n${lg.stderr}`;
+    if (/matrix connected|transports connected|ready\.\s*waiting|waiting for messages/i.test(logTail)) ready = true;
+    else await sleep(4_000);
+  }
+  lines.push(
+    ready
+      ? `Bridge connected as ${botUserId || "the bot"}.`
+      : `Bridge didn't report a Matrix connection yet — check: docker compose -f ${compose} logs -f ${COURIER}\n${tailOf(logTail.trim(), 6)}`,
+  );
+
+  // Where your client points.
+  const lanIp = (await probe(exec, "hostname", ["-I"]))?.split(/\s+/)[0];
+  const clientUrls = [`LAN: http://${lanIp ?? "<this-box>"}:6167`];
+  if (exposure === "named") clientUrls.push(`WAN: https://${publicHostname}`);
+  if (exposure === "quick") {
+    let quickUrl = "";
+    for (let i = 0; i < 5 && !quickUrl; i++) {
+      const ql = await exec("docker", composeArgs(compose, "logs", "cloudflared"), { timeout: TIMEOUT });
+      quickUrl = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(`${ql.stdout}\n${ql.stderr}`)?.[0] ?? "";
+      if (!quickUrl) await sleep(3_000);
+    }
+    clientUrls.push(quickUrl ? `WAN: ${quickUrl} (changes on restart)` : "WAN: quick tunnel starting — the URL is in `docker compose -f <file> logs cloudflared`");
+  }
+  lines.push(
+    `Point your Matrix client at: ${clientUrls.join("  ·  ")}`,
+    `Sign in as ${adminMxid} and DM the bot (${botUserId || `@${botUsername}:${serverName}`}).`,
+    `Manage it from here with /dave relay status|logs|restart, or on the host: docker compose -f ${compose} ps|logs|down`,
+  );
+  if (nameChanged) lines.push(`Note: server name changed — if Conduit won't start, wipe ${dir}/data/conduit to reinitialize (all accounts are re-created).`);
   return { text: lines.join("\n") };
 }

@@ -7,6 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { composeArgs, composeFile, dockerConfigFile, stackExists } from "./relay-docker.ts";
 
 export interface Exec {
   (cmd: string, args: string[], opts?: { timeout?: number }): Promise<{ code: number; stdout: string; stderr: string }>;
@@ -67,10 +68,57 @@ async function doctor(exec: Exec): Promise<string> {
   return lines.join("\n");
 }
 
+/** Doctor for the self-hosted stack: docker, compose plugin, containers, config, Conduit up. */
+async function dockerDoctor(exec: Exec, compose: string): Promise<string> {
+  const lines: string[] = [];
+  const probe = async (name: string, cmd: string, args: string[], ok: (r: { code: number; stdout: string; stderr: string }) => string | undefined): Promise<void> => {
+    try {
+      const r = await exec(cmd, args, { timeout: TIMEOUT });
+      lines.push(missing(r) ? `✗ ${name}: not found` : (ok(r) ?? `✗ ${name}: ${tail(out(r), 2) || `exited ${r.code}`}`));
+    } catch (error) {
+      lines.push(`✗ ${name}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  await probe("docker", "docker", ["--version"], (r) => `✓ ${r.stdout.trim()}`);
+  await probe("compose", "docker", ["compose", "version"], (r) => `✓ ${r.stdout.trim()}`);
+  const cfg = dockerConfigFile();
+  if (existsSync(cfg)) {
+    try {
+      const parsed = JSON.parse(readFileSync(cfg, "utf8")) as { matrix?: { homeserverUrl?: string } };
+      lines.push(`✓ config ${cfg}${parsed.matrix?.homeserverUrl ? ` (${parsed.matrix.homeserverUrl})` : ""}`);
+    } catch {
+      lines.push(`✗ config ${cfg} exists but isn't valid JSON`);
+    }
+  } else {
+    lines.push(`✗ no config at ${cfg} — run /dave relay wizard`);
+  }
+  await probe("containers", "docker", composeArgs(compose, "ps", "--format", "{{.Name}} {{.Status}}"), (r) => {
+    const states = r.stdout.trim().split("\n").filter(Boolean);
+    if (!states.length) return `✗ no containers — docker compose -f ${compose} up -d`;
+    const down = states.filter((s) => !/up|running/i.test(s));
+    return down.length ? `✗ not running: ${down.join(", ")}` : `✓ ${states.join(" · ")}`;
+  });
+  await probe("conduit", "curl", ["-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5", "http://127.0.0.1:6167/_matrix/client/versions"], (r) =>
+    r.stdout.trim() === "200" ? "✓ conduit answering on :6167" : `✗ conduit on :6167 returned ${r.stdout.trim() || "nothing"}`);
+  return lines.join("\n");
+}
+
 export async function relayCommand(words: string[], exec: Exec): Promise<{ text: string; warning?: boolean }> {
   const [sub = "status"] = words;
+  const docker = stackExists();
+  const compose = composeFile();
+  const dockerExec = (args: string[], timeout = TIMEOUT) => exec("docker", args, { timeout });
   switch (sub) {
     case "status": {
+      if (docker) {
+        try {
+          const r = await dockerExec(composeArgs(compose, "ps"));
+          const configNote = existsSync(dockerConfigFile()) ? "" : `\nNo bridge config at ${dockerConfigFile()} yet — /dave relay wizard creates it.`;
+          return { text: `${out(r) || `docker compose ps exited ${r.code}`}${configNote}`, warning: r.code !== 0 };
+        } catch (error) {
+          return { text: `The Docker stack exists at ${compose} but docker isn't answering: ${error instanceof Error ? error.message : String(error)}`, warning: true };
+        }
+      }
       try {
         const r = await exec(COURIER, ["status"], { timeout: TIMEOUT });
         if (missing(r)) return { text: NOT_INSTALLED, warning: true };
@@ -81,6 +129,14 @@ export async function relayCommand(words: string[], exec: Exec): Promise<{ text:
       }
     }
     case "logs": {
+      if (docker) {
+        try {
+          const r = await dockerExec(composeArgs(compose, "logs", "--tail", "40"));
+          return { text: out(r) || "No logs.", warning: r.code !== 0 };
+        } catch (error) {
+          return { text: `Couldn't read logs: ${error instanceof Error ? error.message : String(error)}`, warning: true };
+        }
+      }
       try {
         const r = await exec(COURIER, ["logs"], { timeout: TIMEOUT });
         if (missing(r)) return { text: NOT_INSTALLED, warning: true };
@@ -91,6 +147,14 @@ export async function relayCommand(words: string[], exec: Exec): Promise<{ text:
     }
     case "restart": {
       // The caller confirms first: a restart ends the channel you're possibly talking on.
+      if (docker) {
+        try {
+          const r = await dockerExec(composeArgs(compose, "restart"), 60_000);
+          return { text: r.code === 0 ? "Stack restarted; the bridge takes a few seconds to come back." : `Restart exited ${r.code}: ${tail(out(r))}`, warning: r.code !== 0 };
+        } catch (error) {
+          return { text: `Couldn't restart: ${error instanceof Error ? error.message : String(error)}`, warning: true };
+        }
+      }
       try {
         const r = await exec(COURIER, ["restart"], { timeout: 30_000 });
         if (missing(r)) return { text: NOT_INSTALLED, warning: true };
@@ -100,7 +164,7 @@ export async function relayCommand(words: string[], exec: Exec): Promise<{ text:
       }
     }
     case "doctor":
-      return { text: await doctor(exec) };
+      return { text: docker ? await dockerDoctor(exec, compose) : await doctor(exec) };
     case "setup":
       return { text: SETUP_STEPS };
     default:

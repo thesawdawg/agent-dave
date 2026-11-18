@@ -212,11 +212,11 @@ export default function dave(pi: ExtensionAPI): void {
         {name: 'show', help: 'list a hidden skill again'},
       ]);
       if (done[0] === 'relay') return offer([
-        {name: 'wizard', help: 'configure and deploy the bridge in place'},
+        {name: 'wizard', help: 'configure the bridge — systemd or the self-hosted Docker stack'},
         {name: 'status', help: 'is the bridge up and configured'},
         {name: 'logs', help: 'recent bridge log lines'},
-        {name: 'restart', help: 'restart the service (asks first)'},
-        {name: 'doctor', help: 'check node, pi, pi-courier, config, service'},
+        {name: 'restart', help: 'restart the service/stack (asks first)'},
+        {name: 'doctor', help: 'check node, pi, pi-courier/docker, config, service'},
         {name: 'setup', help: 'the manual steps on the server'},
       ]);
       return null;
