@@ -415,6 +415,7 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   if (exposure === "named") {
     tunnelToken = ((await ui.input("Tunnel token — Cloudflare Zero Trust → Networks → Tunnels → yours → token:", envVals.TUNNEL_TOKEN ?? "")) ?? "").trim();
     if (!tunnelToken) return CANCELLED;
+    if (!tunnelToken.startsWith("eyJ")) return { text: `That doesn't look like a Cloudflare tunnel token (they're JWTs, starting with eyJ…). Check Zero Trust → Networks → Tunnels → your tunnel → token.`, warning: true };
     publicHostname = ((await ui.input("Public hostname routed to the tunnel (point it at http://conduit:6167 in the dashboard):", envVals.CONDUIT_SERVER_NAME ?? "matrix.example.com")) ?? "").trim();
     if (!publicHostname) return CANCELLED;
   } else if (exposure === "existing") {

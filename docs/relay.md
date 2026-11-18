@@ -77,6 +77,54 @@ Run it on the server terminal if you can — it works over the bridge too, but w
 that a password or token you type becomes a chat message. `/dave relay setup` still lists
 the manual steps.
 
+### What the wizard asks
+
+Every prompt in order, what it expects, and where the answer lands. Empty input or Esc
+cancels with nothing written; nothing is written until the final summary confirm.
+
+**Shared (both paths)**
+
+| Prompt | Expected input | Notes |
+|---|---|---|
+| Run through the bridge? | y/n | Only when invoked over Matrix — warns that typed secrets become chat messages |
+| How should the relay run? | pick one | systemd + existing homeserver, or the self-hosted Docker stack |
+
+**systemd + existing homeserver path**
+
+| Prompt | Expected input | Lands in |
+|---|---|---|
+| Install pi-courier? | y/n | Shown only if missing; runs `npm install -g pi-courier@1.8.2` |
+| Homeserver | pick `matrix.org`, or enter a URL | `matrix.homeserverUrl` |
+| Homeserver URL | `https://…` — must start `http://` or `https://` | same |
+| Bot credentials | pick: keep saved token (re-runs, same server) · username + password · paste token | `matrix.accessToken` |
+| ↳ username / password | `dave-bot` default; password is sent to `/login` once — never stored | exchanged for the token |
+| ↳ access token | `syt_…` — verified via `/whoami` before it's kept | same |
+| Your Matrix ID | `@you:domain` — must start with `@` | `auth.trustedUsers` + `auth.adminUserId` |
+| E2EE | On (recommended) / Off | `matrix.encryption` |
+| Workdir | absolute path, default `~/Projects` | `workdir` |
+| Mode | single project / multi-project + space | `multiProject`, `space.enabled` |
+| Write config? / Start service? | y/n | the only writes happen here |
+
+**Self-hosted Docker stack path**
+
+| Prompt | Expected input | Lands in |
+|---|---|---|
+| Exposure | pick: LAN · +quick tunnel · +named tunnel · +existing tunnel | compose services |
+| ↳ named: tunnel token | the `eyJ…` token from Zero Trust → Networks → Tunnels | `.env` `TUNNEL_TOKEN` (0600) |
+| ↳ named/existing: hostname | `matrix.example.com` — your domain; existing tunnels also need an ingress rule → `http://<box>:6167` | default server name |
+| Matrix server name | `name.tld` — letters, digits, dots, dashes. **Permanent** — it's the MXID domain and baked into Conduit's db | `.env` `CONDUIT_SERVER_NAME` |
+| Bot account | pick: keep saved token (re-runs) · register fresh | `matrix.accessToken` |
+| ↳ bot username | `dave-bot` default; the password is generated internally, used once, never stored or shown | token straight from `/register` |
+| Your account | pick: create it now / register later yourself | — |
+| ↳ username + password | you set both; the password lives only in Conduit | a login for your client |
+| ↳ or your Matrix ID | `@you:servername` | `auth.trustedUsers` |
+| E2EE / workdir / mode | same as above; workdir is bind-mounted at the *same* path in the container | config + compose volume |
+| Write the stack and deploy? | y/n | files + `docker compose up -d` |
+
+Secrets you type are never echoed into the result; everything sensitive lands at `0600`
+(`.env`, `pi-courier.json`). Re-running the wizard pre-fills from the existing files and
+offers to keep saved tokens rather than rotating them.
+
 With the Docker stack deployed, `/dave relay status|logs|restart|doctor` automatically talk
 to `docker compose` instead of a systemd unit; `doctor` checks docker, the compose plugin,
 container states, the config, and whether Conduit answers on :6167. Manual control:
