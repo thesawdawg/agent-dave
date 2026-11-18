@@ -388,6 +388,10 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     return { text: "Docker is installed but the compose plugin isn't — install docker-compose-plugin, then re-run.", warning: true };
   }
 
+  if ((await exec("docker", ["info", "--format", "{{.ServerVersion}}"], { timeout: TIMEOUT })).code !== 0) {
+    return { text: "Cannot reach the Docker daemon. Run docker info in this terminal and check the active context and Docker socket permissions.", warning: true };
+  }
+
   // Existing stack config: reuse as defaults; refuse an unparseable one.
   const existing: CourierConfig = {};
   if (existsSync(cfgPath)) {
@@ -413,14 +417,15 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
 
   let tunnelToken: string | undefined;
   let publicHostname = "";
+  const hostnameHint = envVals.CONDUIT_WELL_KNOWN_CLIENT?.match(/^https:\/\/([a-z0-9.-]+)$/i)?.[1] ?? "matrix.example.com";
   if (exposure === "named") {
     tunnelToken = ((await ui.input("Tunnel token — Cloudflare Zero Trust → Networks → Tunnels → yours → token:", envVals.TUNNEL_TOKEN ?? "")) ?? "").trim();
     if (!tunnelToken) return CANCELLED;
     if (!tunnelToken.startsWith("eyJ")) return { text: `That doesn't look like a Cloudflare tunnel token (they're JWTs, starting with eyJ…). Check Zero Trust → Networks → Tunnels → your tunnel → token.`, warning: true };
-    publicHostname = ((await ui.input("Public hostname routed to the tunnel (point it at http://conduit:6167 in the dashboard):", envVals.CONDUIT_SERVER_NAME ?? "matrix.example.com")) ?? "").trim();
+    publicHostname = ((await ui.input("Public hostname routed to the tunnel (point it at http://conduit:6167 in the dashboard):", hostnameHint)) ?? "").trim();
     if (!publicHostname) return CANCELLED;
   } else if (exposure === "existing") {
-    publicHostname = ((await ui.input("Public hostname on your tunnel — add an ingress rule for it → http://<this-box>:6167 (or http://localhost:6167 if cloudflared runs here):", envVals.CONDUIT_SERVER_NAME ?? "matrix.example.com")) ?? "").trim();
+    publicHostname = ((await ui.input("Public hostname on your tunnel — add an ingress rule for it → http://<this-box>:6167 (or http://localhost:6167 if cloudflared runs here):", hostnameHint)) ?? "").trim();
     if (!publicHostname) return CANCELLED;
   }
 
@@ -444,10 +449,10 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
 
   // ---- server name (baked into MXIDs and the Conduit db) ------------------------
   const serverDefault = envVals.CONDUIT_SERVER_NAME || publicHostname || `${hostname().split(".")[0] || "dave"}.local`;
-  const serverName = ((await ui.input("Matrix server name (e.g. dave.local, without scheme or port) — the domain in user IDs (@you:NAME), permanent once the database initializes:", serverDefault)) ?? "").trim();
+  const serverName = envVals.CONDUIT_SERVER_NAME || ((await ui.input("Matrix server name (e.g. dave.local, without scheme or port) — the domain in user IDs (@you:NAME), permanent once the database initializes:", serverDefault)) ?? "").trim();
   if (!serverName) return CANCELLED;
   if (!/^[a-z0-9][a-z0-9.\-]*$/i.test(serverName)) return { text: `"${serverName}" isn't a valid server name (letters, digits, dots, dashes).`, warning: true };
-  const nameChanged = Boolean(envVals.CONDUIT_SERVER_NAME) && envVals.CONDUIT_SERVER_NAME !== serverName;
+
 
   // ---- bot account ----------------------------------------------------------------
   const deviceId = existing.deviceId ?? newDeviceId();
@@ -463,9 +468,11 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   }
 
   // ---- your account ------------------------------------------------------------------
+  const savedAdmin = existing.auth?.adminUserId ? nativeMxid(existing.auth.adminUserId) : "";
   const adminOptions = [
     "Create my Matrix account now — I'll log into my client with it",
     "I'll register myself later — just mark my ID as trusted",
+    ...(savedAdmin ? [`Keep existing account ${savedAdmin}`] : []),
   ];
   const adminPick = await ui.select("Your account — the only one the bot obeys:", adminOptions);
   if (adminPick === undefined) return CANCELLED;
@@ -481,6 +488,8 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     )) ?? "";
     if (!adminPassword) return CANCELLED;
     adminMxid = `@${adminUser}:${serverName}`;
+  } else if (savedAdmin && adminPick === adminOptions[2]) {
+    adminMxid = savedAdmin;
   } else {
     const existingAdmin = existing.auth?.trustedUsers?.[0] ? nativeMxid(existing.auth.trustedUsers[0]) : "";
     adminMxid = ((await ui.input("Your Matrix ID:", existingAdmin || `@you:${serverName}`)) ?? "").trim();
@@ -515,7 +524,7 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   // ---- confirm + deploy ---------------------------------------------------------------------
   const summary = [
     `Stack        ${dir} (docker-compose.yml + Dockerfile + .env@0600)`,
-    `Server name  ${serverName}${nameChanged ? " — WARNING: differs from the existing database's name; Conduit will refuse to start unless data/conduit is wiped" : ""}`,
+    `Server name  ${serverName}`,
     `Exposure     ${exposure === "lan" ? "LAN only" : exposure === "quick" ? "LAN + quick tunnel (URL changes on restart)" : exposure === "named" ? `LAN + named tunnel (https://${publicHostname})` : `LAN + existing tunnel (https://${publicHostname})`}`,
     ...(clientUrl ? [`Account provider  ${clientUrl}`] : []),
     `Bot account  ${registerBot ? `@${botUsername}:${serverName} (registered fresh)` : "saved token kept"}`,
@@ -570,7 +579,11 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
       return { text: `${lines.join("\n")}\nBot registration failed: ${error instanceof Error ? error.message : String(error)}\n(If it says the user exists, re-run and keep the saved token, or register via your client.)`, warning: true };
     }
   } else {
-    botUserId = await matrixWhoami(fetchImpl, localHs, accessToken!).catch(() => "unknown (saved token didn't verify)");
+    try {
+      botUserId = await matrixWhoami(fetchImpl, localHs, accessToken!);
+    } catch {
+      return { text: "Conduit is running, but the saved bot token failed verification. Check the bot account before reconfiguring pi-courier.", warning: true };
+    }
   }
 
   // And your account, if you asked for one.
@@ -600,15 +613,20 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   };
   writeConfig(cfgPath, merged);
 
-  const up = await exec("docker", composeArgs(compose, "up", "-d"), { timeout: 600_000 });
+  const startedAt = new Date().toISOString();
+  const up = await exec("docker", composeArgs(compose, "up", "-d", "--force-recreate", "--no-deps", COURIER), { timeout: 600_000 });
   if (up.code !== 0) return fail("docker compose up", up);
+  if (exposure === "quick" || exposure === "named") {
+    const tunnel = await exec("docker", composeArgs(compose, "up", "-d", "cloudflared"), { timeout: 180_000 });
+    if (tunnel.code !== 0) return fail("Start cloudflared", tunnel);
+  }
   lines.push(`Containers up (config ${cfgPath}, 0600).`);
 
   // Watch the bridge log until it reports a Matrix connection.
   let ready = false;
   let logTail = "";
   for (let i = 0; i < 12 && !ready; i++) {
-    const lg = await exec("docker", composeArgs(compose, "logs", "--tail", "40", COURIER), { timeout: TIMEOUT });
+    const lg = await exec("docker", composeArgs(compose, "logs", "--tail", "40", "--since", startedAt, COURIER), { timeout: TIMEOUT });
     logTail = `${lg.stdout}\n${lg.stderr}`;
     if (/matrix connected|transports connected|ready\.\s*waiting|waiting for messages/i.test(logTail)) ready = true;
     else await sleep(4_000);
@@ -632,12 +650,28 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     }
     clientUrls.push(quickUrl ? `WAN: ${quickUrl} (changes on restart)` : "WAN: quick tunnel starting — the URL is in `docker compose -f <file> logs cloudflared`");
   }
+  let providerReady = false;
+  if (clientUrl) {
+    try {
+      const readJson = async (path: string): Promise<unknown> => {
+        const response = await fetchImpl(clientUrl + path, { signal: AbortSignal.timeout(5000), redirect: "error" });
+        if (!response.ok) throw new Error();
+        return response.json();
+      };
+      const discovery = await readJson("/.well-known/matrix/client") as { "m.homeserver"?: { base_url?: string } };
+      const api = await readJson("/_matrix/client/versions") as { versions?: string[] };
+      providerReady = discovery?.["m.homeserver"]?.base_url?.replace(/\/$/, "") === clientUrl && Array.isArray(api?.versions) && api.versions.length > 0;
+    } catch {
+      // A tunnel can be configured after deployment or inaccessible from the host.
+    }
+    lines.push(providerReady ? "Provider discovery and Matrix API verified from this host."
+      : "Provider check failed from this host. Check DNS, tunnel ingress, and whether the provider serves Matrix JSON at /.well-known/matrix/client and /_matrix/client/versions.");
+  }
   lines.push(
     ...(clientUrl ? [`Element X account provider: ${clientUrl}`, `On your phone, open ${clientUrl}/_matrix/client/versions and check for a JSON versions list.`] : []),
     `Matrix endpoints: ${clientUrls.join("  ·  ")}`,
     `Sign in as ${adminMxid} and DM the bot (${botUserId || `@${botUsername}:${serverName}`}).`,
     `Manage it from here with /dave relay status|logs|restart, or on the host: docker compose -f ${compose} ps|logs|down`,
   );
-  if (nameChanged) lines.push(`Note: server name changed — if Conduit won't start, wipe ${dir}/data/conduit to reinitialize (all accounts are re-created).`);
-  return { text: lines.join("\n") };
+  return { text: lines.join("\n"), ...(ready && (!clientUrl || providerReady) ? {} : { warning: true }) };
 }

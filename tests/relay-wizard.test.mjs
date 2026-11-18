@@ -53,6 +53,8 @@ function fakeFetch(registered = {}) {
   let sessions = 0;
   const fn = async (url, opts = {}) => {
     calls.push([opts.method ?? 'GET', url]);
+    if (url.endsWith('/_matrix/client/v3/account/whoami')) return Response.json({user_id: '@dave-bot:dave.test'});
+    if (url.endsWith('/.well-known/matrix/client')) return Response.json({'m.homeserver': {base_url: new URL(url).origin}});
     if (url.endsWith('/_matrix/client/versions')) return new Response('{"versions":["v1.1"]}', {status: 200});
     if (url.endsWith('/_matrix/client/v3/register')) {
       const body = JSON.parse(opts.body);
@@ -85,7 +87,7 @@ test('relay wizard docker path: writes the stack, registers accounts, deploys', 
       [['docker', '--version'], ok('Docker version 29.10.0')],
       [['docker', 'compose', 'version'], ok('Docker Compose version v5.8.0')],
       [['pi', '--version'], ok('1.5.2')],
-      [['docker', 'compose', '-f', path.join(env.DAVE_RELAY_DIR, 'docker-compose.yml'), 'logs', '--tail', '40', 'pi-courier'], ok('✅ Matrix connected as @dave-bot:dave.test')],
+      [['docker', 'compose', '-f', path.join(env.DAVE_RELAY_DIR, 'docker-compose.yml'), 'logs', '--tail', '40', '--since'], ok('✅ Matrix connected as @dave-bot:dave.test')],
       [['hostname', '-I'], ok('192.168.1.10 10.0.0.2')],
     ]);
     const fetch = fakeFetch();
@@ -125,10 +127,25 @@ test('relay wizard docker path: writes the stack, registers accounts, deploys', 
     const ups = exec.calls.map((c) => c.join(' ')).filter((c) => c.includes('up -d'));
     assert.deepEqual(ups, [
       `docker compose -f ${path.join(dir, 'docker-compose.yml')} up -d conduit`,
-      `docker compose -f ${path.join(dir, 'docker-compose.yml')} up -d`,
+      `docker compose -f ${path.join(dir, 'docker-compose.yml')} up -d --force-recreate --no-deps pi-courier`,
     ]);
     assert.match(result.text, /Bridge connected/);
     assert.match(result.text, /192\.168\.1\.10:6167/);
+
+    // Switch the existing LAN stack to a tunnel, retaining both identities.
+    const rerun = fakeUi({
+      selects: [1, 'existing Cloudflare tunnel', 'Keep the saved bot', 'Keep existing account', 'On', 'Single project'],
+      inputs: ['matrix.example.com', '/tmp/workdir'],
+      confirms: [true],
+    });
+    const before = fetch.calls.length;
+    const migrated = await relayWizard({ui: rerun, exec: exec.fn, fetchImpl: fetch.fn, env});
+    assert.equal(migrated.warning, undefined, migrated.text);
+    assert.match(migrated.text, /Provider discovery and Matrix API verified/);
+    assert.equal(fetch.calls.slice(before).some(([, url]) => url.endsWith('/register')), false);
+    const migratedEnv = readFileSync(path.join(dir, '.env'), 'utf8');
+    assert.ok(migratedEnv.includes('CONDUIT_WELL_KNOWN_CLIENT=https://matrix.example.com'));
+    assert.ok(migratedEnv.includes('CONDUIT_SERVER_NAME=dave.test'));
   } finally {
     rmSync(root, {recursive: true, force: true});
   }
@@ -146,7 +163,7 @@ test('relay wizard docker path: existing tunnel adds no cloudflared container', 
       [['docker', '--version'], ok('Docker version 29.10.0')],
       [['docker', 'compose', 'version'], ok('Docker Compose version v5.8.0')],
       [['pi', '--version'], ok('1.5.2')],
-      [['docker', 'compose', '-f', path.join(env.DAVE_RELAY_DIR, 'docker-compose.yml'), 'logs', '--tail', '40', 'pi-courier'], ok('✅ Matrix connected as @dave-bot:dave.test')],
+      [['docker', 'compose', '-f', path.join(env.DAVE_RELAY_DIR, 'docker-compose.yml'), 'logs', '--tail', '40', '--since'], ok('✅ Matrix connected as @dave-bot:dave.test')],
       [['hostname', '-I'], ok('192.168.1.10')],
     ]);
     const result = await relayWizard({ui, exec: exec.fn, fetchImpl: fakeFetch().fn, env});
@@ -178,6 +195,23 @@ test('relay wizard docker path: refuses an unparseable existing config', async (
     assert.equal(result.warning, true);
     assert.match(result.text, /isn't valid JSON/);
     assert.equal(exec.calls.filter((c) => c.includes('up')).length, 0, 'nothing was deployed');
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('Docker daemon access is checked before the wizard writes a stack', async () => {
+  const {root, env} = tmpEnv();
+  try {
+    const exec = fakeExec([
+      [['docker', '--version'], ok('Docker')],
+      [['docker', 'compose', 'version'], ok('Compose')],
+      [['docker', 'info'], {code: 1, stdout: '', stderr: 'permission denied'}],
+    ]);
+    const result = await relayWizard({ui: fakeUi({selects: [1]}), exec: exec.fn, env});
+    assert.equal(result.warning, true);
+    assert.match(result.text, /Docker daemon/);
+    assert.equal(existsSync(env.DAVE_RELAY_DIR), false);
   } finally {
     rmSync(root, {recursive: true, force: true});
   }

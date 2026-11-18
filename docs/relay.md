@@ -133,6 +133,22 @@ container states, the config, and whether Conduit answers on :6167. Manual contr
 config, database, crypto store — lives in `~/.pi/agent/relay/` and comes down with
 `docker compose down`.
 
+### Use a Cloudflare tunnel already running on the LAN
+
+Choose **LAN + your existing Cloudflare tunnel**. In the tunnel’s published
+application routes, set the public hostname (for example, `matrix.example.com`)
+and an HTTP service URL such as `http://192.168.1.10:6167`. Use the relay host’s
+LAN address when the connector runs on another machine. Enter only the public
+hostname in the wizard. Element X uses the full HTTPS URL. The courier container
+continues to reach Conduit over Docker networking.
+
+For an existing deployment, keep the saved bot token and existing user account.
+The wizard retains the original Matrix server name, checks the saved bot token,
+recreates the courier container to load its configuration, and tests discovery
+and the client API at the provider URL. Test from the phone too. A browser login
+page in place of Matrix JSON prevents native client discovery. The tunnel provides
+HTTPS on the public route; direct HTTP on the LAN still depends on LAN access controls.
+
 ### Element X cannot reach the account provider
 
 On the phone, connect to the relay’s Wi-Fi and open the provider URL with
