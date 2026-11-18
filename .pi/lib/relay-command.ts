@@ -15,7 +15,7 @@ export interface Exec {
 const COURIER = "pi-courier";
 const CONFIG_FILE = path.join(homedir(), ".config", "pi-courier", "pi-courier.json");
 const TIMEOUT = 15_000;
-const USAGE = "/dave relay [status] | logs | restart | doctor | setup";
+const USAGE = "/dave relay [status] | wizard | logs | restart | doctor | setup";
 
 const out = (r: { code: number; stdout: string; stderr: string }): string => `${r.stdout}\n${r.stderr}`.trim();
 const tail = (s: string, lines = 6): string => s.split("\n").slice(-lines).join("\n");
@@ -23,10 +23,11 @@ const tail = (s: string, lines = 6): string => s.split("\n").slice(-lines).join(
 /** Did the exec fail to find the command at all (ENOENT, shell "not found")? */
 const missing = (r: { code: number; stdout: string; stderr: string }) => r.code === 127 || /not found|ENOENT/i.test(out(r));
 
-const NOT_INSTALLED = `pi-courier isn't installed on this machine. Install and set it up on the server, not in chat: docs/relay.md — npm install -g pi-courier@1.8.2, then pi-courier setup.`;
+const NOT_INSTALLED = `pi-courier isn't installed on this machine. /dave relay wizard can install and configure it, or do it in a terminal: npm install -g pi-courier@1.8.2, then pi-courier setup (docs/relay.md).`;
 
 const SETUP_STEPS = [
-  "Setting up the bridge happens in a terminal on the server — the wizard is interactive:",
+  "The easy path is /dave relay wizard — it writes the config and enables the service.",
+  "To do it by hand in a terminal on the server (pi-courier's own wizard is interactive):",
   "  1. npm install -g pi-courier@1.8.2   (pin the reviewed version)",
   "  2. pi-courier setup                  (homeserver, bot login, E2EE on, trusted users)",
   "  3. pi-courier enable                 (systemd --user service)",

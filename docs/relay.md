@@ -43,7 +43,17 @@ Config lives at `~/.config/pi-courier/pi-courier.json`. `pi-courier logs`, `rest
 and `update` manage the service — or from inside DAVE: `/dave relay status`, `/dave relay logs`,
 `/dave relay doctor` (checks node, pi, pi-courier, config and the service) and
 `/dave relay restart` (confirms first: restarting ends the channel you're talking on for a few
-seconds). `/dave relay setup` lists the manual steps.
+seconds).
+
+**`/dave relay wizard` does the whole setup in place.** It installs the pinned pi-courier if
+missing (with the npm ≥ 11 allow-scripts flag so E2EE's native library lands), asks the same
+questions `pi-courier setup` does — homeserver (matrix.org or your URL), bot login or pasted
+token, your trusted Matrix ID, E2EE, workdir, single- vs multi-project — then writes the config
+atomically at 0600 and offers to `enable` (or `restart`, if already running) the service.
+Existing configs are merged: rerunning pre-fills everything and offers to keep the saved token
+when the homeserver is unchanged. It refuses to overwrite a config it can't parse. Run it on
+the server terminal if you can — it works over the bridge too, but warns first that a password
+or token you type becomes a chat message. `/dave relay setup` still lists the manual steps.
 
 ## Using it
 
