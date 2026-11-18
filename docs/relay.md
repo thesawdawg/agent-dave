@@ -66,8 +66,11 @@ relay runs:
   registers the bot account itself through the token-gated client API (and can create your
   account too), writes the bridge config into the stack's `data/config/` volume, and waits
   for the bridge to report a Matrix connection. WAN access is optional: a Cloudflare
-  *quick tunnel* (no account, random `trycloudflare.com` URL that changes on restart) or a
-  *named tunnel* (paste the tunnel token; stable hostname). Re-running the wizard
+  *quick tunnel* (no account, random `trycloudflare.com` URL that changes on restart), a
+  *named tunnel* run by the stack (paste the tunnel token; stable hostname, Cloudflare
+  provides the SSL), or **your existing tunnel** — if cloudflared already runs on your
+  network with a domain, no new container is added; just enter the hostname and route it
+  to `http://<this-box>:6167` in your tunnel's ingress rules. Re-running the wizard
   reconfigures in place — generated secrets in `.env` are preserved.
 
 Run it on the server terminal if you can — it works over the bridge too, but warns first

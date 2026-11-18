@@ -132,6 +132,35 @@ test('relay wizard docker path: writes the stack, registers accounts, deploys', 
   }
 });
 
+test('relay wizard docker path: existing tunnel adds no cloudflared container', async () => {
+  const {root, env} = tmpEnv();
+  try {
+    const ui = fakeUi({
+      selects: [1, 'existing Cloudflare tunnel', 'Register a fresh bot', "I'll register myself", 'Off', 'Single project'],
+      inputs: ['matrix.example.com', 'dave.test', 'dave-bot', '@sawyer:dave.test', '/tmp/workdir'],
+      confirms: [true],
+    });
+    const exec = fakeExec([
+      [['docker', '--version'], ok('Docker version 29.10.0')],
+      [['docker', 'compose', 'version'], ok('Docker Compose version v5.8.0')],
+      [['pi', '--version'], ok('1.5.2')],
+      [['docker', 'compose', '-f', path.join(env.DAVE_RELAY_DIR, 'docker-compose.yml'), 'logs', '--tail', '40', 'pi-courier'], ok('✅ Matrix connected as @dave-bot:dave.test')],
+      [['hostname', '-I'], ok('192.168.1.10')],
+    ]);
+    const result = await relayWizard({ui, exec: exec.fn, fetchImpl: fakeFetch().fn, env});
+    assert.equal(result.warning, undefined, result.text);
+    const dir = env.DAVE_RELAY_DIR;
+    const compose = readFileSync(path.join(dir, 'docker-compose.yml'), 'utf8');
+    assert.doesNotMatch(compose, /cloudflared/, 'existing tunnel = no container');
+    const dotenv = readFileSync(path.join(dir, '.env'), 'utf8');
+    assert.doesNotMatch(dotenv, /TUNNEL_TOKEN/, 'no token asked or stored');
+    assert.match(result.text, /https:\/\/matrix\.example\.com/);
+    assert.match(result.text, /ingress rule/);
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('relay wizard docker path: refuses an unparseable existing config', async () => {
   const {root, env} = tmpEnv();
   try {

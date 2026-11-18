@@ -402,11 +402,13 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   const expOptions = [
     "LAN only — devices on your network reach http://<this-box>:6167",
     "LAN + Cloudflare quick tunnel — no account needed; a random trycloudflare.com URL that changes on every restart",
-    "LAN + Cloudflare named tunnel — a stable https:// hostname via a tunnel token from the Cloudflare dashboard",
+    "LAN + Cloudflare named tunnel — the stack runs cloudflared; a stable https:// hostname via your tunnel token",
+    "LAN + your existing Cloudflare tunnel — cloudflared already runs on this network; no new container, just the hostname",
   ];
   const expPick = await ui.select("Who should reach the homeserver? (LAN is always on — this adds WAN access)", expOptions);
   if (expPick === undefined) return CANCELLED;
-  const exposure: Exposure = expPick === expOptions[1] ? "quick" : expPick === expOptions[2] ? "named" : "lan";
+  const exposure: Exposure =
+    expPick === expOptions[1] ? "quick" : expPick === expOptions[2] ? "named" : expPick === expOptions[3] ? "existing" : "lan";
 
   let tunnelToken: string | undefined;
   let publicHostname = "";
@@ -414,6 +416,9 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
     tunnelToken = ((await ui.input("Tunnel token — Cloudflare Zero Trust → Networks → Tunnels → yours → token:", envVals.TUNNEL_TOKEN ?? "")) ?? "").trim();
     if (!tunnelToken) return CANCELLED;
     publicHostname = ((await ui.input("Public hostname routed to the tunnel (point it at http://conduit:6167 in the dashboard):", envVals.CONDUIT_SERVER_NAME ?? "matrix.example.com")) ?? "").trim();
+    if (!publicHostname) return CANCELLED;
+  } else if (exposure === "existing") {
+    publicHostname = ((await ui.input("Public hostname on your tunnel — add an ingress rule for it → http://<this-box>:6167 (or http://localhost:6167 if cloudflared runs here):", envVals.CONDUIT_SERVER_NAME ?? "matrix.example.com")) ?? "").trim();
     if (!publicHostname) return CANCELLED;
   }
 
@@ -491,7 +496,7 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   const summary = [
     `Stack        ${dir} (docker-compose.yml + Dockerfile + .env@0600)`,
     `Server name  ${serverName}${nameChanged ? " — WARNING: differs from the existing database's name; Conduit will refuse to start unless data/conduit is wiped" : ""}`,
-    `Exposure     ${exposure === "lan" ? "LAN only" : exposure === "quick" ? "LAN + quick tunnel (URL changes on restart)" : `LAN + named tunnel (https://${publicHostname})`}`,
+    `Exposure     ${exposure === "lan" ? "LAN only" : exposure === "quick" ? "LAN + quick tunnel (URL changes on restart)" : exposure === "named" ? `LAN + named tunnel (https://${publicHostname})` : `LAN + existing tunnel (https://${publicHostname})`}`,
     `Bot account  ${registerBot ? `@${botUsername}:${serverName} (registered fresh)` : "saved token kept"}`,
     `Trusted user ${adminMxid}${adminUser ? " (account will be created)" : ""}`,
     `E2EE         ${encryption ? "on" : "off"}`,
@@ -596,6 +601,7 @@ async function dockerFlow(deps: WizardDeps): Promise<{ text: string; warning?: b
   const lanIp = (await probe(exec, "hostname", ["-I"]))?.split(/\s+/)[0];
   const clientUrls = [`LAN: http://${lanIp ?? "<this-box>"}:6167`];
   if (exposure === "named") clientUrls.push(`WAN: https://${publicHostname}`);
+  if (exposure === "existing") clientUrls.push(`WAN: https://${publicHostname} — via your tunnel (make sure its ingress rule targets this box:6167)`);
   if (exposure === "quick") {
     let quickUrl = "";
     for (let i = 0; i < 5 && !quickUrl; i++) {

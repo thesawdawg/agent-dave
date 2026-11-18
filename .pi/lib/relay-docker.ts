@@ -20,7 +20,7 @@ export const CONDUIT_INTERNAL_URL = "http://conduit:6167";
 
 const TIMEOUT = 15_000;
 
-export type Exposure = "lan" | "quick" | "named";
+export type Exposure = "lan" | "quick" | "named" | "existing";
 
 export const relayDir = (env: NodeJS.ProcessEnv = process.env): string =>
   env.DAVE_RELAY_DIR ?? path.join(homedir(), ".pi", "agent", "relay");
@@ -54,8 +54,10 @@ export interface StackOptions {
 
 /** docker-compose.yml — conduit + pi-courier (+ cloudflared when WAN was chosen). */
 export function renderCompose(o: StackOptions): string {
+  // cloudflared only ships with tunnels the stack owns — "existing" means a
+  // tunnel already runs on the LAN and routes to this box's published port.
   const tunnel =
-    o.exposure === "lan"
+    o.exposure === "lan" || o.exposure === "existing"
       ? ""
       : `
   cloudflared:
