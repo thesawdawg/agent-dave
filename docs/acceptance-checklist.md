@@ -245,20 +245,20 @@ Needs a published release newer than the one you have installed, so run P2 onwar
 | P8 | Edit a file in `~/.pi/agent/dave`, then `/dave version` and `/dave upgrade` | Shows `-dirty`, says an upgrade would have to move off your changes, and does not upgrade | ☐ |
 | P9 | In a clone: `git commit --allow-empty -m "updated stuff"` | Rejected with the format and examples; `git commit --allow-empty -m "chore: test"` is accepted | ☐ |
 
-## Q. DAVE over Telegram (new; roadmap #36; needs a Linux server, a bot token and your Telegram user id)
+## Q. DAVE over a self-hosted relay (revised 2026-11-17; roadmap #50; needs a Linux server, a Matrix account and pi-courier)
 
-See [telegram.md](telegram.md). Claude live-checked a fake Telegram against the real `pi --mode rpc` on 2026-11-15: `/status`, `/dave status`, `/guard status`, an approval card with all options, **No** blocked the command (no file made), **Yes, once** ran it. Not run with real Telegram, systemd or a reboot.
+See [relay.md](relay.md). The Telegram bridge this section used to test was removed (relay-review/spec.md); pi-courier itself is third-party and needs a live homeserver + real Matrix client, so nothing below has been machine-checked yet — this is a pure hand test.
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| Q1 | `bash scripts/telegram-setup.sh`, then send `/start` to the bot | Checks pass, "DAVE is online" arrives, `/help` lists the commands. From a second Telegram account: no reply at all | ☐ |
-| Q2 | Ask DAVE to run `git status`, then to `touch x.txt` | The first runs with no card. The second sends a card with the **full command** and buttons; **No** blocks it, then ask again and tap **Yes, once** and the file exists | ☐ |
-| Q3 | Ask for something long (a long file listing) | The text arrives in several messages with nothing cut off | ☐ |
-| Q4 | Start a long answer, then send `/stop` | "Stopped." and the run ends; an open card is gone (cancelled) | ☐ |
-| Q5 | `/dave status` and `/guard status` | Readable plain messages with the same content as the terminal cards | ☐ |
-| Q6 | `/project`, then `/project nope` | Lists only `workspace`; the unknown name is refused. Then `--add-project` a folder, and it appears | ☐ |
-| Q7 | Reboot the server (with linger enabled) | "DAVE is online" arrives without anyone logging in | ☐ |
-| Q8 | Open a card, then `systemctl --user stop dave-telegram`; start it again | The old card does nothing; the call was blocked, not run | ☐ |
+| Q1 | `pi-courier setup`, enable the service, then message the bot | Setup verifies the login, the service starts, the bot answers. From a second Matrix account: challenge code or no reply at all | ☐ |
+| Q2 | Ask DAVE to run `git status`, then to `touch x.txt` | The first runs with no question. The second posts the full command as a question; answering `n` blocks it, then ask again and answer `y` (reply or reaction) and the file exists | ☐ |
+| Q3 | Ask for something long (a long file listing) | The text arrives split across messages with nothing cut off | ☐ |
+| Q4 | Start a long answer, then send `/stop` | The queue is cleared and the run aborts; the reply says what was dropped | ☐ |
+| Q5 | `/dave status` and `/guard status` | Their cards arrive as readable plain messages | ☐ |
+| Q6 | In multi-project mode: `/pmctl` in the management room | Only trusted users can make project rooms; each project's context and cwd are isolated to its room | ☐ |
+| Q7 | Reboot the server (with linger enabled) | The bridge is back without anyone logging in | ☐ |
+| Q8 | Open a question, then `systemctl --user stop pi-courier`; start it again | The old question is dead; the call was blocked, not run | ☐ |
 
 ## R. Model connections (new; roadmap #37; see [connections.md](connections.md))
 

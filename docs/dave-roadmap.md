@@ -185,13 +185,13 @@ risk warnings climb and the top level needs `RUN`; every decision is audited per
 
 ## Tier 11: remote use (2026-11-15, requested by Sawyer)
 
-- [~] **#36 DAVE over Telegram.** A bridge process on pi's RPC mode: allowlisted user, guard approvals as buttons, `/stop`, `/new`, `/status`, `/project`. Linux server, text only. See [telegram.md](telegram.md).
-  - [x] Decisions: Linux server v1; model = whatever provider is connected; folders configurable, one empty workspace by default; guard unchanged; text only
-  - [x] Modules in `.pi/lib/telegram/`, `scripts/dave-telegram.mjs`, `scripts/telegram-setup.sh`; two tests; strict type check clean
-  - [x] Live-checked with a fake Telegram against real pi: commands, approval card, deny blocks, allow runs
+- [x] **#36 DAVE over Telegram → superseded 2026-11-17 by #50 (self-hosted relay).** Built and live-checked against a fake Telegram; never deployed with a real bot. Removed because bot chats are not E2E and every conversation — including guard cards — passed through Telegram's servers. See [relay-review/spec.md](relay-review/spec.md).
+- [~] **#50 DAVE over a self-hosted relay (pi-courier → Matrix).** Replaces #36. A standalone bridge (`pi-courier`) drives `pi --mode rpc`; the homeserver is the relay — self-hosted Conduit/Synapse or matrix.org with E2EE. All slash commands work; guard questions are answered by reply or reaction tap. See [relay.md](relay.md) and [relay-review/todo.md](relay-review/todo.md).
+  - [x] Review of candidates (pi-courier vs remote-pi): spec.md; pick = pi-courier (2026-11-17)
+  - [x] Telegram bridge code, tests and docs removed
   - [ ] Hand test on the server: checklist Q1 to Q8
-  - [ ] Not in v1: voice, photos, files, group chats, non-Linux hosts; streaming edits
-  - [ ] Open: "Always allow" is one tap from "Yes, once" on a phone; consider a confirm step for the save-a-rule options in Telegram sessions
+  - [ ] Open (carried from #36): a save-approval answer is one reaction tap from "yes once" on a phone; typed-reply-only for save scopes would be an upstream feature request
+  - [ ] Open: does the Android path retire too (Q4 in spec.md)
 
 ## Tier 12: model connections (2026-11-15, requested by Sawyer)
 
@@ -199,7 +199,7 @@ risk warnings climb and the top level needs `RUN`; every decision is audited per
   - [x] Fixes the bug where a decision model (clef) could become the default: setup tags it and never defaults to one
   - [x] Pure planning module, two tests, strict type check; live-checked against the real servers on a copy of the config
   - [ ] Hand test: checklist R1 to R10
-  - [ ] Deferred (2026-11-15, Linux focus first): `scripts/android-setup.sh` doesn't call the new step; `telegram-setup.sh` relies on `setup.sh` having run it; tools probe (`[agent]` relies on the server reporting tools); `--probe` for `[agent]`
+  - [ ] Deferred (2026-11-15, Linux focus first): `scripts/android-setup.sh` doesn't call the new step; tools probe (`[agent]` relies on the server reporting tools); `--probe` for `[agent]`
 
 
 ## Tier 13: prompt and context budget (2026-11-16, from a review of how DAVE loads into pi)

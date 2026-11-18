@@ -457,8 +457,9 @@ trusting, because 4b says dttw is never read from a file.
 
 ## Not covered
 
-- The Android guard, the Telegram approval buttons and `/dave world` were not reviewed. The card
-  change in D4 affects the Telegram bridge, which renders the same options as buttons.
+- The Android guard, the remote-bridge rendering and `/dave world` were not reviewed. The card
+  change in D4 affects the relay bridge (pi-courier → Matrix; see docs/relay-review/), which serves
+  the same options as text replies or digit reactions.
 - No real judge or reviewer model was available, so judge accuracy and latency were not measured.
 - The audit log on Sawyer's own machine was not read, so ask frequency in real sessions is not known;
   the numbers here come from the probe list.
