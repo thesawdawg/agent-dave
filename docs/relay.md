@@ -93,8 +93,9 @@ Sessions persist to `~/.pi/agent/sessions` and resume across restarts.
 - **The homeserver is the trust boundary.** Self-hosted: only you. matrix.org: content is safe
   with E2EE on; metadata (who talks, when) is not.
 - **Small screen, easy mistakes.** A digit reaction sits one tap from the wrong option — read
-  the card before tapping, especially where a save-scope answer is offered. (Open item: making
-  save-approval answers require a typed reply is upstream behaviour, not config.)
+  the card before tapping. Persistent saves are protected: over RPC, "don't ask again" (project
+  or everywhere) requires typing `SAVE`, the same deliberate-word gate as `RUN`; a mis-tap or a
+  wrong word just returns you to the card. Session-only approvals stay one tap.
 - **pi-courier is third-party code with a fast release cadence.** Pin the version, review before
   updating, and skip its self-update.
 - **The service runs with your account's permissions.** For stronger isolation run it (and pi)

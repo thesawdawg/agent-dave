@@ -905,6 +905,13 @@ export default function (pi: ExtensionAPI) {
 
   /** Save an approval for every pending part — the picked rung for a single part, each default otherwise. */
   async function remember(ctx: any, d: Decision, toolName: string, list: Pending[], pick: number | undefined, where: "project" | "session" | "everywhere", button?: ExplainButton): Promise<number> {
+    // Over a bridge (RPC) options are taps on digit reactions: a persistent approval sits one stray
+    // tap from "yes once". Like the RUN gate, a persistent save needs the word typed out; session
+    // saves die with the session and stay one tap.
+    if (where !== "session" && ctx.mode === "rpc") {
+      const typed = ((await ctx.ui.input("Type SAVE to keep this approval — anything matching it runs without asking again. Anything else answers once and saves nothing.", "")) ?? "").trim();
+      if (typed !== "SAVE") return 0;
+    }
     let saved = 0;
     for (const p of list) {
       const { rungs, defaultIndex } = rungsOf(p, d.capped !== undefined, ctx.cwd, toolName);

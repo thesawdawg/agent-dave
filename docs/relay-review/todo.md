@@ -14,8 +14,12 @@ so the hand check carries the weight.
   Conduit and self-hosted Synapse.
 - [x] Q2: version pin — docs pin `pi-courier@1.8.2` (the version reviewed in spec.md); review again
   before updating.
-- [ ] Q3: accept digit-reaction answers for save-scope options, or file upstream / fork.
-- [ ] Q4: does the Android path (`dave-android.sh`, docs/android.md) retire with Telegram?
+- [x] Q3: digit-reaction fat-finger on save-scope — closed 2026-11-17 with a DAVE-side gate:
+  over RPC (`ctx.mode === "rpc"`), a persistent save (project/everywhere) requires typing `SAVE`
+  via `ctx.ui.input`, same mechanism as the RUN gate; anything else returns to the card unsaved.
+  Session-only approvals stay one tap. In `remember()` in `guard.ts`, tested in `guard.test.mjs`.
+- [x] Q4: keep the Android path (`dave-android.sh`, docs/android.md) — decided 2026-11-17, out of
+  scope for the relay work.
 
 ## Phase 2: remove Telegram — done 2026-11-17
 

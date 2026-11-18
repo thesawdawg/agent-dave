@@ -183,6 +183,38 @@ test('approvals are kept outside the repo, keyed by project; "Everywhere" applie
   assert.equal(await wide.call('bash', {command: 'rm wide.md'}), undefined);
   assert.match(readFileSync(approvalsFile, 'utf8'), /"\*"/);
 });
+test('over a bridge (RPC), a persistent approval needs SAVE typed; session saves stay one tap', async () => {
+  const approvalsFile = path.join(agentDir, 'guard-approvals.jsonc');
+
+  // The word keeps the approval; the call then runs, and the next one asks nothing.
+  const h = scripted(steps, ["Yes, and don't ask again for: this exact command"]);
+  h.ctx.mode = 'rpc';
+  const inputs = [];
+  h.ctx.ui.input = async (prompt) => { inputs.push(prompt); return 'SAVE'; };
+  assert.equal(await h.call('bash', {command: 'rm notes.md'}), undefined);
+  assert.equal(inputs.length, 1, 'the persistent save asked for the word');
+  assert.match(readFileSync(approvalsFile, 'utf8'), /rm notes\.md/);
+  assert.equal(await h.call('bash', {command: 'rm notes.md'}), undefined, 'saved, unasked');
+
+  // Anything else saves nothing; the call still needs an answer (here, Yes once).
+  const wrong = scripted(steps, ["Yes, and don't ask again for: this exact command", 'Yes, once']);
+  wrong.ctx.mode = 'rpc';
+  wrong.ctx.ui.input = async () => 'yes';
+  assert.equal(await wrong.call('bash', {command: 'rm other.md'}), undefined);
+  assert.doesNotMatch(readFileSync(approvalsFile, 'utf8'), /other\.md/);
+  wrong.asked.length = 0;
+  wrong.ctx.ui.select = async (prompt, labels) => { wrong.asked.push({prompt, labels}); return 'Yes, once'; };
+  assert.equal(await wrong.call('bash', {command: 'rm other.md'}), undefined);
+  assert.equal(wrong.asked.length, 1, 'unsaved: it asked again');
+
+  // A session-only approval never asks for the word.
+  const sess = scripted(steps, ['More…', 'This session only']);
+  sess.ctx.mode = 'rpc';
+  let inputCalls = 0;
+  sess.ctx.ui.input = async () => { inputCalls++; return ''; };
+  assert.equal(await sess.call('bash', {command: 'rm sess.md'}), undefined);
+  assert.equal(inputCalls, 0, 'a session approval stays one tap');
+});
 test('a command with several steps that need answers is reviewed one step at a time; what is saved covers single steps', async () => {
   const two = {rules: [{command: 'rm', mode: 'ask'}, {command: 'mv', mode: 'ask'}, {command: 'ls', mode: 'allow'}], otherCommands: 'ask', noOneToAsk: 'never'};
   const command = 'ls && rm a.txt && mv a.txt b.txt';

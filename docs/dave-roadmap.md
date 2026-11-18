@@ -190,8 +190,8 @@ risk warnings climb and the top level needs `RUN`; every decision is audited per
   - [x] Review of candidates (pi-courier vs remote-pi): spec.md; pick = pi-courier (2026-11-17)
   - [x] Telegram bridge code, tests and docs removed
   - [ ] Hand test on the server: checklist Q1 to Q8
-  - [ ] Open (carried from #36): a save-approval answer is one reaction tap from "yes once" on a phone; typed-reply-only for save scopes would be an upstream feature request
-  - [ ] Open: does the Android path retire too (Q4 in spec.md)
+  - [x] Fat-finger on save-scope answers (carried from #36): closed 2026-11-17 — over RPC a persistent save requires typing `SAVE`; session approvals stay one tap
+  - [x] Android path stays (Q4 in spec.md, decided 2026-11-17) — out of scope for the relay work
 
 ## Tier 12: model connections (2026-11-15, requested by Sawyer)
 
