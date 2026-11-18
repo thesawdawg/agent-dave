@@ -17,6 +17,7 @@ import { blockedCards } from '../lib/blocked-card.ts';
 import { boardCard, checkCard, refusalCard } from '../lib/board-card.ts';
 import { askCard, plainPrompt } from '../lib/question-card.ts';
 import { modelsCommand } from '../lib/connections/command.ts';
+import { relayCommand } from '../lib/relay-command.ts';
 import { addSection } from '../lib/prompt-section.ts';
 import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
 import { openInBrowser, publishWorld, windowsPath } from '../lib/world-launch.ts';
@@ -178,6 +179,7 @@ export default function dave(pi: ExtensionAPI): void {
     {name: 'upgrade', help: 'upgrade to the newest release'},
     {name: 'world', help: 'an 8-bit page of sessions and guard decisions'},
     {name: 'models', help: 'model connections · check | update | allow | revoke'},
+    {name: 'relay', help: 'the pi-courier bridge · status | logs | restart | doctor | setup'},
     {name: 'skills', help: 'skills the model is told about · hide | show NAME'},
   ];
 
@@ -208,6 +210,13 @@ export default function dave(pi: ExtensionAPI): void {
         {name: 'hide', help: 'keep a skill out of the prompt'},
         {name: 'show', help: 'list a hidden skill again'},
       ]);
+      if (done[0] === 'relay') return offer([
+        {name: 'status', help: 'is the bridge up and configured'},
+        {name: 'logs', help: 'recent bridge log lines'},
+        {name: 'restart', help: 'restart the service (asks first)'},
+        {name: 'doctor', help: 'check node, pi, pi-courier, config, service'},
+        {name: 'setup', help: 'the manual steps on the server'},
+      ]);
       return null;
     }
     if (done.length === 2) {
@@ -220,7 +229,7 @@ export default function dave(pi: ExtensionAPI): void {
   }
 
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Skills the model is told about: skills | skills hide NAME | skills show NAME',
+    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Relay bridge: relay status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME',
     getArgumentCompletions: daveCompletions,
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
@@ -228,6 +237,11 @@ export default function dave(pi: ExtensionAPI): void {
         if (action === 'version') show(ctx, versionCard(await checkVersion()));
         else if (action === 'upgrade') await upgrade(ctx);
         else if (action === 'models') await modelsCommand(words, ctx.ui);
+        else if (action === 'relay') {
+          if (words[0] === 'restart' && !(await ctx.ui.confirm('Restart the relay bridge?', 'If you are talking to DAVE through it (pi-courier → Matrix), this ends the channel until it is back — a few seconds.'))) return;
+          const result = await relayCommand(words, (cmd, args, opts) => pi.exec(cmd, args, {cwd: ctx.cwd, ...opts}));
+          ctx.ui.notify(result.text, result.warning ? 'warning' : 'info');
+        }
         else if (action === 'world') await world(ctx);
         else if (action === 'skills') ctx.ui.notify(skillsCommand(words, (ctx.getSystemPromptOptions() as {skills?: SkillEntry[]}).skills ?? []), 'info');
         else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));

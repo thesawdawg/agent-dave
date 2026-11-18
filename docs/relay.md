@@ -40,7 +40,10 @@ v1 is **text only, Linux server only (Ubuntu 24.04+)**, same as the bridge it re
 6. Open the bot's DM in your Matrix client and send a message.
 
 Config lives at `~/.config/pi-courier/pi-courier.json`. `pi-courier logs`, `restart`, `status`
-and `update` manage the service.
+and `update` manage the service — or from inside DAVE: `/dave relay status`, `/dave relay logs`,
+`/dave relay doctor` (checks node, pi, pi-courier, config and the service) and
+`/dave relay restart` (confirms first: restarting ends the channel you're talking on for a few
+seconds). `/dave relay setup` lists the manual steps.
 
 ## Using it
 
