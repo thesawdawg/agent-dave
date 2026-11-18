@@ -1190,8 +1190,75 @@ export default function (pi: ExtensionAPI) {
     }));
   }
 
+  /** The /guard subcommands, for tab completion and one-line help. */
+  const GUARD_SUBS: readonly { name: string; help: string }[] = [
+    { name: "on", help: "apply the rules again" },
+    { name: "off", help: "ask nothing (built-in protection stays)" },
+    { name: "approvals", help: "saved approvals: list · remove <n|id> · import <file>" },
+    { name: "clear-approvals", help: "forget this session's approvals" },
+    { name: "dial", help: "how freely calls run without asking" },
+    { name: "models", help: "reviewer, judge and explainer settings" },
+    { name: "audit", help: "recent decisions · audit [n]" },
+    { name: "explain", help: "explain the last blocked call, or a command" },
+    { name: "judge", help: "connect a decision model · judge setup | off" },
+    { name: "test", help: "what would this shell command do?" },
+    { name: "test-read", help: "what would reading this path do?" },
+    { name: "test-file", help: "what would writing this path do?" },
+  ];
+
+  /** Tab completion for /guard: the subcommand first, then the fixed words each one takes.
+   *  `value` replaces the whole argument text, so each item carries the words typed so far. */
+  function guardCompletions(argumentPrefix: string): { value: string; label: string; description?: string }[] | null {
+    const open = argumentPrefix === "" || /\s$/.test(argumentPrefix);
+    const words = argumentPrefix.split(/\s+/).filter(Boolean);
+    const done = open ? words : words.slice(0, -1);
+    const typed = open ? "" : words[words.length - 1] ?? "";
+    const offer = (list: readonly { name: string; help: string }[]) => {
+      const items = list
+        .filter((w) => w.name.startsWith(typed))
+        .map((w) => ({ value: `${done.join(" ")}${done.length ? " " : ""}${w.name}`, label: w.name, description: w.help }));
+      return items.length ? items : null;
+    };
+    if (!done.length) return offer(GUARD_SUBS);
+    if (done.length === 1) {
+      if (done[0] === "dial") return offer(DIALS.map((name) => ({ name, help: DIAL_HELP[name as Dial] })));
+      if (done[0] === "approvals") return offer([
+        { name: "list", help: "show saved approvals" },
+        { name: "remove", help: "delete one by number or id" },
+        { name: "import", help: "import from a JSONC file" },
+      ]);
+      if (done[0] === "models") return offer([
+        { name: "modelCheck", help: "reviewer model: off or provider/model" },
+        { name: "judge", help: "off · check-rules-only · on" },
+        { name: "first", help: "who is asked first: model · judge" },
+        { name: "audit", help: "on · off" },
+        { name: "explainer", help: "provider/model or off" },
+      ]);
+      if (done[0] === "judge") return offer([{ name: "setup", help: "connect a decision model" }, { name: "off", help: "disconnect it" }]);
+      return null;
+    }
+    const pair = `${done[0]} ${done[1]}`;
+    if (done.length === 2) {
+      if (pair === "models judge") return offer([{ name: "off", help: "" }, { name: "check-rules-only", help: "only where a rule says check" }, { name: "on", help: "also a second opinion" }]);
+      if (pair === "models first") return offer([{ name: "model", help: "the reviewer answers first" }, { name: "judge", help: "the judge answers first" }]);
+      if (pair === "models audit") return offer([{ name: "on", help: "" }, { name: "off", help: "" }]);
+      if (pair === "models modelCheck" || pair === "models explainer") return offer([{ name: "off", help: "" }]);
+      if (done[0] === "dial" && (DIALS as readonly string[]).includes(done[1])) return offer([{ name: "save", help: "keep it in the policy file" }]);
+      if (pair === "approvals remove") {
+        try {
+          return offer(approvalsFor(process.cwd()).flatMap((a, i) => {
+            const help = a.line ?? a.words.join(" ");
+            return [{ name: String(i + 1), help }, { name: a.id, help }];
+          }));
+        } catch { return null; }
+      }
+    }
+    return null;
+  }
+
   pi.registerCommand("guard", {
     description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [setting value], /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard off|on",
+    getArgumentCompletions: guardCompletions,
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
       const rest = (args || "").trim().slice(sub.length).trim();
