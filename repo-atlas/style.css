@@ -1,0 +1,77 @@
+/* Repo Atlas — field-guide editorial: paper ground, contour lines, teal & ochre inks. */
+:root {
+  --paper: #f6f1e5;
+  --paper-deep: #ece4d2;
+  --ink: #22333a;
+  --ink-soft: #5d6d70;
+  --teal: #1f6f6b;
+  --teal-dark: #14524f;
+  --ochre: #b97a1f;
+  --ochre-light: #f0e0c4;
+  --line: #cfc4ac;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font: 16px/1.55 "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  color: var(--ink);
+  background:
+    repeating-radial-gradient(circle at 85% -10%, transparent 0 38px, rgba(31,111,107,.045) 38px 40px),
+    repeating-radial-gradient(circle at -15% 110%, transparent 0 46px, rgba(185,122,31,.05) 46px 48px),
+    var(--paper);
+}
+main, .masthead { max-width: 72rem; margin: 0 auto; padding: 0 1.25rem; }
+.masthead { padding-top: 2.5rem; padding-bottom: .5rem; border-bottom: 2px solid var(--line); }
+.kicker { margin: 0; font: .8rem/1.4 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .18em; text-transform: uppercase; color: var(--ochre); }
+h1 { margin: .2rem 0 .3rem; font-size: 2.6rem; font-weight: 600; color: var(--teal-dark); }
+.meta { margin: 0 0 .4rem; color: var(--ink-soft); font-size: .95rem; }
+.notice { margin: 0 0 .6rem; padding: .5rem .8rem; background: var(--ochre-light); border: 1px solid var(--ochre); border-radius: 4px; font-size: .9rem; }
+
+.panel { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.25rem 0 .5rem; padding: 1rem; background: var(--paper-deep); border: 1px solid var(--line); border-radius: 6px; }
+.field { display: flex; flex-direction: column; gap: .25rem; min-width: 10rem; flex: 1; }
+.field label { font: .75rem/1 ui-monospace, Menlo, monospace; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-soft); }
+.field input, .field select { padding: .45rem .6rem; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--ink); font: inherit; }
+.field input:focus, .field select:focus, button:focus, .card:focus-visible { outline: 2px solid var(--teal); outline-offset: 1px; }
+
+.count { color: var(--ink-soft); font-size: .9rem; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr)); gap: 1rem; }
+.card { padding: 1rem; background: #fbf8f0; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; text-align: left; font: inherit; color: inherit; }
+.card:hover { border-color: var(--teal); }
+.card.marked { box-shadow: 0 0 0 3px var(--ochre-light); }
+.card h3 { margin: 0 0 .35rem; font-size: 1.15rem; color: var(--teal-dark); }
+.card .desc { margin: 0 0 .5rem; color: var(--ink-soft); font-size: .92rem; }
+.badges { display: flex; flex-wrap: wrap; gap: .35rem; margin: 0 0 .55rem; }
+.badge { padding: .1rem .5rem; border-radius: 999px; font: .72rem/1.7 ui-monospace, Menlo, monospace; background: var(--paper-deep); border: 1px solid var(--line); color: var(--ink-soft); }
+.badge.cluster { background: #e3efec; border-color: var(--teal); color: var(--teal-dark); }
+.badge.private { background: var(--ochre-light); border-color: var(--ochre); color: #7a4d08; }
+.badge.warn { border-color: var(--ochre); color: #7a4d08; }
+.dates { margin: 0 0 .5rem; font: .78rem/1.6 ui-monospace, Menlo, monospace; color: var(--ink-soft); }
+.dates span { margin-right: .8rem; }
+.basis { margin: 0; font-size: .78rem; color: var(--ink-soft); font-style: italic; }
+.mapcmd { margin-top: .55rem; display: block; font: .76rem/1.5 ui-monospace, Menlo, monospace; color: var(--ochre); }
+.empty { padding: 2rem; text-align: center; color: var(--ink-soft); }
+
+.lab { margin: 2.5rem 0; padding: 1.25rem; border: 1px solid var(--line); border-radius: 6px; background: var(--paper-deep); }
+.lab h2 { margin: 0 0 .3rem; color: var(--teal-dark); }
+.lab-note { margin: 0 0 .8rem; color: var(--ink-soft); font-size: .9rem; }
+.lab ul, .commands { list-style: none; padding: 0; margin: 0; }
+.lab li, .commands li { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .8rem; padding: .5rem 0; border-top: 1px solid var(--line); }
+.lab li:first-child, .commands li:first-child { border-top: 0; }
+.lab .who { font-weight: 600; min-width: 12rem; }
+.lab .note { color: var(--ink-soft); font-size: .82rem; flex-basis: 100%; }
+code, .cmd { font: .82rem/1.5 ui-monospace, "SF Mono", Menlo, monospace; background: var(--paper); padding: .15rem .45rem; border: 1px solid var(--line); border-radius: 4px; }
+button.copy { font: .75rem/1.6 ui-monospace, Menlo, monospace; padding: .2rem .6rem; border: 1px solid var(--teal); border-radius: 4px; background: transparent; color: var(--teal-dark); cursor: pointer; }
+button.copy:hover { background: #e3efec; }
+
+.copier { position: sticky; bottom: 0; margin: 1rem 0; padding: .6rem .8rem; background: var(--ochre-light); border: 1px solid var(--ochre); border-radius: 4px; font-size: .85rem; }
+.copier input { width: 100%; margin-top: .3rem; font: .82rem/1.5 ui-monospace, Menlo, monospace; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--ink); }
+
+dialog.detail { max-width: min(42rem, 92vw); max-height: 85vh; overflow: auto; margin: auto; padding: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; }
+dialog.detail::backdrop { background: rgba(34,51,58,.45); }
+.detail-card { position: relative; padding: 1.5rem; }
+.detail h2 { margin: 0 2rem .4rem 0; color: var(--teal-dark); }
+.detail h3 { margin: 1.1rem 0 .35rem; font-size: .85rem; letter-spacing: .12em; text-transform: uppercase; color: var(--ochre); }
+.readme { white-space: pre-wrap; word-break: break-word; max-height: 16rem; overflow: auto; padding: .8rem; background: #fbf8f0; border: 1px solid var(--line); border-radius: 4px; font-size: .85rem; }
+.entries { columns: 2; font: .85rem/1.8 ui-monospace, Menlo, monospace; margin: 0; padding: 0; list-style: none; }
+.close { position: absolute; top: .7rem; right: .9rem; font-size: 1.4rem; border: 0; background: none; cursor: pointer; color: var(--ink-soft); }
+@media (max-width: 40rem) { h1 { font-size: 2rem; } .entries { columns: 1; } }

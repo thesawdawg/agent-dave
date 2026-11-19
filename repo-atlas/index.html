@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; connect-src 'none'; font-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'">
+<title>Repo Atlas</title>
+<link rel="stylesheet" href="style.css">
+<script src="data.js"></script>
+<script src="atlas.js" defer></script>
+</head>
+<body>
+<header class="masthead">
+  <p class="kicker">DAVE field guide · local snapshot</p>
+  <h1 id="atlas-title">Repo Atlas</h1>
+  <p id="atlas-meta" class="meta"></p>
+  <p id="atlas-notice" class="notice" role="status" hidden></p>
+</header>
+
+<main>
+  <section class="panel" aria-label="Filters">
+    <div class="field">
+      <label for="search">Search</label>
+      <input id="search" type="search" autocomplete="off" placeholder="name, description, topic">
+    </div>
+    <div class="field">
+      <label for="cluster">Purpose</label>
+      <select id="cluster"><option value="">All purposes</option></select>
+    </div>
+    <div class="field">
+      <label for="language">Language</label>
+      <select id="language"><option value="">All languages</option></select>
+    </div>
+    <div class="field">
+      <label for="sort">Sort by</label>
+      <select id="sort">
+        <option value="pushedAt">last push</option>
+        <option value="updatedAt">last updated</option>
+      </select>
+    </div>
+  </section>
+
+  <p id="count" class="count" aria-live="polite"></p>
+  <section id="grid" class="grid" aria-label="Repositories"></section>
+  <p id="empty" class="empty" hidden>No repositories match these filters.</p>
+
+  <section class="lab" aria-label="Guard Lab">
+    <h2>Guard Lab</h2>
+    <p class="lab-note">Fixed examples through the same policy simulation as <code>/guard test</code>. Copy one and run it in Pi — nothing here executes anything.</p>
+    <ul id="lab-list"></ul>
+  </section>
+</main>
+
+<p id="copier" class="copier" hidden>
+  <label for="copier-text">Copy did not work here — select this command instead:</label>
+  <input id="copier-text" type="text" readonly>
+</p>
+
+<dialog id="detail" class="detail" aria-labelledby="detail-title">
+  <div class="detail-card">
+    <button id="detail-close" class="close" aria-label="Close details">×</button>
+    <h2 id="detail-title"></h2>
+    <p id="detail-badges" class="badges"></p>
+    <p id="detail-desc" class="desc"></p>
+    <h3>README excerpt</h3>
+    <pre id="detail-readme" class="readme" tabindex="0"></pre>
+    <h3>Top-level entries</h3>
+    <ul id="detail-entries" class="entries"></ul>
+    <h3>Explain commands</h3>
+    <ul id="detail-commands" class="commands"></ul>
+  </div>
+</dialog>
+</body>
+</html>

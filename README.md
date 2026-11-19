@@ -29,6 +29,7 @@ check failed or files changed after it. See [Verification and the saved board](d
 | Fleet antenna | Worker DAVEs for a crew | `.pi/agents/*.md` (needs pi-subagents) |
 | Pocket mode | DAVE on an Android phone with a local model | `.pi/extensions/android.ts`, see [docs/android.md](docs/android.md) |
 | Remote mode | DAVE from your phone over a self-hosted Matrix relay, running on a Linux server | [pi-courier](https://github.com/Hi-Barry/pi-courier), see [docs/relay.md](docs/relay.md) |
+| Repo atlas | A local browser page of a GitHub owner's repositories (`/dave repos`) | `.pi/lib/repo-atlas*.ts`, page in `repo-atlas/` |
 | Model connections | Check that models exist, tag them by purpose and keep the default valid (asks first) | `scripts/connections.mjs`, see [docs/connections.md](docs/connections.md) |
 | General skills | One copy in agent-skills, installed in setup (asks first); hide any from the model with `/dave skills hide` | `skills.json`, `scripts/skills.mjs`, see [docs/skills.md](docs/skills.md) |
 
@@ -148,6 +149,15 @@ An 8-bit page for seeing how the guard decided your calls. `/dave world` writes 
 - Commands and paths are shown as the audit log has them: cut to 200 characters, secret-looking values masked. Turn logging off with `/guard models audit off`.
 
 Art: sprites are drawn by `scripts/make-world-sprites.mjs`; the font is Press Start 2P. See `world/assets/ATTRIBUTION.md`.
+
+### Repo Atlas (`/dave repos`)
+
+A local, browser-rendered field guide to a GitHub owner's repositories. `/dave repos thesawdawg` (or another owner) lists up to 100 repositories through `gh`, enriches the 12 most recently pushed with a README excerpt and a top-level file map, writes one snapshot page to `~/.pi/agent/repo-atlas/OWNER/` (owner-only files), and opens it in your browser. Nothing keeps running and nothing is sent anywhere except the GitHub reads themselves.
+
+- **The page** (local files only, strict CSP, no CDN) lets you search and filter by purpose cluster or language, sort by last push versus last updated, and click a card for the README excerpt, top-level entries and badges for private, archived and forked repositories. Purpose clusters are a fixed word-boundary classification over topics and description — no model is involved. Cards that weren't enriched carry a copyable `/dave repos map OWNER/REPO` command that republishes the snapshot with that repository included; more than 100 repositories is reported as truncated, never implied complete.
+- **`/dave repos explain OWNER/REPO [DIR]`** gathers the same bounded evidence (README excerpt ≤ 4,000 characters, ≤ 60 entries) and prefills it into the editor behind a fixed safe prompt that treats the JSON as untrusted data — you review and send; nothing is sent on its own. Public lookups are anonymous reads only and never fall back to authenticated ones; anonymous GitHub API reads are rate-limited (60/hour per address), so README excerpts may occasionally come back partial.
+- **Private is off by default and per owner:** `/dave repos private OWNER on` asks you first, then includes private repositories in that owner's snapshot — nothing reaches a model without a per-call confirmation naming the current provider and model, and only ever through the terminal's editor prefill (a private README is never printed into a notice). *It is recommended to use a private model for use with private repos and restrict access to the model.* `/dave repos private OWNER off` replaces the managed snapshot with a public placeholder, but already-open tabs, copies or exports of an older page are not revoked. The consent gate covers only this feature's explain flow — the snapshot files and the private flag are ordinary files under `~/.pi/agent/repo-atlas/` (owner-only permissions, not encryption): local users and tools with account-level access, including model tools the guard allows to read that folder, can still read them.
+- **`/dave repos lab`** lists five fixed examples you can paste through `/guard test` to see the active policy decide them; the same list is on the page. They are simulations only — nothing executes, and no account is queried. A dry run follows the same decision path as a real call, so if a judge model is configured it may be consulted.
 
 ### Crew workers
 `repo-reporter` and `writer`. Each worker lists only the tools it needs. They run when [pi-subagents](https://pi.dev/packages/pi-subagents) is installed: `pi install npm:pi-subagents`.

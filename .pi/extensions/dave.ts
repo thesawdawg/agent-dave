@@ -2,6 +2,8 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
 import { readFileSync, mkdirSync, existsSync, copyFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,10 +24,13 @@ import { relayWizard } from '../lib/relay-wizard.ts';
 import { addSection } from '../lib/prompt-section.ts';
 import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
 import { openInBrowser, publishWorld, windowsPath } from '../lib/world-launch.ts';
+import { reposCommand } from '../lib/repo-atlas-command.ts';
 import { yieldToLoadedCopy } from '../lib/single-copy.ts';
 import { compareSemver, formatSemver } from '../lib/version.ts';
 import { installedVersion, latestRelease, runCommand, whatsNew } from '../lib/version-check.ts';
 import { updateAvailable, upgradeResultCard, versionCard, type VersionReport } from '../lib/version-card.ts';
+
+const execAtlasFile = promisify(execFile);
 
 export default function dave(pi: ExtensionAPI): void {
   if (yieldToLoadedCopy(pi, 'dave', import.meta.url)) return;
@@ -179,6 +184,7 @@ export default function dave(pi: ExtensionAPI): void {
     {name: 'version', help: 'installed version and what is new'},
     {name: 'upgrade', help: 'upgrade to the newest release'},
     {name: 'world', help: 'an 8-bit page of sessions and guard decisions'},
+    {name: 'repos', help: 'local GitHub repo atlas · repos [OWNER] | map | explain | private | lab'},
     {name: 'models', help: 'model connections · check | update | allow | revoke'},
     {name: 'relay', help: 'the pi-courier bridge · wizard | status | logs | restart | doctor | setup'},
     {name: 'skills', help: 'skills the model is told about · hide | show NAME'},
@@ -211,6 +217,12 @@ export default function dave(pi: ExtensionAPI): void {
         {name: 'hide', help: 'keep a skill out of the prompt'},
         {name: 'show', help: 'list a hidden skill again'},
       ]);
+      if (done[0] === 'repos') return offer([
+        {name: 'map', help: 'enrich one card · map OWNER/REPO'},
+        {name: 'explain', help: 'evidence prompt · explain OWNER/REPO [DIR]'},
+        {name: 'private', help: 'private access · private OWNER on|off'},
+        {name: 'lab', help: 'fixed /guard test examples'},
+      ]);
       if (done[0] === 'relay') return offer([
         {name: 'wizard', help: 'configure the bridge — systemd or the self-hosted Docker stack'},
         {name: 'status', help: 'is the bridge up and configured'},
@@ -223,15 +235,18 @@ export default function dave(pi: ExtensionAPI): void {
     }
     if (done.length === 2) {
       const pair = `${done[0]} ${done[1]}`;
+      if (pair === 'repos private') return null;
       if (pair === 'models check' || pair === 'models update') return offer([{name: '--probe', help: 'ask each server what it has'}]);
       if (pair === 'skills hide') return offer(skillNames.filter((n) => !readHidden().includes(n)).map((name) => ({name, help: 'listed to the model'})));
       if (pair === 'skills show') return offer(readHidden().map((name) => ({name, help: 'hidden'})));
     }
+    if (done.length === 3 && done[0] === 'repos' && done[1] === 'private')
+      return offer([{name: 'on', help: 'opt in to private repos for this owner'}, {name: 'off', help: 'back to public only'}]);
     return null;
   }
 
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME',
+    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab',
     getArgumentCompletions: daveCompletions,
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
@@ -255,6 +270,29 @@ export default function dave(pi: ExtensionAPI): void {
           ctx.ui.notify(result.text, result.warning ? 'warning' : 'info');
         }
         else if (action === 'world') await world(ctx);
+        else if (action === 'repos') {
+          const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
+          // argv-only gh calls through execFile — pi.exec ignores env, so GH_HOST must be set here directly.
+          const exec = async (cmd: string, args: string[], opts: {env: Record<string, string | undefined>; timeout: number}) => {
+            try {
+              const {stdout} = await execAtlasFile(cmd, args, {cwd: ctx.cwd, env: {...process.env, ...opts.env}, timeout: opts.timeout, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8', windowsHide: true});
+              return {code: 0, stdout, stderr: ''};
+            } catch { return {code: 1, stdout: '', stderr: ''}; }
+          };
+          const model = ctx.model as {provider?: string; id?: string} | undefined;
+          await reposCommand(words, {
+            agentDir, exec,
+            open: index => openInBrowser(index),
+            ui: {
+              notify: (text, level) => ctx.ui.notify(text, level),
+              confirm: ctx.ui.confirm ? (title, body) => ctx.ui.confirm(title, body) : undefined,
+              setEditorText: ctx.ui.setEditorText ? text => ctx.ui.setEditorText(text) : undefined,
+            },
+            hasUI: ctx.hasUI, isTui: ctx.mode === 'tui',
+            provider: model?.provider, modelId: model?.id,
+            packageRoot,
+          });
+        }
         else if (action === 'skills') ctx.ui.notify(skillsCommand(words, (ctx.getSystemPromptOptions() as {skills?: SkillEntry[]}).skills ?? []), 'info');
         else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
         // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.
