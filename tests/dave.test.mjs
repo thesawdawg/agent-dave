@@ -51,6 +51,12 @@ test('a reused Redmine MCP reaches the session as a server ID only — no URL, n
     assert.match(out.systemPrompt, /"redmineExistingServer":"team_redmine"/);
     assert.match(out.systemPrompt, /use only the selected existing MCP server/);
     assert.ok(!out.systemPrompt.includes('redmineUrl'), 'no stale URL on reuse');
+    await writeFile(path.join(dir, 'dave.json'), JSON.stringify({redmine: {url: 'https://redmine.example', existingServer: 'team.redmine'}}));
+    await start({}, ctx);
+    const invalid = await before({messageType: 'user', systemPrompt: 'base', systemPromptOptions: {skills: []}}, ctx);
+    assert.match(invalid.systemPrompt, /"redmineExistingServer":null/);
+    assert.match(invalid.systemPrompt, /binding is invalid/);
+    assert.doesNotMatch(invalid.systemPrompt, /redmine\.example|team\.redmine/);
   } finally {
     if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = prevAgentDir;

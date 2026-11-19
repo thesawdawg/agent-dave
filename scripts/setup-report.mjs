@@ -36,7 +36,7 @@ const redmineRow = (() => {
   if (r.existingServer) {
     return isReusableMcpServer(mcp.mcpServers, r.existingServer)
       ? ["ok", "Redmine", `${r.existingServer} — existing MCP selected (check /mcp in Pi; live access not verified)`]
-      : ["warn", "Redmine", "selected MCP entry missing or disabled — rerun ./setup.sh --integrations (not verified live)"];
+      : ["warn", "Redmine", "selected MCP entry missing, disabled, or invalid — rerun ./setup.sh --integrations (not verified live)"];
   }
   if (r.url) return [r.mcpUrl || connectorReady ? "ok" : "warn", "Redmine", `${r.project || "project?"}${r.mcpUrl || connectorReady ? "" : ", connector not installed: ./setup.sh --integrations"}`];
   return ["off", "Redmine", "off (connector not downloaded)"];

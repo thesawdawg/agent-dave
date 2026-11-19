@@ -1,26 +1,12 @@
 # Redmine
 
-Redmine reaches D.A.V.E. through an MCP server whose exact tool names vary by
-install. **Never assume a tool name.**
+Use the Redmine capabilities the host makes available. Pi manages MCP loading
+and tool exposure natively; DAVE does not install or require a discovery adapter.
 
-> **On pi**, MCP is not built in. With the `pi-mcp-adapter` extension installed,
-> everything below applies as written — only discovery changes: the proxy tool
-> (`mcp({ search: "redmine issue" })`) replaces `ToolSearch`. Without it — and
-> only when `redmineReuseConfigured` is not set (see below) — use
-> [redmine-rest.md](redmine-rest.md) — the same operations over `curl` against
-> Redmine's REST API. Every approval rule below applies in all three cases,
-> unchanged. See [INSTALL-PI.md](https://github.com/thesawdawg/agent-skills/blob/main/dave/INSTALL-PI.md).
- Discover what is actually present, once per
-session, before claiming any Redmine capability:
-
-```
-ToolSearch: "+redmine issue query"
-```
-
-If nothing comes back, Redmine is unavailable this session. Say so plainly and
-carry on — the priority list still works from kanban and ad-hoc items, just with a
-gap that gets noted at the top of the list. Do not fabricate ticket data, and do
-not fall back to guessing issue numbers from memory of an earlier session.
+If Redmine is unavailable, say so and continue with local records. Do not
+fabricate tickets or guess issue numbers from an earlier session. Use the
+[REST path](redmine-rest.md) only if no existing-server binding is configured
+and the user explicitly authorizes that transport.
 
 ### Bound to an existing MCP server
 
@@ -28,10 +14,10 @@ The session's integration settings may name `redmineExistingServer` — an MCP
 server the user consented to reuse (the server ID only; its command, URL and
 credentials stay opaque). When it is set:
 
-- Use **only** that server. Discovery results and the `mcp` tool namespace must
-  identify that actual server — never match on a name that merely sounds right,
-  and confirm the project/account it reaches is the intended one before relying
-  on what it returns.
+- Use **only** the selected server. A server name alone does not identify the
+  endpoint: a trusted Pi project can override a user-level entry with the same
+  name. If the intended instance or project is uncertain, ask the user before
+  using it.
 - If the server or a matching read capability cannot be verified in this
   session, report the gap and continue locally. Do **not** fall back to another
   server, to REST, or to the bundled connector — the binding is a consent

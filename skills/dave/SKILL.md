@@ -65,9 +65,9 @@ group using an available question tool or chat:
    Also `user.name`, `user.work_hours`, `user.timezone`.
 2. **How much wit, how much pushback?** → `personality.*`. Offer the calibration
    table from the persona reference; default `dry` / `firm`.
-3. **Redmine** — is the MCP available, what's the base URL, which filter finds your
-   open tickets, and what authority do you want? Default `propose-writes`: he
-   drafts updates and time logs, you approve each one.
+3. **Redmine** — which instance and project should DAVE use, which filter finds
+   your open tickets, and what authority do you want? Default `propose-writes`:
+   DAVE drafts updates and time logs, and you approve each one.
 4. **Which boards exist**, and what are they called? → `kanban.boards`. Note that
    boards must be pasted in by hand, so he'll flag them stale after
    `kanban.stale_after_days`.

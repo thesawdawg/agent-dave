@@ -85,9 +85,9 @@ test('switching to reuse disables the bundled connector only when it was DAVE-cr
 test('an invalid, disabled or built-in reuse choice fails before any write, never falling back', async () => {
   const directory = await mkdtemp(path.join(tmpdir(), 'dave-reuse-bad-'));
   const mcpFile = path.join(directory, 'mcp.json');
-  const original = JSON.stringify({mcpServers: {off: {command: 'x', enabled: false}, 'dave-redmine': {command: 'bundled'}}});
+  const original = JSON.stringify({mcpServers: {off: {command: 'x', enabled: false}, 'dave-redmine': {command: 'bundled'}, 'team.redmine': {command: 'fixture'}}});
   await writeFile(mcpFile, original);
-  for (const bad of ['missing', 'off', 'dave-redmine', 'dave-github', 'bad name', '../escape'])
+  for (const bad of ['missing', 'off', 'dave-redmine', 'dave-github', 'bad name', '../escape', 'team.redmine'])
     await assert.rejects(configure({PI_CODING_AGENT_DIR: directory, DAVE_REDMINE_MODE: 'existing', DAVE_REDMINE_EXISTING_MCP: bad, DAVE_GITHUB_READ: 'no', DAVE_MAX_WORKERS: '0', DAVE_WORKER_MINUTES: '15'}), /missing or disabled|reusable/, bad);
   assert.equal(await readFile(mcpFile, 'utf8'), original, 'unchanged config on rejection');
   await assert.rejects(readFile(path.join(directory, 'dave.json')), {code: 'ENOENT'});

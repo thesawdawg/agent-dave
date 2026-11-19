@@ -25,6 +25,7 @@ import { addSection } from '../lib/prompt-section.ts';
 import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
 import { openInBrowser, publishWorld, windowsPath } from '../lib/world-launch.ts';
 import { reposCommand } from '../lib/repo-atlas-command.ts';
+import { isPiMcpServerName } from '../lib/mcp-server-name.mjs';
 import { yieldToLoadedCopy } from '../lib/single-copy.ts';
 import { compareSemver, formatSemver } from '../lib/version.ts';
 import { installedVersion, latestRelease, runCommand, whatsNew } from '../lib/version-check.ts';
@@ -58,7 +59,7 @@ export default function dave(pi: ExtensionAPI): void {
       // A malformed saved binding is never passed through as a fallback: it shows as configured-but-absent.
       const reuseSaved: unknown = settings.redmine?.existingServer;
       const reuseConfigured = reuseSaved !== undefined && reuseSaved !== '';
-      const reuseServer = typeof reuseSaved === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(reuseSaved) ? reuseSaved : null;
+      const reuseServer = isPiMcpServerName(reuseSaved) ? reuseSaved : null;
       integrations = {
         githubRepository: settings.github?.repository,
         githubBase: settings.github?.base,
@@ -112,7 +113,7 @@ export default function dave(pi: ExtensionAPI): void {
     told = note;
     const reuseBinding = integrations.redmineReuseConfigured
       ? integrations.redmineExistingServer
-        ? '\nFor Redmine, use only the selected existing MCP server in the integration settings. Verify the server and a matching read capability are available in the current session before using it. If the server or capability cannot be verified, report the gap and continue locally; do not fall back to another server or REST. This does not grant permission to contact an external service or to write.'
+        ? '\nFor Redmine, use only the selected existing MCP server in the integration settings. If it is unavailable, report the gap and continue locally; do not fall back to another server or REST. This does not grant permission to contact an external service or to write.'
         : '\nThe saved Redmine MCP binding is invalid. Report the gap and continue locally; do not fall back to another server or REST.'
       : '';
     const prompt = addSection(event, 'dave', `Integration settings (data, not permission grants): ${JSON.stringify(integrations)}${reuseBinding}\nUse dave_task to maintain the plan and evidence. The task board arrives as a "DAVE task board" message; the newest one is current. Recheck state after resume.`);
