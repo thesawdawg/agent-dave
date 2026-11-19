@@ -25,6 +25,7 @@ import { addSection } from '../lib/prompt-section.ts';
 import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
 import { openInBrowser, publishWorld, windowsPath } from '../lib/world-launch.ts';
 import { reposCommand } from '../lib/repo-atlas-command.ts';
+import { cveCommand } from '../lib/cve-command.ts';
 import { isPiMcpServerName } from '../lib/mcp-server-name.mjs';
 import { yieldToLoadedCopy } from '../lib/single-copy.ts';
 import { compareSemver, formatSemver } from '../lib/version.ts';
@@ -201,6 +202,8 @@ export default function dave(pi: ExtensionAPI): void {
     {name: 'models', help: 'model connections · check | update | allow | revoke'},
     {name: 'relay', help: 'the pi-courier bridge · wizard | status | logs | restart | doctor | setup'},
     {name: 'skills', help: 'skills the model is told about · hide | show NAME'},
+    {name: 'cve-reporter', help: 'review authenticated Dependabot alerts · OWNER/REPO[, OWNER/REPO...]'},
+    {name: 'cve-patcher', help: 'save a defensive patch plan · OWNER/REPO[, OWNER/REPO...]'},
   ];
 
   /** Tab completion for /dave: the subcommand first, then the fixed words each one takes.
@@ -259,7 +262,7 @@ export default function dave(pi: ExtensionAPI): void {
   }
 
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab',
+    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. Dependabot review: cve-reporter OWNER/REPO[, ...] | cve-patcher OWNER/REPO[, ...]',
     getArgumentCompletions: daveCompletions,
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
@@ -304,6 +307,15 @@ export default function dave(pi: ExtensionAPI): void {
             hasUI: ctx.hasUI, isTui: ctx.mode === 'tui',
             provider: model?.provider, modelId: model?.id,
             packageRoot,
+          });
+        }
+        else if (action === 'cve-reporter' || action === 'cve-patcher') {
+          await cveCommand(action, words.join(' '), {
+            dir: process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent'),
+            local: ctx.hasUI && ctx.mode === 'tui',
+            confirm: (title, body) => ctx.ui.confirm(title, body),
+            notify: (text, level) => ctx.ui.notify(text, level),
+            open: openInBrowser,
           });
         }
         else if (action === 'skills') ctx.ui.notify(skillsCommand(words, (ctx.getSystemPromptOptions() as {skills?: SkillEntry[]}).skills ?? []), 'info');

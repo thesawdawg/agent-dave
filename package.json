@@ -16,7 +16,9 @@
     "skills": [
       "skills/dave",
       ".pi/skills/coding-task",
-      ".pi/skills/repo-atlas"
+      ".pi/skills/repo-atlas",
+      ".pi/skills/cve-reporter",
+      ".pi/skills/cve-patcher"
     ]
   }
 }
