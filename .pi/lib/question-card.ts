@@ -11,6 +11,10 @@
 // pi-tui's width helpers are loaded lazily, only when a card is actually drawn.
 
 import { elapsed, FRAME_MS, spinnerFrame } from "./spinner.ts";
+import { renderExplanationReader } from "./explanation-reader.ts";
+import { hiddenCount, visible } from "./visible.ts";
+
+export { hiddenCount, visible };
 
 /** Colours the frame: ask → warning, danger and never (something was blocked) → error, info → accent. */
 export type CardTone = "ask" | "danger" | "never" | "info";
@@ -107,26 +111,6 @@ export interface CardContext {
     custom?<T>(factory: CardFactory, options?: { blocked?: { kind: "question" | "permission"; message: string } }): Promise<T>;
   };
 }
-
-/**
- * Characters a terminal obeys instead of showing: escapes that move the cursor or clear lines,
- * carriage returns, and invisible or direction-changing Unicode. A card shows each as a visible
- * symbol of the same length, so model-written text can't redraw or hide what the user reads.
- */
-const CONTROL = /[\x00-\x09\x0b-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
-export function visible(text: string): string {
-  return text.replace(CONTROL, c => {
-    const code = c.charCodeAt(0);
-    if (code === 0x1b) return "␛";
-    if (code === 0x0d) return "␍";
-    if (code === 0x09) return "⇥";
-    if (code < 0x20) return String.fromCharCode(0x2400 + code);
-    if (code === 0x7f) return "␡";
-    return code <= 0x9f ? "�" : "▯";
-  });
-}
-/** How many characters in this text a terminal would obey or hide (tabs don't count). */
-export const hiddenCount = (text: string) => [...text.matchAll(CONTROL)].filter(m => m[0] !== "\t").length;
 
 /** The card with every piece of text made visible(). */
 function shown(card: QuestionCard): QuestionCard {
@@ -402,7 +386,7 @@ export interface ExplainButton {
   run: () => Promise<string>;
 }
 export interface AskOptions {
-  /** Adds an Explain button. Its answer joins the card under the call; the question stays open. */
+  /** Adds an Explain button. Its answer opens in a reading view over the card; the question stays open. */
   explain?: ExplainButton;
   /** How to measure text; pi-tui's helpers by default. */
   loadMeasure?: () => Promise<Measure>;
@@ -410,18 +394,19 @@ export interface AskOptions {
   out?: { label?: string; note?: string; adjust?: number };
 }
 
-/** The card with an explanation block (or its progress) right after the first block, the call. */
-function withExplanation(card: QuestionCard, block: CodeBlock): QuestionCard {
-  const blocks = card.blocks ?? [];
-  return { ...card, blocks: [...blocks.slice(0, 1), { ...block, prose: true }, ...blocks.slice(1)] };
-}
-const explained = (by: string, text: string): CodeBlock => ({ label: `explained by ${by} · AI-written, can be wrong`, text });
-const failed = (error: unknown): CodeBlock => ({ label: "couldn't explain", text: error instanceof Error ? error.message : String(error) });
+/** The button the Explain/Read action shows as: "Read explanation" once an answer is cached. */
+const readLabel = (read: { by: string; text: string } | undefined, explain: ExplainButton): string =>
+  read ? "Read explanation" : explain.label;
+
+/** The explanation as a plain prompt for a select-only host: provenance, the text, and nothing else. */
+const readPrompt = (read: { by: string; text: string }): string =>
+  `Command explanation\n\nby ${read.by} · AI-written, can be wrong\n\n${read.text}`;
 
 /**
  * Ask a card question and return the chosen option's label, or undefined if the user pressed Esc.
  * Draws the card in pi's terminal UI; elsewhere it uses ctx.ui.select with plainPrompt().
- * The Explain button never answers the question: after it, the same choices are offered again.
+ * The Explain button never answers the question: it opens a reading view, and after it the same
+ * choices are offered again. A finished answer is kept, so reading it again asks the model nothing.
  */
 export async function askCard(ctx: CardContext, card: QuestionCard, { explain, loadMeasure = loadPiMeasure, out }: AskOptions = {}): Promise<string | undefined> {
   const answer = (label: string | undefined, note?: string, adjust?: number): string | undefined => {
@@ -431,49 +416,73 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
   // Hosts that only have ctx.ui.select can't move the scope arrows: each adjustable label shows
   // its default value instead of the {value} marker.
   const labels = (card.options ?? []).map(option => option.label.replace(/\{value\}/g, () => option.adjust?.choices[option.adjust.index] ?? ""));
-  const button: CardOption[] = explain ? [{ label: explain.label, kind: "explain" }] : [];
   if (ctx.mode !== "tui" || !ctx.ui.custom) {
-    let current = card;
-    let offer = !!explain;
+    let read: { by: string; text: string } | undefined;
     for (;;) {
       // The host shows labels as they are, so show visible() ones and map the answer back.
-      const offered = offer ? [...labels, explain!.label] : labels;
-      const picked = await ctx.ui.select(plainPrompt(current), offered.map(visible));
+      const offered = explain ? [...labels, readLabel(read, explain)] : labels;
+      const picked = await ctx.ui.select(plainPrompt(card), offered.map(visible));
       const choice = picked === undefined ? undefined : offered[offered.map(visible).indexOf(picked)] ?? picked;
-      if (!offer || choice !== explain!.label) return answer(choice);
-      offer = false;
-      current = withExplanation(card, await explain!.run().then(text => explained(explain!.by, text), failed));
+      if (!explain || choice !== readLabel(read, explain)) return answer(choice);
+      if (!read) {
+        try { read = { by: explain!.by, text: await explain!.run() }; }
+        catch (error) {
+          // A failed read is not an answer and not authoritative: it says so and offers only the way back.
+          await ctx.ui.select(visible(`couldn't explain — ${error instanceof Error ? error.message : String(error)}`), ["Back to the choices"]);
+          continue;
+        }
+      }
+      // Reading the explanation is separate from deciding: its own prompt, only a way back.
+      await ctx.ui.select(visible(readPrompt(read)), ["Back to the choices"]);
     }
   }
   const measure = await loadMeasure().catch(() => plainMeasure);
   const blocked = { kind: card.tone === "info" ? "question" as const : "permission" as const, message: card.lead };
   return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
     let selected = 0;
-    let shown: QuestionCard = { ...card, options: [...(card.options ?? []), ...button] };
     let finished = false;
     let cache: { width: number; rows: number | undefined; lines: string[] } | undefined;
-    // While the explainer works: when it started, and the timer that animates the spinner.
-    let working: { by: string; since: number; timer: ReturnType<typeof setInterval> } | undefined;
-    const refresh = () => { cache = undefined; if (!finished) tui.requestRender(); };
-    const count = () => shown.options?.length ?? 0;
+    // The explanation reads in its own view, not on the card: `read` caches a finished answer so
+    // "Read explanation" reopens it without asking the model again, and `reader` is the open view.
+    let read: { by: string; text: string } | undefined;
+    let reader: { status: "loading" | "ready" | "error"; by: string; text: string } | undefined;
+    let readerScroll = 0, readerRoom = 1, readerMax = 0;
+    let readerCache: { key: string; lines: string[] } | undefined;
+    // The one in-flight explain request: when it started, and the interval animating its spinner.
+    // Reopening the reader while it runs reuses it — the model is never asked twice.
+    let pendingSince: number | undefined;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const refresh = () => { cache = undefined; readerCache = undefined; if (!finished) tui.requestRender(); };
+    const options = (): CardOption[] => explain ? [...(card.options ?? []), { label: readLabel(read, explain), kind: "explain" }] : [...(card.options ?? [])];
+    const current = (): QuestionCard => ({ ...card, options: options() });
+    const count = () => current().options?.length ?? 0;
     const move = (by: number) => { selected = (selected + by + count()) % count(); refresh(); };
-    const stopWorking = () => { if (working) clearInterval(working.timer); working = undefined; };
+    const stopTimer = () => { if (timer) clearInterval(timer); timer = undefined; };
     // A one-line note for what DAVE is told, typed after Tab; noting is true while it is being edited.
     let note = "", noting = false;
-    const finish = (result: string | undefined) => { finished = true; stopWorking(); done(answer(result, note || undefined, card.options?.[selected]?.adjust?.index)); };
-    /** The card as it looks right now: with the spinner frame for this moment while explaining. */
-    const current = (): QuestionCard => working
-      ? { ...withExplanation(card, { label: `${spinnerFrame()} explaining · ${elapsed(working.since)}`, text: `Asking ${working.by} in a clean session, with only this call to go on.` }), options: card.options }
-      : shown;
-    const startExplaining = ({ by, run }: ExplainButton) => {
-      // The button goes while it works, and comes back only if explaining failed.
-      working = { by, since: Date.now(), timer: setInterval(refresh, FRAME_MS) };
-      selected = 0;
+    const finish = (result: string | undefined) => { finished = true; stopTimer(); done(answer(result, note || undefined, card.options?.[selected]?.adjust?.index)); };
+    /** The Explain button, freshly pressed: the reader opens on "asking…" at once. */
+    const startExplaining = () => {
+      reader = { status: "loading", by: explain!.by, text: "" };
+      readerScroll = 0;
+      if (pendingSince === undefined) {
+        pendingSince = Date.now();
+        timer = setInterval(refresh, FRAME_MS);
+        explain!.run().then(
+          // A late answer after Esc only warms the cache — it never reopens the view on its own.
+          text => { if (finished) return; read = { by: explain!.by, text }; if (reader?.status === "loading") reader = { status: "ready", by: explain!.by, text }; },
+          error => { if (finished) return; if (reader?.status === "loading") reader = { status: "error", by: explain!.by, text: `Couldn't get an explanation: ${error instanceof Error ? error.message : String(error)}` }; },
+        ).finally(() => { pendingSince = undefined; stopTimer(); refresh(); });
+      }
       refresh();
-      run().then(
-        text => { shown = { ...withExplanation(card, explained(by, text)), options: card.options }; },
-        error => { shown = { ...withExplanation(card, failed(error)), options: [...(card.options ?? []), ...button] }; },
-      ).finally(() => { stopWorking(); refresh(); });
+    };
+    const openReader = () => { reader = { status: "ready", by: read!.by, text: read!.text }; readerScroll = 0; refresh(); };
+    // Back out of the reader: the card returns with the pointer on the explain/read action.
+    const backToCard = () => {
+      reader = undefined; readerScroll = 0;
+      const i = options().findIndex(o => o.kind === "explain");
+      if (i >= 0) selected = i;
+      refresh();
     };
     // A tall card scrolls inside the terminal's height, with the options pinned (see renderCardView).
     let scroll = 0, room = 0, started = false;
@@ -483,16 +492,15 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
     };
     const lay = (width: number): CardWindow => {
       const rows = termRows();
-      const card = working ? current() : shown;
       const noteLine = noting ? note : undefined;
-      if (!rows) return renderCardView(card, selected, width, theme, measure, { rows: Number.MAX_SAFE_INTEGER, scroll: 0, noteLine });
-      let result = renderCardView(card, selected, width, theme, measure, { rows, scroll, noteLine });
+      if (!rows) return renderCardView(current(), selected, width, theme, measure, { rows: Number.MAX_SAFE_INTEGER, scroll: 0, noteLine });
+      let result = renderCardView(current(), selected, width, theme, measure, { rows, scroll, noteLine });
       // On first sight, start where the highlighted (risky) line is, if it would be out of view.
       if (!started) {
         started = true;
         if (result.maxScroll > 0 && result.focus >= result.room - 1) {
           scroll = Math.min(result.maxScroll, Math.max(0, result.focus - 2));
-          result = renderCardView(card, selected, width, theme, measure, { rows, scroll });
+          result = renderCardView(current(), selected, width, theme, measure, { rows, scroll });
         }
       }
       scroll = result.scroll;
@@ -500,14 +508,38 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
       return result;
     };
     const page = (by: number) => { const before = scroll; scroll = Math.max(0, scroll + by * Math.max(1, room - 2)); refresh(); if (scroll === before) cache = undefined; };
+    /** The open reader view as lines, keeping readerScroll/readerRoom honest as space changes. */
+    const readerView = (width: number): string[] => {
+      const rows = termRows() ?? Number.MAX_SAFE_INTEGER;
+      const showing = reader!.status === "loading"
+        ? { by: reader!.by, text: `${spinnerFrame()} Asking ${reader!.by} in a clean session, with only this call to go on — ${elapsed(pendingSince ?? Date.now())}`, status: "loading" as const }
+        : { by: reader!.by, text: reader!.text, status: reader!.status };
+      const key = `${width}|${rows}|${readerScroll}|${showing.status}|${showing.text}`;
+      if (readerCache?.key !== key) {
+        const view = renderExplanationReader(showing, width, rows, readerScroll, theme, measure);
+        readerScroll = view.scroll; readerRoom = view.room; readerMax = view.maxScroll;
+        readerCache = { key, lines: view.lines };
+      }
+      return readerCache.lines;
+    };
     return {
       render(width) {
+        if (reader) return readerView(width);
         const rows = termRows();
-        if (working) return lay(width).lines; // animating: no cache
         if (cache?.width !== width || cache.rows !== rows) cache = { width, rows, lines: lay(width).lines };
         return cache.lines;
       },
       handleInput(data) {
+        if (reader) {
+          // The reader scrolls and goes back — nothing else. Its keys can't reach the card's options.
+          if (keys.matches(data, "tui.select.up")) readerScroll = Math.max(0, readerScroll - 1);
+          else if (keys.matches(data, "tui.select.down")) readerScroll = Math.min(readerMax, readerScroll + 1);
+          else if (keys.matches(data, "tui.select.pageUp")) readerScroll = Math.max(0, readerScroll - Math.max(1, readerRoom - 1));
+          else if (keys.matches(data, "tui.select.pageDown")) readerScroll = Math.min(readerMax, readerScroll + Math.max(1, readerRoom - 1));
+          else if (data === "\r" || data === "\x1b" || keys.matches(data, "tui.select.confirm") || keys.matches(data, "tui.select.cancel")) backToCard();
+          refresh();
+          return;
+        }
         if (noting) {
           // While the note is open the keyboard types into it; Enter, Esc or Tab close it.
           if (data === "\r" || data === "\x1b" || data === "\t") { noting = false; refresh(); }
@@ -531,12 +563,12 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
         else if (keys.matches(data, "tui.select.cancel")) finish(undefined);
         else if (keys.matches(data, "tui.select.confirm")) {
           const label = current().options?.[selected]?.label;
-          if (explain && label === explain.label) startExplaining(explain);
+          if (explain && label === readLabel(read, explain)) (read ? openReader : startExplaining)();
           else finish(label);
         }
       },
-      invalidate() { cache = undefined; },
-      dispose: stopWorking,
+      invalidate() { cache = undefined; readerCache = undefined; },
+      dispose() { finished = true; stopTimer(); },
     };
   }, { blocked });
 }

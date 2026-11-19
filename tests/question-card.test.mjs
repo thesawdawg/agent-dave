@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {askCard, plainMeasure, plainPrompt, renderCard, renderCardView} from '../.pi/lib/question-card.ts';
+import {renderExplanationReader} from '../.pi/lib/explanation-reader.ts';
 
 /** A fake theme that emits real ANSI, so tests can check that styling doesn't change visible width. */
 const CODES = {accent: 36, muted: 90, dim: 2, success: 32, error: 31, warning: 33, text: 39, border: 90, mdCodeBlock: 37};
@@ -66,31 +67,86 @@ test('a card without options is read-only: no pointer, no key hints', () => {
   assert.match(plain(lines.at(-1)), /^╰─+╯$/);
 });
 
-test('Explain shows the answer inside the card and keeps the question open', async () => {
-  const explain = {label: 'Explain command', by: 'fake/model', run: async () => 'Deletes the build folder.'};
-  let shown, working;
-  const tuiCtx = {mode: 'tui', ui: {custom: async factory => {
-    let result;
-    const view = factory({requestRender() {}}, theme, {matches: (data, id) => data === id}, r => { result = r; });
-    view.handleInput('tui.select.up'); // wraps to the last option: Explain command
-    view.handleInput('tui.select.confirm');
-    working = view.render(80).map(plain);
-    await new Promise(setImmediate);
-    shown = view.render(80).map(plain);
-    view.handleInput('tui.select.confirm');
-    return result;
-  }}};
-  assert.equal(await askCard(tuiCtx, card, {explain, loadMeasure: async () => plainMeasure}), 'Yes, once');
-  assert.ok(working.some(l => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] explaining · 0s/.test(l)), 'a spinner while it works');
-  assert.ok(shown.some(l => l.includes('Deletes the build folder.')));
-  assert.ok(shown.some(l => l.includes('fake/model')));
-  assert.ok(!shown.some(l => l.includes('Explain command')), 'the button goes once used');
+test('Explain opens a reading view: it scrolls, never answers, and reopens from cache', async () => {
+  const command = 'rm -r build/ && echo ' + 'x'.repeat(150);
+  const explainText = Array.from({length: 30}, (_, i) => `point ${i}: ` + 'word '.repeat(9)).join('\n\n');
+  let runs = 0, component, result, release;
+  const explain = {label: 'Explain command', by: 'fake/model', run: () => { runs++; return new Promise(r => { release = () => r(explainText); }); }};
+  const keys = {matches: (data, id) => data === id};
+  const ctx = {mode: 'tui', ui: {custom: (factory) => new Promise(resolve => {
+    component = factory({terminal: {rows: 14}, requestRender() {}}, theme, keys, value => { result = value; resolve(value); });
+  })}};
+  const review = {...card, blocks: [{label: 'bash', text: command}], options: [{label: 'Yes, once', kind: 'yes', key: 'y'}, {label: 'No', kind: 'no', key: 'n'}]};
+  const asked = askCard(ctx, review, {explain, loadMeasure: async () => plainMeasure});
+  const view = () => component.render(32).map(plain); // narrow and short on purpose
+  await new Promise(r => setTimeout(r, 0));
+  component.handleInput('tui.select.down'); // options: Yes, No, Explain command
+  component.handleInput('tui.select.down');
+  component.handleInput('tui.select.confirm');
+  const loading = view();
+  assert.ok(loading.some(l => l.includes('Command explanation')), 'the reader opens at once');
+  assert.ok(loading.some(l => l.includes('fake/model')) && loading.some(l => /Asking/.test(l)), 'a loading view while it works');
+  assert.ok(!loading.some(l => l.includes('Yes, once')), 'no decision options in the reader');
+  component.handleInput('\x1b'); // Esc while the request is still in flight
+  const cardBack = view();
+  assert.ok(cardBack.some(l => l.includes('Yes, once')) && cardBack.some(l => /❯.*Explain command/.test(l)), 'back to the review, pointer on Explain');
+  component.handleInput('tui.select.confirm'); // reopen while pending: same request, no second run
+  assert.ok(view().some(l => /Asking/.test(l)), 'the reader reopens on the in-flight request');
+  assert.equal(runs, 1, 'a pending request is reused, not repeated');
+  release();
+  await new Promise(r => setTimeout(r, 0));
+  const top = view();
+  assert.ok(top.some(l => l.includes('point 0')), 'the answer opens at the top');
+  assert.ok(top.every(l => [...l].length <= 32), 'no line overflows the narrow view');
+  assert.ok(!top.some(l => l.includes('Yes, once') || l.includes('rm -r')), 'no command or choices clutter');
+  component.handleInput('y'); // a card key must not answer from inside the reader
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(result, undefined);
+  assert.ok(view().some(l => l.includes('Command explanation')), 'still reading');
+  for (let i = 0; i < 30; i++) component.handleInput('tui.select.pageDown');
+  const last = view();
+  assert.ok(last.some(l => l.includes('point 29')), 'the last line is reachable in a short terminal');
+  for (let i = 0; i < 30; i++) component.handleInput('tui.select.pageUp');
+  assert.ok(view().some(l => l.includes('point 0')), 'scrolling back up reaches the top again');
+  component.handleInput('\x1b'); // Esc: back to the review, unanswered
+  const back = view();
+  assert.ok(back.some(l => l.includes('Yes, once')), 'the review card returns');
+  assert.ok(back.some(l => /❯.*Read explanation/.test(l)), 'the pointer lands on Read explanation');
+  component.handleInput('tui.select.confirm'); // reopen: cached, no second model call
+  await new Promise(r => setTimeout(r, 0));
+  assert.ok(view().some(l => l.includes('point 0')));
+  assert.equal(runs, 1, 'reopening reads the cache');
+  component.handleInput('\x1b');
+  component.handleInput('y');
+  assert.equal(await asked, 'Yes, once');
+});
 
+test('on a select-only host the explanation is read separately, then Back returns to the choices', async () => {
+  const explain = {label: 'Explain command', by: 'fake/model', run: async () => 'Deletes the build folder.\n\nSecond paragraph.'};
   const asked = [];
-  const rpcCtx = {mode: 'rpc', ui: {select: async (prompt, labels) => { asked.push({prompt, labels}); return asked.length === 1 ? 'Explain command' : 'No'; }}};
-  assert.equal(await askCard(rpcCtx, card, {explain}), 'No');
-  assert.ok(asked[0].labels.includes('Explain command'));
-  assert.ok(asked[1].prompt.includes('Deletes the build folder.') && !asked[1].labels.includes('Explain command'));
+  const ctx = {mode: 'rpc', ui: {select: async (prompt, labels) => {
+    asked.push({prompt, labels});
+    return asked.length === 1 ? 'Explain command' : asked.length === 2 ? 'Back to the choices' : 'No';
+  }}};
+  assert.equal(await askCard(ctx, card, {explain}), 'No');
+  assert.match(asked[1].prompt, /Command explanation/);
+  assert.ok(asked[1].prompt.includes('fake/model') && asked[1].prompt.includes('Deletes the build folder.'));
+  assert.ok(!asked[1].prompt.includes(card.blocks[0].text), 'the reading view carries no command blob');
+  assert.deepEqual(asked[1].labels, ['Back to the choices'], 'the reading view only offers the way back');
+  assert.ok(asked[2].labels.includes('Read explanation'), 'the answer stays cached as a re-open');
+});
+
+test('the reader shrinks its title when narrow and moves a tall provenance into the scrollable body', () => {
+  const longBy = 'provider/' + 'x'.repeat(40);
+  const text = Array.from({length: 20}, (_, i) => `para ${i}`).join('\n');
+  const narrow = renderExplanationReader({by: 'fake/model', text, status: 'ready'}, 21, 9, 0, theme, plainMeasure);
+  assert.ok(narrow.lines[0].includes('Explanation') && !narrow.lines[0].includes('Command explanation'), 'short title when the full one overflows');
+  assert.ok(narrow.lines.every(l => [...plain(l)].length <= 21));
+  const tall = renderExplanationReader({by: longBy, text, status: 'ready'}, 40, 10, 0, theme, plainMeasure).lines.map(plain);
+  assert.ok(!tall.slice(0, 4).some(l => l.includes('provider')), 'a wrapped provenance is not pinned');
+  assert.ok(tall.slice(0, 4).some(l => l.includes('AI-written, can be wrong')), 'a short note stays pinned');
+  const bottom = renderExplanationReader({by: longBy, text, status: 'ready'}, 40, 10, 99, theme, plainMeasure).lines.map(plain).join('');
+  assert.ok(bottom.includes('provider/xxxxx') && bottom.includes('can be wrong'), 'the full provenance scrolls at the bottom');
 });
 
 test('a card shows control and direction characters instead of obeying them', () => {
