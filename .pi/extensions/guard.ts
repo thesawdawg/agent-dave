@@ -16,6 +16,7 @@ import { yieldToLoadedCopy } from "../lib/single-copy.ts";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { askCard, hiddenCount, plainPrompt, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
 import { baseWord, shellSteps, squash, withoutComments, type Step } from "../lib/guard-command.ts";
+import { heredocLabel, heredocPreview, leadingHeredoc } from "../lib/guard-heredoc.ts";
 import { arrayElementSource } from "../lib/jsonc-source.ts";
 import { blockedCards, type BlockedCard } from "../lib/blocked-card.ts";
 import { EXPLAIN_TIMEOUT_MS, explainCall } from "../lib/command-explainer.ts";
@@ -68,7 +69,7 @@ const FALLBACK: Omit<Config, "source"> = {
   readOnlyCommands: "allow",
   destructiveTools: "ask",
   noOneToAsk: "never",
-  compoundCommands: "each-step",
+  compoundCommands: "whole",
   judgeRules: JUDGE_DEFAULTS,
   models: MODEL_DEFAULTS,
 };
@@ -219,12 +220,15 @@ const SYSTEM_DIRS = /^(\/(etc|boot|bin|sbin|usr|lib|lib64|system|dev|proc|sys|op
  * your home folder written as ~, --recursive and --force as -r and -f, and a literal cd followed,
  * so "cd ~ && rm -rf *" reads as "rm -rf ~/*".
  */
-function stepsAsRun(line: string, cwd: string): string[] {
+/** A command's steps the way this call is judged: heredocs group only for Bash, so PowerShell never hides a purported POSIX payload. */
+const stepsFor = (command: string, toolName: string): Step[] => shellSteps(command, 0, 0, toolName === "bash");
+
+function stepsAsRun(line: string, cwd: string, heredocs = false): string[] {
   const home = os.homedir();
   const tilde = (p: string) => (p === home || p.startsWith(home + "/") ? "~" + p.slice(home.length) : p);
   const out: string[] = [];
   let dir: string | undefined = cwd;
-  for (const step of shellSteps(line)) {
+  for (const step of shellSteps(line, 0, 0, heredocs)) {
     const words = step.variants[0].map((w) => {
       // $HOME anywhere in a word is the home folder; "/./", "/../" and "//" are folded away ("rm -rf /etc/." is "rm -rf /etc").
       let t = expandHome(w.text);
@@ -244,12 +248,12 @@ function stepsAsRun(line: string, cwd: string): string[] {
 function catastropheIn(toolName: string, input: Record<string, unknown>, cwd: string): string | undefined {
   if (SHELLS.has(toolName)) {
     const line = String(input.command ?? "").replaceAll("\\", "/");
-    const pieces = [line, ...[...line.matchAll(/'([^']*)'|"((?:\/.|[^"])*)"/g)].map((m) => m[1] ?? m[2]), ...stepsAsRun(String(input.command ?? ""), cwd)];
+    const pieces = [line, ...[...line.matchAll(/'([^']*)'|"((?:\/.|[^"])*)"/g)].map((m) => m[1] ?? m[2]), ...stepsAsRun(String(input.command ?? ""), cwd, toolName === "bash")];
     for (const c of CATASTROPHES) if (pieces.some((p) => c.test(p, cwd))) return c.what;
   }
   if (SHELLS.has(toolName)) {
     // A redirect or rm/mv/tee/touch/cp… that lands in a system folder. /dev is left to the disk patterns (> /dev/null is everywhere).
-    const hit = shellPaths(String(input.command ?? ""), cwd).find((t) => t.changes && !t.glob && !/^\/dev(\/|$)/.test(t.abs) && SYSTEM_DIRS.test(t.abs.replaceAll("\\", "/")));
+    const hit = shellPaths(String(input.command ?? ""), cwd, toolName === "bash").find((t) => t.changes && !t.glob && !/^\/dev(\/|$)/.test(t.abs) && SYSTEM_DIRS.test(t.abs.replaceAll("\\", "/")));
     if (hit) return SYSTEM_WRITE;
   }
   if (WRITES.has(toolName) && typeof input.path === "string") {
@@ -549,24 +553,53 @@ export default function (pi: ExtensionAPI) {
   const STEP_ICON: Record<Mode, string> = { allow: "✔", ask: "◆", never: "✖", check: "?" };
   const MAX_STEPS_SHOWN = 8;
 
+  /** The card blocks for a command with heredocs: one bounded preview per unit, and the rest of the line — the suffix in particular — always in plain sight. */
+  function heredocBlocks(command: string, parsed: Step[]): CodeBlock[] {
+    const blocks: CodeBlock[] = [];
+    let cursor = 0;
+    for (const s of parsed) {
+      const hd = s.heredoc;
+      if (!hd || s.nested) continue;
+      // Operators between blocks stay visible — "&& rm x" is shown as "&& rm x", never "rm x".
+      const before = command.slice(cursor, s.start).trim();
+      if (before) blocks.push({ label: "the rest of the command", text: before });
+      blocks.push({ label: heredocLabel(hd), text: heredocPreview(hd) });
+      cursor = hd.end;
+    }
+    const tail = command.slice(cursor).trim();
+    if (tail) blocks.push({ label: "then", text: tail });
+    return blocks;
+  }
+
+  /** A step as a row in a card: a heredoc is its label ("Run inline Python · 3 lines"), anything else its text. */
+  function stepRow(parsed: Step[], i: number, text: string): string {
+    const hd = parsed[i]?.heredoc;
+    return hd ? heredocLabel(hd) : brief(text);
+  }
+
   /** A decision as card content: the call with what matched highlighted, the deciding rule, and why. */
-  function explainDecision(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string) {
+  function explainDecision(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, preview = false) {
     const steps = d.steps && d.steps.length > 1 ? d.steps : undefined;
     const call = subject(toolName, input);
-    const blocks: CodeBlock[] = [{ ...call, label: steps ? `${call.label} · ${steps.length} steps` : call.label, highlights: d.hits }];
+    const parsed = SHELLS.has(toolName) ? stepsFor(call.text, toolName) : [];
+    const previews = preview && parsed.some((s) => s.heredoc && !s.nested);
+    const blocks: CodeBlock[] = previews
+      ? heredocBlocks(call.text, parsed)
+      : [{ ...call, label: steps ? `${call.label} · ${steps.length} steps` : call.label, highlights: d.hits }];
     const details: Array<[string, string]> = [["why", d.source]];
     if (d.rule) blocks.push(ruleBlock(config, d.rule, cwd));
     if (steps) {
       // One row per step. The ones that aren't allowed come first and are never cut; allowed ones fill the rest.
       const risky = steps.filter((s) => s.mode !== "allow"), fine = steps.filter((s) => s.mode === "allow");
       const room = Math.max(0, MAX_STEPS_SHOWN - risky.length);
-      [...risky, ...fine.slice(0, room)].forEach((s, i) => details.push([i ? "" : "steps", `${STEP_ICON[s.mode]} ${brief(s.text)} · ${stepVerdict(s)}`]));
+      [...risky, ...fine.slice(0, room)].forEach((s, i) => details.push([i ? "" : "steps", `${STEP_ICON[s.mode]} ${stepRow(parsed, steps.indexOf(s), s.text)} · ${stepVerdict(s)}`]));
       if (fine.length > room) details.push(["", `… ${fine.length - room} more allowed steps`]);
-      if (d.hits?.length) details.push(["match", "highlighted: what the steps that aren't allowed matched"]);
-    } else if (d.hits?.length) {
+      if (d.hits?.length && !previews) details.push(["match", "highlighted: what the steps that aren't allowed matched"]);
+    } else if (d.hits?.length && !previews) {
       details.push(d.rule ? ["match", `highlighted: what ${d.rule.n === 0 ? "the session pattern" : `rule ${d.rule.n}`} matched`] : ["unknown", "highlighted: the parts no allow rule covers"]);
     }
     details.push(...warnings(call.text, d.steps));
+    if (parsed.some((s) => s.heredoc && !s.heredoc.literal)) details.push(["warning", "a heredoc with a bare delimiter expands variables and $(…) when it runs — its contents are only known then"]);
     return { blocks, details };
   }
 
@@ -687,7 +720,7 @@ export default function (pi: ExtensionAPI) {
 
   /** What a call touches that's on the built-in lists (guard-protect.ts), with how it touches it. */
   function protectedTouches(toolName: string, input: Record<string, unknown>, cwd: string) {
-    const touched = SHELLS.has(toolName) ? shellPaths(String(input.command ?? ""), cwd) : toolPaths(toolName, input, cwd);
+    const touched = SHELLS.has(toolName) ? shellPaths(String(input.command ?? ""), cwd, toolName === "bash") : toolPaths(toolName, input, cwd);
     return touched.flatMap((t) => {
       const p = t.glob ? (globMayHitSecret(t.abs, cwd) ? { level: "secret" as const, what: "files a pattern could match, including secrets" } : undefined)
         : protection(t.abs, cwd) ?? insideProtection(t.abs, cwd, { write: t.access === "write", readsAll: t.readsAll });
@@ -842,7 +875,7 @@ export default function (pi: ExtensionAPI) {
   function pendingsOf(d: Decision, toolName: string, input: Record<string, unknown>): Pending[] {
     if (!SHELLS.has(toolName) || !d.steps?.length)
       return [{ decision: { start: 0, end: 0, text: toolName, mode: d.mode, why: d.why, source: d.source, rule: d.rule }, facts: d.effect ?? EMPTY_FACTS(d.why) }];
-    const steps = shellSteps(String(input.command ?? ""));
+    const steps = stepsFor(String(input.command ?? ""), toolName);
     return d.steps.map((s, i) => ({ decision: s, step: steps[i], facts: s.effect ?? EMPTY_FACTS(s.why) })).filter((p) => p.decision.mode !== "allow");
   }
 
@@ -925,11 +958,17 @@ export default function (pi: ExtensionAPI) {
     return saved;
   }
 
-  /** More → Block always: a "never" rule in the project's policy file (the user file when there is none). */
+  /** More → Block always: a "never" rule in the project's policy file (the user file when there is none).
+   *  A call with a heredoc is never written into the policy — the body could hold secrets, and an
+   *  exact rule would widen into blocking the whole program. "No" once still works. */
   async function blockAlways(ctx: any, toolName: string, input: Record<string, unknown>): Promise<boolean> {
     const file = policyFiles(ctx.cwd).project ?? policyFiles(ctx.cwd).user;
     if (!file) { ctx.ui.notify(`guard: there is no policy file (${CONFIG} or ${USER_SOURCE}) to save a rule in.`, "warning"); return false; }
     const command = SHELLS.has(toolName) ? String(input.command ?? "") : undefined;
+    if (command !== undefined && leadingHeredoc(command) !== undefined) {
+      ctx.ui.notify("guard: a heredoc can't be saved as a never rule — its body may hold secrets. Say No once instead.", "warning");
+      return false;
+    }
     const rule = command !== undefined
       ? { command: squash(command), exact: true, mode: "never", why: `run "${brief(command)}" (blocked by you)` }
       : { tool: toolName, mode: "never", why: `use ${toolName} (blocked by you)` };
@@ -949,6 +988,12 @@ export default function (pi: ExtensionAPI) {
   const BACK: CardOption = { label: "Back", kind: "no" };
   const said = `Don't try another way; ask the user what to do instead.`;
 
+  /** Told to DAVE when a step was refused: which step, its text, the note, and that nothing ran. */
+  const declinedReason = (x: { index: number; text: string; note?: string }) =>
+    `guard: you declined step ${x.index + 1} ("${brief(x.text)}")${x.note ? ` — ${x.note}` : ""}; the call was blocked and nothing ran. ` +
+    `If the user asked for something different there, make a new call that changes only that step to what they indicated — otherwise ask what to do instead. ` +
+    `Don't repeat it, substitute your own alternative, or reuse this call's one-time approvals.${RULES_HINT}`;
+
   /**
    * The approval card. y answers once; a remembers each pending step at its scope (arrow keys widen it
    * for a single step, each step's default otherwise); n refuses and can carry a note for DAVE (Tab);
@@ -962,25 +1007,34 @@ export default function (pi: ExtensionAPI) {
     const ladders = list.map((p) => rungsOf(p, locked, ctx.cwd, toolName));
     const savable = ladders.filter((l) => l.rungs.length);
     const adjust = list.length === 1 && savable.length ? { choices: savable[0].rungs.map((r) => r.label), index: savable[0].defaultIndex } : undefined;
-    const { blocks, details } = explainDecision(config, d, toolName, input, ctx.cwd);
     const command = SHELLS.has(toolName) ? String(input.command ?? "") : undefined;
+    const hasHeredoc = command !== undefined && stepsFor(command, toolName).some((s) => s.heredoc && !s.nested);
+    const fullView = explainDecision(config, d, toolName, input, ctx.cwd);
+    const previewView = hasHeredoc ? explainDecision(config, d, toolName, input, ctx.cwd, true) : undefined;
+    const extras: Array<[string, string]> = [];
     const times = command !== undefined ? onceAnswered(command) : 0;
-    if (times >= 3) details.push(["again", `you have said "Yes, once" to this ${times} times — press a to stop the asking`]);
-    if (sensitive) details.push(["protected", `this changes ${sensitive}; it asks every time`]);
-    if (list.some((p) => personOnly(p.facts))) details.push(["floor", "this needs a person every time: no saved answer or checker may cover it"]);
+    if (times >= 3) extras.push(["again", `you have said "Yes, once" to this ${times} times — press a to stop the asking`]);
+    if (sensitive) extras.push(["protected", `this changes ${sensitive}; it asks every time`]);
+    if (list.some((p) => personOnly(p.facts))) extras.push(["floor", "this needs a person every time: no saved answer or checker may cover it"]);
     const options: CardOption[] = [
       { label: "Yes, once", key: "y", kind: "yes" },
-      ...(savable.length ? [{ label: list.length > 1 ? "Yes, and don't ask again for these steps" : "Yes, and don't ask again for: {value}", key: "a", kind: "always" as const, ...(adjust ? { adjust } : {}) }] : []),
+      ...(savable.length ? [{ label: list.length === 1 ? "Yes, and don't ask again for: {value}" : savable.length < list.length ? "Yes, and remember the steps that can be saved" : "Yes, and don't ask again for these steps", key: "a", kind: "always" as const, ...(adjust ? { adjust } : {}) }] : []),
       { label: "No", key: "n", kind: "no", notePrompt: "why it's refused" },
       { label: MORE, key: "m", kind: "more" },
     ];
+    let full = false;
     for (;;) {
       const out: { label?: string; note?: string; adjust?: number } = {};
+      const view = full || !previewView ? fullView : previewView;
       const choice = await askCard(ctx, approval({
         tone: d.capped || d.personOnly ? "danger" : "ask",
-        lead: `DAVE wants to ${d.why}. Allow it?`, blocks, details, options,
+        lead: `DAVE wants to ${d.why}. Allow it?`,
+        blocks: view.blocks,
+        details: [...view.details, ...extras],
+        options: [...options, ...(previewView ? [{ label: full ? "Preview" : "Full source", key: "v", kind: "more" as const }] : [])],
       }), { explain: button, out });
       if (choice) trace.answers.push(choice + (out.note ? ` (note: ${out.note})` : ""));
+      if (choice === "Full source" || choice === "Preview") { full = !full; continue; }
       if (choice === "Yes, once") return undefined;
       if (choice?.startsWith("Yes, and")) {
         const saved = await remember(ctx, d, toolName, list, out.adjust, "project", button);
@@ -993,6 +1047,7 @@ export default function (pi: ExtensionAPI) {
         if (picked === "back") continue;
         if (picked === "changed") return gate(event, ctx, trace, sensitive);
         if (picked === "allow") return undefined;
+        if (typeof picked === "object") return { block: true, reason: declinedReason(picked.declined) };
         if (picked === "never") return { block: true, reason: `guard: the user blocked this for good. ${said}` };
         return { block: true, reason: `guard: the user closed the approval; this call was not approved. ${said}` };
       }
@@ -1001,19 +1056,25 @@ export default function (pi: ExtensionAPI) {
   }
 
   /** The More menu: per-step answers, session-only, everywhere, a never rule, the dial. */
-  async function moreMenu(ctx: any, config: Config, d: Decision, event: any, input: Record<string, unknown>, trace: Trace, list: Pending[], locked: boolean, button?: ExplainButton): Promise<"back" | "allow" | "never" | "closed" | "changed"> {
+  async function moreMenu(ctx: any, config: Config, d: Decision, event: any, input: Record<string, unknown>, trace: Trace, list: Pending[], locked: boolean, button?: ExplainButton): Promise<"back" | "allow" | "never" | "closed" | "changed" | { declined: Declined }> {
+    const command = SHELLS.has(event.toolName) ? String(input.command ?? "") : undefined;
+    const parsed = command !== undefined ? stepsFor(command, event.toolName) : [];
+    const hasHeredoc = parsed.some((s) => s.heredoc && !s.nested);
+    // Never write heredoc text into the policy: the body could hold secrets. "No" once still works.
+    const hdLike = command !== undefined && leadingHeredoc(command) !== undefined;
     const options: CardOption[] = [
       ...(list.length > 1 ? [{ label: "Answer each step separately", kind: "more" as const }] : []),
       ...(list.some((p, i) => rungsOf(p, locked, ctx.cwd, event.toolName).rungs.length)
         ? [{ label: "This session only", kind: "yes" as const }, { label: "Everywhere (all projects)", kind: "always" as const }] : []),
-      { label: "Block always (save a never rule)", kind: "no" },
+      ...(hdLike ? [] : [{ label: "Block always (save a never rule)", kind: "no" as const }]),
       // The dial is offered only where the dial itself asked the question (a rule's ask stands).
       ...(d.source.startsWith("dial ") ? [{ label: TURN_DIAL, kind: "more" as const }] : []),
       BACK,
     ];
     const picked = await askCard(ctx, approval({
       lead: "More for this call:",
-      blocks: [subject(event.toolName, input)],
+      // A heredoc stays a bounded preview here too — the full source is one `v` away on the main card.
+      blocks: hasHeredoc && command !== undefined ? heredocBlocks(command, parsed) : [subject(event.toolName, input)],
       options,
     }), { explain: button });
     if (!picked) return "closed";
@@ -1031,19 +1092,26 @@ export default function (pi: ExtensionAPI) {
     return saved ? "allow" : "back";
   }
 
+  /** What a refused step reports back: which pending step it was, its short text, and the user's note. */
+  type Declined = { index: number; text: string; note?: string };
+
   /**
    * One card per step that still needs an answer (More → each step, or compoundCommands "each-step").
    * The line runs only when every step was approved; "a" on a step saves that step's approval.
    */
-  async function reviewSteps(ctx: any, config: Config, d: Decision, toolName: string, input: Record<string, unknown>, trace: Trace, list: Pending[], canBack: boolean, locked: boolean, button?: ExplainButton): Promise<"back" | "allow" | "never" | "closed"> {
+  async function reviewSteps(ctx: any, config: Config, d: Decision, toolName: string, input: Record<string, unknown>, trace: Trace, list: Pending[], canBack: boolean, locked: boolean, button?: ExplainButton): Promise<"back" | "allow" | "closed" | { declined: Declined }> {
     const all = d.steps ?? [];
+    const parsed = SHELLS.has(toolName) ? stepsFor(String(input.command ?? ""), toolName) : [];
     const approved = new Set<Pending>();
     for (const [index, p] of list.entries()) {
       const { rungs, defaultIndex } = rungsOf(p, locked, ctx.cwd, toolName);
-      const options: CardOption[] = [
+      const hd = p.step?.heredoc;
+      let full = false;
+      const baseOptions: CardOption[] = [
         { label: "Yes, once", key: "y", kind: "yes" },
         ...(rungs.length ? [{ label: "Yes, and don't ask again for: {value}", key: "a", kind: "always" as const, adjust: { choices: rungs.map((r) => r.label), index: defaultIndex } }] : []),
         { label: "No", key: "n", kind: "no", notePrompt: "why it's refused" },
+        ...(hd ? [{ label: "Full source", key: "v", kind: "more" as const }] : []),
         ...(canBack ? [BACK] : []),
       ];
       for (;;) {
@@ -1051,15 +1119,16 @@ export default function (pi: ExtensionAPI) {
         const choice = await askCard(ctx, approval({
           tone: d.capped || p.decision.personOnly ? "danger" : "ask",
           lead: `Step ${index + 1} of ${list.length} that needs an answer: DAVE wants to ${p.decision.why}. Allow this step?`,
-          blocks: [{ label: `this step · ${all.indexOf(p.decision) + 1} of ${all.length} in the command`, text: p.decision.text }],
+          blocks: [{ label: `${hd ? `${heredocLabel(hd)} · ` : ""}step ${all.indexOf(p.decision) + 1} of ${all.length} in the command`, text: hd && !full ? heredocPreview(hd) : p.decision.text }],
           details: all.map((s, i) => {
             const ok = [...approved].some((q) => q.decision === s);
-            return [i ? "" : "all steps", `${s === p.decision ? "▶" : ok || s.mode === "allow" ? "✔" : STEP_ICON[s.mode]} ${brief(s.text)} · ${s === p.decision ? "asking now" : ok ? "approved just now" : stepVerdict(s)}`] as [string, string];
+            return [i ? "" : "all steps", `${s === p.decision ? "▶" : ok || s.mode === "allow" ? "✔" : STEP_ICON[s.mode]} ${stepRow(parsed, all.indexOf(s), s.text)} · ${s === p.decision ? "asking now" : ok ? "approved just now" : stepVerdict(s)}`] as [string, string];
           }),
           note: "Each step is answered on its own; the command runs only if every step is approved.",
-          options,
+          options: baseOptions.map((o) => (o.key === "v" ? { ...o, label: full ? "Preview" : "Full source" } : o)),
         }), { explain: button, out });
         if (choice) trace.answers.push(choice + (out.note ? ` (note: ${out.note})` : ""));
+        if (choice === "Full source" || choice === "Preview") { full = !full; continue; }
         if (choice === "Back") return "back";
         if (choice === "Yes, once") { approved.add(p); break; }
         if (choice?.startsWith("Yes, and")) {
@@ -1068,7 +1137,7 @@ export default function (pi: ExtensionAPI) {
           ctx.ui.notify("guard: nothing was remembered — this step needs your answer each time.", "warning");
           continue;
         }
-        return choice === "No" ? "never" : "closed";
+        return choice === "No" ? { declined: { index: all.indexOf(p.decision), text: p.decision.text, note: out.note } } : "closed";
       }
     }
     return "allow";
@@ -1102,7 +1171,8 @@ export default function (pi: ExtensionAPI) {
     if (isShell && config.compoundCommands === "each-step" && list.length > 1) {
       const r = await reviewSteps(ctx, config, d, event.toolName, input, trace, list, false, !!d.capped || !!sensitive, button);
       if (r === "allow") return undefined;
-      return { block: true, reason: `guard: ${r === "never" ? "you said no to a step" : "the user closed the approval; this call was not approved"}. ${said}` };
+      if (typeof r === "object") return { block: true, reason: declinedReason(r.declined) };
+      return { block: true, reason: `guard: the user closed the approval; this call was not approved. ${said}` };
     }
     return approveCall(ctx, config, d, event, input, trace, sensitive, button);
   }

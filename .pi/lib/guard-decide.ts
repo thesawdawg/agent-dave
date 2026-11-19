@@ -92,9 +92,11 @@ export function decide(config: Config, toolName: string, input: Record<string, u
   const rule = (r: Rule, hits: Span[]): Decision => ({ mode: r.mode, why: r.why, source: r.n === 0 ? "session pattern" : `rule ${r.n} in ${config.source}`, key: `rule:${r.n}:${r.why}`, rule: r, hits });
   const target = typeof input.path === "string" ? path.resolve(cwd, input.path) : undefined;
   const command = SHELLS.has(toolName) ? String(input.command ?? "") : undefined;
+  // Heredocs are grouped only for Bash: PowerShell must never hide purported POSIX literal payloads.
+  const heredocs = toolName === "bash";
   // Every path the call names and what it does to it (guard-paths.ts), so a file rule also catches
   // "cat .env", a write through "echo x > f", a path after "cd dir", and MCP tools' file_path fields.
-  const touched = command !== undefined ? shellPaths(command, cwd) : toolPaths(toolName, input, cwd);
+  const touched = command !== undefined ? shellPaths(command, cwd, heredocs) : toolPaths(toolName, input, cwd);
   /** Does a file rule's pattern name this path? Judged as written and by where it really leads (symlinks). */
   const names = (pattern: string, t: TouchedPath) => t.nameOnly && pattern.includes("/")
     ? globRe(path.basename(pattern)).test(path.basename(t.text))
@@ -112,7 +114,7 @@ export function decide(config: Config, toolName: string, input: Record<string, u
     && r.file!.some((p) => names(p, t)));
   // The subject in the approval card is the command or the path; a match on it highlights all of it.
   const whole = (): Span[] => [{ start: 0, end: (command ?? (typeof input.path === "string" ? input.path : "")).length }];
-  const steps = command !== undefined ? shellSteps(command) : [];
+  const steps = command !== undefined ? shellSteps(command, 0, 0, heredocs) : [];
 
   /** The spans this rule matched in the whole call (empty if there's nothing to point at), or undefined. */
   const matches = (r: Rule): Span[] | undefined => {
@@ -121,7 +123,7 @@ export function decide(config: Config, toolName: string, input: Record<string, u
       const hits = steps.flatMap((step) => stepMatches(r, step) ?? []);
       return hits.length ? hits : undefined;
     }
-    const hits = r.command && command !== undefined ? commandRuleHits({ command: r.command, exact: r.exact, mode: r.mode }, command) : undefined;
+    const hits = r.command && command !== undefined ? commandRuleHits({ command: r.command, exact: r.exact, mode: r.mode }, command, heredocs) : undefined;
     if (hits) return hits;
     if (r.file) {
       const files = fileHits(r);
@@ -136,7 +138,7 @@ export function decide(config: Config, toolName: string, input: Record<string, u
     // unless it names the call outright (an exact command, or a rule for the whole shell tool).
     if (r.mode === "allow" && !allowable(step) && !r.exact && !r.tool) return undefined;
     if (r.pattern) return patternMatches(r.pattern, toolName, { command: step.text }, cwd) ? span : undefined;
-    if (r.command) return stepRuleHits({ command: r.command, exact: r.exact, mode: r.mode }, step, command!);
+    if (r.command) return stepRuleHits({ command: r.command, exact: r.exact, mode: r.mode }, step, command!, heredocs);
     if (r.file) {
       const files = fileHits(r, step);
       return files.length ? files.map(({ start, end }) => ({ start, end })) : undefined;

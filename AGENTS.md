@@ -76,6 +76,7 @@ Until sign-off, the evidence summary is a handoff, not a finish line.
 - Clean and modular: DRY, small cohesive modules, no god-files. Prefer boring,
   well-known libraries over new dependencies.
 - Keep edits scoped to the requested work and preserve unrelated changes.
+- Prefer the write/edit tools for creating or modifying files; reserve shell heredocs for commands that need inline input.
 - Search code with `git grep` (it skips `node_modules`) instead of `grep -r`.
 
 ## Testing

@@ -216,7 +216,7 @@ test('over a bridge (RPC), a persistent approval needs SAVE typed; session saves
   assert.equal(inputCalls, 0, 'a session approval stays one tap');
 });
 test('a command with several steps that need answers is reviewed one step at a time; what is saved covers single steps', async () => {
-  const two = {rules: [{command: 'rm', mode: 'ask'}, {command: 'mv', mode: 'ask'}, {command: 'ls', mode: 'allow'}], otherCommands: 'ask', noOneToAsk: 'never'};
+  const two = {rules: [{command: 'rm', mode: 'ask'}, {command: 'mv', mode: 'ask'}, {command: 'ls', mode: 'allow'}], otherCommands: 'ask', noOneToAsk: 'never', compoundCommands: 'each-step'};
   const command = 'ls && rm a.txt && mv a.txt b.txt';
   const h = scripted(two, ['Yes, once', "Yes, and don't ask again for: this exact command"]);
   assert.equal(await h.call('bash', {command}), undefined, 'every step answered: it runs');
@@ -681,4 +681,127 @@ test('the judge warm-up finishing after the session was replaced does not crash 
     await new Promise(r => setTimeout(r, 50));
   } finally { globalThis.fetch = real; process.off('uncaughtException', onCrash); process.off('unhandledRejection', onCrash); }
   assert.deepEqual(crashes, []);
+});
+
+// ---------- heredocs: one review unit for the body, the suffix stays its own step ----------
+const heredocCfg = {rules: [{command: 'rm', mode: 'ask'}], otherCommands: 'ask'};
+
+test('a python heredoc is one opaque review unit with a preview, not one card per body line', async () => {
+  const h = scripted(heredocCfg, ['No']);
+  const result = await h.call('bash', {command: "python3 - <<'PY'\nimport os\nprint('hi')\nPY"});
+  assert.equal(result?.block, true);
+  assert.equal(h.asked.length, 1, 'one card for the whole heredoc');
+  const [{prompt, labels}] = h.asked;
+  assert.match(prompt, /Run inline Python · 2 lines/);
+  assert.ok(!prompt.includes('◆ import os'), 'body lines are not separate steps');
+  assert.ok(!labels.some(l => l.startsWith('Yes, and')), 'an executable body is opaque: nothing can be saved');
+});
+
+test('a literal cat heredoc previews the body, shows the suffix separately, and v toggles the full source', async () => {
+  const command = "cat > out.txt <<'EOF'\none\ntwo\nthree\nfour\nfive\nEOF\nrm x";
+  const h = scripted(heredocCfg, ['Full source', 'No']);
+  assert.equal((await h.call('bash', {command}))?.block, true);
+  assert.equal(h.asked.length, 2, 'v re-asked the same card in full');
+  const [preview, full] = h.asked.map(a => a.prompt);
+  assert.match(preview, /Write out\.txt · 5 lines/);
+  assert.ok(preview.includes('one'), 'the first body lines are shown');
+  assert.ok(!preview.includes('four') && !preview.includes('five'), 'the body is bounded');
+  assert.match(preview, /omitted/, 'the omission is stated');
+  assert.ok(preview.includes('rm x'), 'the suffix is never hidden inside the preview');
+  assert.ok(full.includes('four') && full.includes('five'), 'the v toggle shows the full original command');
+  assert.ok(full.includes('rm x'), 'the full view still shows the suffix');
+});
+
+test('an unquoted heredoc expands at run time: it warns, asks a person and saves nothing', async () => {
+  const h = scripted({rules: [], otherCommands: 'allow'}, ['No']);
+  await h.call('bash', {command: 'cat > out.txt <<EOF\nhello $USER\nEOF'});
+  const [{prompt, labels}] = h.asked;
+  assert.match(prompt, /Write out\.txt · 1 line/);
+  assert.match(prompt, /expands/, 'the bare delimiter is called out');
+  assert.ok(!labels.some(l => l.startsWith('Yes, and')), 'an expanding body is opaque even under a permissive config');
+});
+
+test('a literal write is approved by header and content fingerprint, never by saved body text', async () => {
+  const approvalsFile = path.join(agentDir, 'guard-approvals.jsonc');
+  const h = scripted({rules: [], otherCommands: 'ask'}, ["Yes, and don't ask again for: this exact command and contents", 'Yes, once']);
+  const first = "cat > out.txt <<'EOF'\nsecret-one\nEOF";
+  assert.equal(await h.call('bash', {command: first}), undefined);
+  assert.match(readFileSync(approvalsFile, 'utf8'), /sha256/, 'the approval is keyed to a fingerprint');
+  assert.doesNotMatch(readFileSync(approvalsFile, 'utf8'), /secret-one/, 'the body is never saved');
+  assert.equal(await h.call('bash', {command: first}), undefined, 'identical contents run unasked');
+  assert.equal(await h.call('bash', {command: "cat > out.txt <<'EOF'\nsecret-two\nEOF"}), undefined);
+  assert.match(h.asked.at(-1).prompt, /Write out\.txt/, 'changed contents ask again, not silently covered');
+});
+
+test('a heredoc write to a protected destination is still blocked outright', async () => {
+  const h = scripted({rules: [], otherCommands: 'allow'}, []);
+  const env = await h.call('bash', {command: "cat > .env <<'EOF'\nKEY=1\nEOF"});
+  assert.equal(env?.block, true);
+  assert.match(env.reason, /never read or change/);
+  assert.equal((await h.call('bash', {command: "cat > .pi/guard.jsonc <<'EOF'\nx\nEOF"}))?.block, true, 'guard files still need RUN');
+});
+
+test('headers outside the supported forms are not grouped and stay conservative', async () => {
+  for (const command of ["python3 -u <<'PY'\nprint(1)\nPY", "python3 x.py <<'PY'\nprint(1)\nPY", "cat <<'EOF' extra > out.txt\nx\nEOF",
+    "ls && cat > out.txt <<'EOF'\nx\nEOF", "cd docs && cat > out.txt <<'EOF'\nx\nEOF", "cat >~nobody/out <<'E'\nx\nE"]) {
+    const h = scripted(heredocCfg, ['No']);
+    await h.call('bash', {command});
+    assert.doesNotMatch(h.asked.map(a => a.prompt).join('\n'), /Run inline Python|Write (to |or appends to )?out/, command);
+  }
+});
+
+test('a compact redirect groups only when the redirections are their own words', async () => {
+  const grouped = scripted(heredocCfg, ['No']);
+  await grouped.call('bash', {command: "cat >out.txt <<'E'\nx\nE"});
+  assert.match(grouped.asked.map(a => a.prompt).join('\n'), /Write out\.txt · 1 line/, '>out as one word still groups');
+  const packed = scripted(heredocCfg, ['No']);
+  await packed.call('bash', {command: "cat >out.txt<<'E'\nx\nE"});
+  assert.doesNotMatch(packed.asked.map(a => a.prompt).join('\n'), /Write out\.txt/, 'a glued redirect+heredoc word stays conservative');
+});
+
+test('a fake unmatched quote in the body cannot hide the suffix from the rules', async () => {
+  const h = scripted({rules: [{command: 'rm', mode: 'never'}], otherCommands: 'allow'}, []);
+  assert.equal((await h.call('bash', {command: "cat > out.txt <<'EOF'\nit's fine\nEOF\nrm x"}))?.block, true, 'rm x after the heredoc is still seen');
+});
+
+test('declining a step via More → Answer each step names the step, its text and the note; nothing ran', async () => {
+  const h = scripted(heredocCfg, []); // whole is the default; per-step lives under More…
+  h.ctx.mode = 'tui';
+  const theme = {fg: (_c, s) => s, bold: s => s, underline: s => s};
+  const keys = {matches: (data, name) => name === 'tui.select.confirm' && data === '\r'};
+  let card = 0;
+  h.ctx.ui.custom = (factory) => new Promise((resolve) => {
+    const comp = factory({requestRender() {}, terminal: {rows: 60}}, theme, keys, resolve);
+    comp.render(80);
+    const n = card++;
+    if (n === 0) comp.handleInput('m'); // whole card → More…
+    else if (n === 1) comp.handleInput('\r'); // More menu → "Answer each step separately"
+    else if (n === 2) comp.handleInput('y'); // approve the write
+    else for (const d of ['\t', ...'not yet', '\r', 'n']) comp.handleInput(d); // decline rm with a note
+  });
+  const result = await h.call('bash', {command: "cat > out.txt <<'EOF'\nx\nEOF\nrm x"});
+  assert.equal(result?.block, true);
+  assert.match(result.reason, /step 2/i);
+  assert.match(result.reason, /rm x/);
+  assert.match(result.reason, /not yet/, 'the note reaches DAVE');
+  assert.match(result.reason, /nothing ran/i);
+});
+
+test('compoundCommands defaults to whole; each-step is an explicit opt-in', async () => {
+  const two = {rules: [{command: 'rm', mode: 'ask'}, {command: 'mv', mode: 'ask'}], otherCommands: 'allow'};
+  const whole = scripted(two, ['Yes, once']);
+  assert.equal(await whole.call('bash', {command: 'rm a && mv a b'}), undefined);
+  assert.equal(whole.asked.length, 1, 'one question for the line by default');
+  const each = scripted({...two, compoundCommands: 'each-step'}, ['Yes, once', 'Yes, once']);
+  assert.equal(await each.call('bash', {command: 'rm a && mv a b'}), undefined);
+  assert.equal(each.asked.length, 2, 'explicit each-step keeps the per-step cards');
+  assert.match(each.asked[0].prompt, /Step 1 of 2/);
+});
+
+test('an invalid compoundCommands warns and falls back to whole', async () => {
+  const h = scripted({...config, compoundCommands: 'bogus'}, ['Yes, once']);
+  const said = [];
+  h.ctx.ui.notify = (s) => said.push(s);
+  await h.call('bash', {command: 'ls'});
+  assert.ok(said.some(s => /compoundCommands: "bogus" isn't each-step or whole; using "whole"/.test(s)), said.join('\n'));
 });

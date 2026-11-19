@@ -181,8 +181,8 @@
     },
     "compoundCommands": {
       "enum": ["each-step", "whole"],
-      "default": "each-step",
-      "description": "A shell line with several steps (a && b, a | b, a; b) that need an answer. \"each-step\" asks about each step on its own (once, for the session, a saved pattern or rule, or block), and the line runs only if every step is approved; steps already covered by a rule or pattern pass silently. \"whole\" asks one question for the whole line."
+      "default": "whole",
+      "description": "A shell line with several steps (a && b, a | b, a; b) that need an answer. \"whole\" asks one question for the whole line, with every step that isn't allowed listed on the card and per-step answers under More; \"each-step\" asks about each step on its own (once, for the session, a saved pattern or rule, or block), and the line runs only if every step is approved; steps already covered by a rule or pattern pass silently either way."
     },
     "noOneToAsk": {
       "enum": [

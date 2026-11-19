@@ -58,11 +58,11 @@ export function toolPaths(toolName: string, input: Record<string, unknown>, cwd:
  * paths resolve (G-16); after one it can't follow, only names are judged. Redirect targets and
  * anything a step that isn't read-only names count as written.
  */
-export function shellPaths(line: string, cwd: string): TouchedPath[] {
+export function shellPaths(line: string, cwd: string, heredocs = false): TouchedPath[] {
   const out: TouchedPath[] = [];
   const seen = new Set<string>();
   let dir: string | undefined = cwd;
-  for (const step of shellSteps(line)) {
+  for (const step of shellSteps(line, 0, 0, heredocs)) {
     const base = step.nested ? cwd : dir;
     const writes = new Set(writeTargets(step).map(w => `${w.start}:${w.text}`));
     const readOnly = readOnlyStep(step);

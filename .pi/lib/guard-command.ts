@@ -6,6 +6,8 @@
 // It is a careful reader, not a shell: when a command is built at run time ($G push, eval, piping
 // text into sh), the step is marked dynamic so the guard never allows it without asking.
 
+import { leadingHeredoc, type StepHeredoc } from "./guard-heredoc.ts";
+
 /** A character range in the original command line (end is exclusive). */
 export type Span = { start: number; end: number };
 /**
@@ -29,6 +31,8 @@ export type Step = Span & {
   dynamic?: string;
   /** True for a command found inside another (bash -c '...', "$(...)"), not written at the top level. */
   nested?: boolean;
+  /** A supported leading heredoc this step is: the header is the command, the body is data to it. */
+  heredoc?: StepHeredoc;
 };
 
 /** Programs that run another command: "sudo rm x" is checked as both "sudo rm x" and "rm x". */
@@ -194,15 +198,10 @@ function scan(line: string, base: number): { bare: string; quoted: Quoted[] } {
 }
 
 /** A part of a line between separators, and what came before it. */
-type Piece = Span & { after: string; afterOutput: boolean };
+type Piece = Span & { after: string; afterOutput: boolean; heredoc?: StepHeredoc };
 
-/**
- * The simple commands in a command line, one entry per command, each listing the ways it can be
- * read (with and without sudo/env/xargs in front), plus the quoted strings to check separately.
- * "cd x && sudo rm -rf y | tee z" → [[cd x]] [[sudo rm -rf y], [rm -rf y]] [[tee z]]
- */
-export function commandWords(line: string, base = 0): { parts: Array<{ variants: Word[][]; piece: Piece }>; quoted: Quoted[] } {
-  const { bare, quoted } = scan(line, base);
+/** A line's pieces: the stretches between separators, each noting the separator before it. */
+function piecesOf(bare: string): Piece[] {
   const pieces: Piece[] = [];
   let pieceStart = 0, after = "", backticks = 0;
   for (const m of bare.matchAll(SEPARATORS)) {
@@ -214,10 +213,20 @@ export function commandWords(line: string, base = 0): { parts: Array<{ variants:
   }
   pieces.push({ start: pieceStart, end: bare.length, after, afterOutput: false });
   for (const piece of pieces) piece.afterOutput = piece.after === ")" || piece.after === "`close";
+  return pieces;
+}
 
+/**
+ * The simple commands in a command line, one entry per command, each listing the ways it can be
+ * read (with and without sudo/env/xargs in front), plus the quoted strings to check separately.
+ * "cd x && sudo rm -rf y | tee z" → [[cd x]] [[sudo rm -rf y], [rm -rf y]] [[tee z]]
+ */
+export function commandWords(line: string, base = 0, heredocs = false): { parts: Array<{ variants: Word[][]; piece: Piece }>; quoted: Quoted[] } {
+  const { bare, quoted: scanned } = scan(line, base);
+  let quoted = scanned;
   const parts: Array<{ variants: Word[][]; piece: Piece }> = [];
-  for (const piece of pieces) {
-    const all: Word[] = [...bare.slice(piece.start, piece.end).matchAll(/\S+/g)].map(m => {
+  const emit = (piece: Piece, b: string) => {
+    const all: Word[] = [...b.slice(piece.start, piece.end).matchAll(/\S+/g)].map(m => {
       const from = piece.start + m.index, to = from + m[0].length;
       const raw = line.slice(from, to);
       return { text: unquote(raw), raw, bare: m[0], start: base + from, end: base + to };
@@ -242,7 +251,28 @@ export function commandWords(line: string, base = 0): { parts: Array<{ variants:
       }
       if (variants.length) parts.push({ variants, piece });
     }
+  };
+  let view = bare;
+  let pieces = piecesOf(bare);
+  // A supported leading heredoc at the very start of a bash line is one unit: header, body and
+  // terminator are split off once, the suffix is scanned on its own so a body's fake quotes can't
+  // hide it, and quote spans that started inside the body are dropped, not trusted.
+  const hd = heredocs && base === 0 ? leadingHeredoc(line) : undefined;
+  if (hd) {
+    const bodyStart = hd.header.length + 1;
+    emit({ start: 0, end: hd.header.length, after: "", afterOutput: false,
+      heredoc: { ...hd, end: base + hd.end, bodyStart: base + bodyStart, bodyEnd: base + bodyStart + hd.body.length } }, view);
+    quoted = quoted.filter(q => q.start < base + bodyStart);
+    const rest = line.slice(hd.end);
+    if (/\S/.test(rest)) {
+      const { bare: restBare, quoted: restQuoted } = scan(rest, base + hd.end);
+      quoted.push(...restQuoted);
+      view = MASK.repeat(hd.end) + restBare;
+      pieces = piecesOf(restBare).map(p => ({ ...p, start: p.start + hd.end, end: p.end + hd.end }));
+      if (pieces.length) pieces[0].after = "\n";
+    } else pieces = [];
   }
+  for (const piece of pieces) emit(piece, view);
   return { parts, quoted };
 }
 
@@ -293,18 +323,21 @@ function pinTo(steps: Step[], span: Span): Step[] {
  * The steps of a command line: each simple command it runs, in order, where it sits, and how it
  * reads. Commands run by $(…) or `…` inside double quotes, or given to sh -c or eval, are steps too.
  */
-export function shellSteps(line: string, base = 0, depth = 0): Step[] {
-  const { parts, quoted } = commandWords(line, base);
+export function shellSteps(line: string, base = 0, depth = 0, heredocs = false): Step[] {
+  const { parts, quoted } = commandWords(line, base, heredocs && depth === 0);
   const steps: Step[] = [];
   const nested: Step[] = [];
   let lastPiece: Piece | undefined;
   let previous: Step | undefined;
   for (const { variants, piece } of parts) {
+    const hd = piece.heredoc;
     const first = variants[0];
-    const start = first[0].start, end = first.at(-1)!.end;
+    const start = first[0].start, end = hd ? hd.end : first.at(-1)!.end;
     const words = variants.at(-1)!;
     const program = baseWord(words[0].text);
-    const inside = quoted.filter(q => q.start > start && q.start < end);
+    // A literal write's body is inert data: its quotes aren't commands. Executable or expanding
+    // bodies keep their quotes checked, like before.
+    const inside = quoted.filter(q => q.start > start && q.start < end && (!hd || q.start < hd.bodyStart || hd.kind === "python" || !hd.literal));
     // "sudo env -u X git push": every later word could be the program, so ask/never rules try each.
     const suffixes = variants.length > 1 ? first.slice(1).map((_, i) => first.slice(i + 1)) : [];
     // Quoted text is checked as a command too (bash -c "rm x"), except after echo and printf, which only
@@ -314,9 +347,16 @@ export function shellSteps(line: string, base = 0, depth = 0): Step[] {
     const step: Step = {
       start, end, text: line.slice(start - base, end - base), variants, quoted: inside, program,
       readings: [...variants, ...suffixes, ...quotedCommands],
-      dynamic: dynamicReason(variants, piece, piece !== lastPiece),
+      dynamic: dynamicReason(variants, piece, piece !== lastPiece) ?? (hd && !hd.literal ? "its heredoc expands $VARS and $(…) when it runs" : undefined),
       nested: depth > 0 || undefined,
+      heredoc: hd,
     };
+    // An executable or expanding body isn't a step, but it stays visible to the rules and the
+    // path checks, and an unquoted body's $(…) and `…` are real steps: the shell runs them.
+    if (hd && (hd.kind === "python" || !hd.literal) && depth < 3) {
+      step.readings.push(...commandsIn(hd.body, depth + 1, hd.bodyStart));
+      if (!hd.literal) for (const sub of substitutions(hd.body)) nested.push(...shellSteps(sub.text, hd.bodyStart + sub.start, depth + 1));
+    }
     // "printf 'git push' | sh": what echo or printf prints into a shell is a command, read on the shell's step.
     if (previous && piece.after === "|" && READS_CODE.has(program) && PRINTERS.has(previous.program) && depth < 3) {
       const printed = previous.variants.at(-1)!.slice(1).filter(w => !w.text.startsWith("-")).map(w => w.text).join(" ");
@@ -337,7 +377,10 @@ export function shellSteps(line: string, base = 0, depth = 0): Step[] {
     }
   }
   if (depth < 3) {
-    for (const q of quoted) if (q.double) for (const sub of substitutions(q.text)) nested.push(...shellSteps(sub.text, q.start + sub.start, depth + 1));
+    // A heredoc body's quotes aren't shell: a literal one's are inert, an expanding one's $(…)
+    // was already taken from the body itself.
+    const bodies = parts.flatMap(({ piece }) => piece.heredoc ? [{ start: piece.heredoc.bodyStart, end: piece.heredoc.bodyEnd }] : []);
+    for (const q of quoted) if (q.double && !bodies.some(b => q.start >= b.start && q.start < b.end)) for (const sub of substitutions(q.text)) nested.push(...shellSteps(sub.text, q.start + sub.start, depth + 1));
   }
   return [...steps, ...nested.map(s => ({ ...s, nested: true }))];
 }
@@ -420,12 +463,13 @@ export function allowable(step: Step): boolean {
 
 const keys = new Map<string, string>();
 /** A command line as its top-level steps, for comparing "exact" rules: spacing inside a step doesn't matter, step breaks do. */
-export function stepsKey(line: string): string {
-  let key = keys.get(line);
+export function stepsKey(line: string, heredocs = false): string {
+  const id = (heredocs ? "h" : "s") + line;
+  let key = keys.get(id);
   if (key === undefined) {
-    key = shellSteps(line).filter(s => !s.nested).map(s => squash(s.text)).join("\n");
+    key = shellSteps(line, 0, 0, heredocs).filter(s => !s.nested).map(s => squash(s.text)).join("\n");
     if (keys.size > 500) keys.clear();
-    keys.set(line, key);
+    keys.set(id, key);
   }
   return key;
 }
@@ -458,13 +502,13 @@ const unique = (spans: Span[]): Span[] => [...new Map(spans.map(s => [`${s.start
  *   isn't waved through by an allow rule for pip install.
  * - "ask", "never", "check": any one command matching is enough.
  */
-export function commandRuleHits(r: CommandRule, line: string): Span[] | undefined {
+export function commandRuleHits(r: CommandRule, line: string, heredocs = false): Span[] | undefined {
   if (r.exact) {
-    if (!r.command.some(p => stepsKey(p) === stepsKey(line))) return undefined;
+    if (!r.command.some(p => stepsKey(p) === stepsKey(line, heredocs))) return undefined;
     const start = line.length - line.trimStart().length;
     return [{ start, end: line.trimEnd().length }];
   }
-  const steps = shellSteps(line);
+  const steps = shellSteps(line, 0, 0, heredocs);
   if (r.mode === "allow") {
     const each = steps.map(s => (allowable(s) ? s.variants.map(v => hitsIn(r, v)).find(Boolean) : undefined));
     return steps.length > 0 && each.every(Boolean) ? unique(each.flatMap(hits => hits!.map(spanOf))) : undefined;
@@ -479,8 +523,8 @@ export function commandRuleHits(r: CommandRule, line: string): Span[] | undefine
  * - "allow": one reading of the step itself matches, and the step is allowable().
  * - "ask", "never", "check": any reading matches, including commands inside its quotes.
  */
-export function stepRuleHits(r: CommandRule, step: Step, line: string): Span[] | undefined {
-  if (r.exact) return r.command.some(p => stepsKey(p) === squash(step.text) || stepsKey(p) === stepsKey(line)) ? [spanOf(step)] : undefined;
+export function stepRuleHits(r: CommandRule, step: Step, line: string, heredocs = false): Span[] | undefined {
+  if (r.exact) return r.command.some(p => stepsKey(p) === squash(step.text) || stepsKey(p) === stepsKey(line, heredocs)) ? [spanOf(step)] : undefined;
   if (r.mode === "allow") return allowable(step) ? step.variants.map(v => hitsIn(r, v)).find(Boolean)?.map(spanOf) : undefined;
   const hits = step.readings.flatMap(words => hitsIn(r, words) ?? []);
   return hits.length ? unique(hits.map(spanOf)) : undefined;

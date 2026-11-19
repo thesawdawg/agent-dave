@@ -219,7 +219,7 @@ export function validate(raw: Record<string, unknown>, problems: string[]): Omit
   if (!Array.isArray(raw.rules)) problems.push(`"rules" should be a list in [ ... ]; no rules loaded`);
   if (raw.installedSkills !== undefined && raw.installedSkills !== "allow" && raw.installedSkills !== "ask") problems.push(`installedSkills: "${raw.installedSkills}" isn't allow or ask; using "allow"`);
   if (raw.readOnlyCommands !== undefined && raw.readOnlyCommands !== "allow" && raw.readOnlyCommands !== "ask") problems.push(`readOnlyCommands: "${raw.readOnlyCommands}" isn't allow or ask; using "allow"`);
-  if (raw.compoundCommands !== undefined && raw.compoundCommands !== "each-step" && raw.compoundCommands !== "whole") problems.push(`compoundCommands: "${raw.compoundCommands}" isn't each-step or whole; using "each-step"`);
+  if (raw.compoundCommands !== undefined && raw.compoundCommands !== "each-step" && raw.compoundCommands !== "whole") problems.push(`compoundCommands: "${raw.compoundCommands}" isn't each-step or whole; using "whole"`);
   const noOne = raw.noOneToAsk === "allow" ? "allow" : "never";
   if (noOne === "allow") problems.push(`noOneToAsk: "allow" isn't supported (with nobody to answer, an approval is never assumed), so those calls are blocked`);
   // Connections are per user now. Say so instead of silently ignoring what an older file still holds.
@@ -253,7 +253,7 @@ export function validate(raw: Record<string, unknown>, problems: string[]): Omit
     readOnlyCommands: raw.readOnlyCommands === "ask" ? "ask" : "allow",
     destructiveTools: mode(raw.destructiveTools, "destructiveTools", "ask"),
     noOneToAsk: noOne,
-    compoundCommands: raw.compoundCommands === "whole" ? "whole" : "each-step",
+    compoundCommands: raw.compoundCommands === "each-step" ? "each-step" : "whole",
     models: MODEL_DEFAULTS,
   };
 }

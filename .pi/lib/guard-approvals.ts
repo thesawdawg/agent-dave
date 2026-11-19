@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { baseWord, squash, type Step } from "./guard-command.ts";
-import type { TouchedPath } from "./guard-paths.ts";
+import { expandHome, type TouchedPath } from "./guard-paths.ts";
 import { realish } from "./guard-protect.ts";
 import { parseJsonc, ruleHash, AGENT_DIR } from "./guard-config.ts";
 import type { Effect, EffectFacts } from "./guard-effects.ts";
@@ -26,10 +26,12 @@ export interface Approval {
   tool: string;
   /** The leading words that must match, e.g. ["npm","test"] or ["git","push"]; program alone when words is one. */
   words: string[];
-  /** "line": the whole step text must be this. "words": the leading words match, the rest may differ. "program": only words[0]. */
-  match: "line" | "words" | "program";
-  /** The approved step text, for match "line" and for showing. */
+  /** "line": the whole step text must be this. "words": the leading words match, the rest may differ. "program": only words[0]. "target": a literal heredoc write to this file, whatever its contents. */
+  match: "line" | "words" | "program" | "target";
+  /** The approved step text, for match "line" and for showing. For a literal heredoc write this is the header plus a content fingerprint — the body itself is never saved. */
   line?: string;
+  /** For match "target": the write destination (real path) the approval covers. */
+  target?: string;
   /** A send/fetch approval counts only toward this host. */
   host?: string;
   /** Every real path the call touches must sit under this folder (the project, or the outside folder named). */
@@ -52,7 +54,7 @@ interface Store { projects: Record<string, Approval[]> }
 
 /** A short stable id from the identifying fields. */
 function approvalId(a: Omit<Approval, "id" | "created" | "used" | "count">): string {
-  return ruleHash(JSON.stringify({ t: a.tool, w: a.words, m: a.match, l: a.line, h: a.host, u: a.under, e: a.effect, x: a.except }));
+  return ruleHash(JSON.stringify({ t: a.tool, w: a.words, m: a.match, l: a.line, h: a.host, u: a.under, e: a.effect, x: a.except, g: a.target }));
 }
 
 /** Build a complete approval record. */
@@ -162,10 +164,25 @@ export function covers(a: Approval, step: Step | undefined, toolName: string, to
     }
   }
   if (!step) return a.match === "program" && a.words[0] === toolName;
+  if (a.match === "target") {
+    const hd = step.heredoc;
+    return hd?.kind === "write" && !!hd.literal && !!hd.target && realish(path.resolve(cwd, expandHome(hd.target))) === a.target;
+  }
   const words = step.variants.at(-1)!.map((w) => w.text);
-  if (a.match === "line") return squash(step.text) === squash(a.line ?? "");
+  if (a.match === "line") return stepLineKey(step) === squash(a.line ?? "");
   if (a.match === "program") return !!words.length && baseWord(words[0]) === a.words[0];
   return words.length >= a.words.length && a.words.every((w, i) => w === words[i]);
+}
+
+/**
+ * What a "line" approval compares: for a literal heredoc write, the header plus a fingerprint of
+ * the body — the body itself is never stored, so "this exact command" can't silently cover
+ * different file contents.
+ */
+function stepLineKey(step: Step): string {
+  const hd = step.heredoc;
+  if (hd?.kind === "write" && hd.literal) return `${squash(hd.header)} #sha256:${createHash("sha256").update(hd.body).digest("hex").slice(0, 16)}`;
+  return squash(step.text);
 }
 
 /** The scope rungs the card offers for "don't ask again", narrowest first, with the default marked. */
@@ -200,6 +217,18 @@ export function ladder(step: Step, facts: EffectFacts, cwd: string): { rungs: Ru
   const hostRung: Rung | undefined = facts.hosts.length
     ? { label: `${baseWord(words[0] ?? "")} to ${facts.hosts[0]}`, apply: (a) => { a.match = "program"; a.words = [baseWord(words[0] ?? "")]; a.host = facts.hosts[0]; a.under = under; } }
     : undefined;
+
+  // A literal heredoc write: exact means same contents (header + fingerprint), or explicitly
+  // any contents to that file — never a bare "this exact command" that ignores the body.
+  const hd = step.heredoc;
+  if (hd?.kind === "write" && hd.literal && hd.target) {
+    const targetAbs = realish(path.resolve(cwd, expandHome(hd.target)));
+    const rel = path.relative(project, targetAbs);
+    const targetUnder = rel === "" || rel.startsWith("..") || path.isAbsolute(rel) ? path.dirname(targetAbs) : project;
+    const exactBody: Rung = { label: "this exact command and contents", apply: (a) => { a.match = "line"; a.line = stepLineKey(step); a.under = targetUnder; } };
+    const targetRung: Rung = { label: `writes to or appends to ${hd.target}, any contents`, apply: (a) => { a.match = "target"; a.target = targetAbs; a.line = squash(hd.header); a.under = targetUnder; }, wide: true };
+    return { rungs: [exactBody, targetRung], defaultIndex: 0 };
+  }
 
   switch (facts.effect) {
     case "env-secret":

@@ -341,7 +341,7 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | X3 | Same with `rm docs/<a file>.md` | Exact (recommended), same type, anything directly in `docs`; no "everything under" rung | ☐ |
 | X4 | Ask about `cd x && rm a.txt && mv a.txt b.txt` where `rm` and `mv` ask | A card per step that needs an answer ("Step 1 of 2…"), listing all steps with ✔ ▶ ◆ marks; the command runs only after both are approved | ☐ |
 | X5 | In step 2 choose **Allow a pattern…** and save for this session, then run the same line again | Only the first step asks now, as an ordinary single question | ☐ |
-| X6 | Set `"compoundCommands": "whole"` in `guard.jsonc` and repeat | One question for the whole line, as before | ☐ |
+| X6 | Leave `compoundCommands` unset (or set `"whole"`) and repeat | One question for the whole line; per-step answers live under More | ☐ |
 
 ## W. Cards that fit (roadmap #47)
 
