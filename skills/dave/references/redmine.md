@@ -5,7 +5,8 @@ install. **Never assume a tool name.**
 
 > **On pi**, MCP is not built in. With the `pi-mcp-adapter` extension installed,
 > everything below applies as written — only discovery changes: the proxy tool
-> (`mcp({ search: "redmine issue" })`) replaces `ToolSearch`. Without it, use
+> (`mcp({ search: "redmine issue" })`) replaces `ToolSearch`. Without it — and
+> only when `redmineReuseConfigured` is not set (see below) — use
 > [redmine-rest.md](redmine-rest.md) — the same operations over `curl` against
 > Redmine's REST API. Every approval rule below applies in all three cases,
 > unchanged. See [INSTALL-PI.md](https://github.com/thesawdawg/agent-skills/blob/main/dave/INSTALL-PI.md).
@@ -21,9 +22,28 @@ carry on — the priority list still works from kanban and ad-hoc items, just wi
 gap that gets noted at the top of the list. Do not fabricate ticket data, and do
 not fall back to guessing issue numbers from memory of an earlier session.
 
+### Bound to an existing MCP server
+
+The session's integration settings may name `redmineExistingServer` — an MCP
+server the user consented to reuse (the server ID only; its command, URL and
+credentials stay opaque). When it is set:
+
+- Use **only** that server. Discovery results and the `mcp` tool namespace must
+  identify that actual server — never match on a name that merely sounds right,
+  and confirm the project/account it reaches is the intended one before relying
+  on what it returns.
+- If the server or a matching read capability cannot be verified in this
+  session, report the gap and continue locally. Do **not** fall back to another
+  server, to REST, or to the bundled connector — the binding is a consent
+  decision, not a suggestion. The same applies if `redmineReuseConfigured`
+  is set but the saved server ID is invalid or missing.
+- This is session guidance, not transport-level enforcement: it does not grant
+  permission to contact an external service or to write. All existing approval
+  rules and `AGENTS.md` apply unchanged.
+
 ## Reading
 
-Reading is unrestricted. Pull assigned open issues at intake, and pull a single
+Use read-only operations and follow the host's rules for contacting external services. Pull assigned open issues at intake, and pull a single
 issue whenever the user references one by number.
 
 Cache what you read into `priorities.md` rather than re-querying — the list is the

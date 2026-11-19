@@ -93,11 +93,11 @@ HERE="$(pwd -P)"
 redmine_connector() { spin "Downloading the Redmine connector packages" npm install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error; }
 # True when Redmine is switched on and uses DAVE's built-in connector (an external bridge needs none of these packages).
 redmine_needed() {
-  node -e 'try { const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).redmine; process.exit(r && r.url && !r.mcpUrl ? 0 : 1); } catch { process.exit(1); }' "$AGENT_DIR/dave.json"
+  node -e 'try { const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).redmine; process.exit(r && r.url && !r.mcpUrl && !r.existingServer ? 0 : 1); } catch { process.exit(1); }' "$AGENT_DIR/dave.json"
 }
-# The connector's packages are downloaded only once Redmine is enabled.
+# The connector's packages are downloaded only once Redmine is enabled through DAVE's own connector.
 ensure_redmine() {
-  if ! redmine_needed; then printf '  Redmine is off, so its connector was not downloaded (enable it with ./setup.sh --integrations).\n'
+  if ! redmine_needed; then printf "  DAVE's bundled Redmine connector is not selected; its packages were not downloaded.\n"
   elif redmine_connector; then ok "Redmine connector installed"
   elif [ -d mcp/redmine/node_modules/@modelcontextprotocol/sdk ]; then ok "Redmine connector already installed (no network, using the copy in this folder)"
   else warn "Couldn't install the Redmine connector's packages. Check the network, then run ./setup.sh --integrations again."; fi

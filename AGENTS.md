@@ -24,6 +24,10 @@ extend or override it; the more specific file wins on any conflict.
   reversible steps. For substantial work, briefly explain the plan first.
 - Checkpoint at decisions: design choices, multiple valid approaches, or anything
   touching shared/external systems. Between checkpoints, keep working.
+- Prefer an existing tool, service, or host resource when it meets the need.
+  Explain what DAVE would reuse, what access it carries, and get informed
+  consent before adopting it. Reuse is not permission to connect, disclose
+  data, or write.
 - Verify your own work (tests, lint, re-reads) before reporting.
 
 ## Tasks and continuity

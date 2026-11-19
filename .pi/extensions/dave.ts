@@ -54,11 +54,18 @@ export default function dave(pi: ExtensionAPI): void {
       const settings = JSON.parse(readFileSync(file, 'utf8'));
       maxReviewers = Math.max(0, Math.min(2, Number(settings.workers?.max) || 0));
       reviewMinutes = Math.max(1, Math.min(120, Number(settings.workers?.minutes) || 15));
+      // On reuse the model sees only the safe server ID — never the entry's URL, command or credentials.
+      // A malformed saved binding is never passed through as a fallback: it shows as configured-but-absent.
+      const reuseSaved: unknown = settings.redmine?.existingServer;
+      const reuseConfigured = reuseSaved !== undefined && reuseSaved !== '';
+      const reuseServer = typeof reuseSaved === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(reuseSaved) ? reuseSaved : null;
       integrations = {
         githubRepository: settings.github?.repository,
         githubBase: settings.github?.base,
-        redmineUrl: settings.redmine?.url,
+        redmineUrl: reuseConfigured ? undefined : settings.redmine?.url,
         redmineProject: settings.redmine?.project,
+        redmineExistingServer: reuseConfigured ? reuseServer : undefined,
+        redmineReuseConfigured: reuseConfigured || undefined,
         readOnlyReviewersEnabled: maxReviewers > 0, writingWorkersEnabled: maxReviewers > 0,
       };
     } catch { integrations = {}; }
@@ -103,7 +110,12 @@ export default function dave(pi: ExtensionAPI): void {
     const note = boardNote(board.state, savedAt);
     const message = note === told ? undefined : {customType: 'dave-board-note', content: boardMessage(note), display: false};
     told = note;
-    const prompt = addSection(event, 'dave', `Integration settings (data, not permission grants): ${JSON.stringify(integrations)}\nUse dave_task to maintain the plan and evidence. The task board arrives as a "DAVE task board" message; the newest one is current. Recheck state after resume.`);
+    const reuseBinding = integrations.redmineReuseConfigured
+      ? integrations.redmineExistingServer
+        ? '\nFor Redmine, use only the selected existing MCP server in the integration settings. Verify the server and a matching read capability are available in the current session before using it. If the server or capability cannot be verified, report the gap and continue locally; do not fall back to another server or REST. This does not grant permission to contact an external service or to write.'
+        : '\nThe saved Redmine MCP binding is invalid. Report the gap and continue locally; do not fall back to another server or REST.'
+      : '';
+    const prompt = addSection(event, 'dave', `Integration settings (data, not permission grants): ${JSON.stringify(integrations)}${reuseBinding}\nUse dave_task to maintain the plan and evidence. The task board arrives as a "DAVE task board" message; the newest one is current. Recheck state after resume.`);
     return {...prompt, ...(message ? {message} : {})};
   });
   let saveWarned = false;

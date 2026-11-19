@@ -176,7 +176,16 @@ if ((Invoke-Quiet { & uvx.exe mcp-server-fetch --help }) -eq 0) { Ok "fetch serv
 
 # ---------- 6. DAVE's Redmine connector packages ----------
 Step "6. Redmine connector"
-if ((Invoke-Quiet { & npm.cmd install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error }) -eq 0) {
+# Downloaded only when Redmine uses DAVE's bundled connector — a reused or external MCP needs none of these.
+$AgentDir = if ($env:PI_CODING_AGENT_DIR) { $env:PI_CODING_AGENT_DIR } else { Join-Path $HOME ".pi\agent" }
+$DaveJson = Join-Path $AgentDir "dave.json"
+$RedmineNeeded = $false
+if ((Test-NodeOk) -and (Test-Path $DaveJson)) {
+  $RedmineNeeded = (Invoke-Quiet { & node.exe -e "try { const r = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')).redmine; process.exit(r && r.url && !r.mcpUrl && !r.existingServer ? 0 : 1); } catch { process.exit(1); }" $DaveJson }) -eq 0
+}
+if (-not $RedmineNeeded) {
+  Write-Host "  DAVE's bundled Redmine connector is not selected; its packages were not downloaded."
+} elseif ((Invoke-Quiet { & npm.cmd install --prefix mcp/redmine --no-audit --no-fund --no-update-notifier --loglevel=error }) -eq 0) {
   Ok "Redmine connector installed"
 } elseif (Test-Path "mcp/redmine/node_modules/@modelcontextprotocol/sdk") {
   Ok "Redmine connector already installed (no network, using the copy in this folder)"

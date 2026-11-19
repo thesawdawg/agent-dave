@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdtemp, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
 import dave from '../.pi/extensions/dave.ts';
 
 test('one active task, evidence gate, and restart recovery', async () => {
@@ -27,4 +30,29 @@ test('one active task, evidence gate, and restart recovery', async () => {
   await commands.handler('done', ctx);
   assert.equal(entries.at(-1).data.task, '');
   assert.deepEqual(entries.at(-1).data.queue, ['Review docs']);
+});
+
+test('a reused Redmine MCP reaches the session as a server ID only — no URL, no credentials', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'dave-session-'));
+  await writeFile(path.join(dir, 'dave.json'), JSON.stringify({redmine: {url: '', project: 'demo', mcpUrl: '', existingServer: 'team_redmine'}}));
+  const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  try {
+    let start, before;
+    const pi = {
+      on: (n, fn) => { if (n === 'session_start') start = fn; if (n === 'before_agent_start') before = fn; },
+      registerTool() {}, registerCommand() {}, registerEntryRenderer() {}, appendEntry() {},
+      getActiveTools: () => [], setActiveTools() {},
+    };
+    dave(pi);
+    const ctx = {sessionManager: {getBranch: () => []}, ui: {notify() {}}, cwd: ''};
+    await start({}, ctx);
+    const out = await before({messageType: 'user', systemPrompt: 'base', systemPromptOptions: {skills: []}}, ctx);
+    assert.match(out.systemPrompt, /"redmineExistingServer":"team_redmine"/);
+    assert.match(out.systemPrompt, /use only the selected existing MCP server/);
+    assert.ok(!out.systemPrompt.includes('redmineUrl'), 'no stale URL on reuse');
+  } finally {
+    if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+  }
 });

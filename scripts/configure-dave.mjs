@@ -7,6 +7,7 @@ import {homedir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {note, ok, paint, q} from './style.mjs';
+import {isReusableMcpServer, reusableMcpServerNames} from './integration-reuse.mjs';
 
 /** Validate a service URL without allowing embedded credentials. */
 export function serviceUrl(value) {
@@ -19,10 +20,13 @@ export function serviceUrl(value) {
   return url.href.replace(/\/$/, '');
 }
 
-/** Load a configuration, preserving unrelated keys; refuse corrupt existing files. */
+/** Load a configuration, preserving unrelated keys; refuse corrupt files without echoing their content. */
 async function readJson(file) {
-  try { return JSON.parse(await readFile(file, 'utf8')); }
+  let raw;
+  try { raw = await readFile(file, 'utf8'); }
   catch (error) { if (error.code === 'ENOENT') return {}; throw error; }
+  try { return JSON.parse(raw); }
+  catch { throw new Error(`${path.basename(file)} is not valid JSON — fix or remove it, then run setup again.`); }
 }
 
 /** Replace one private configuration atomically in its existing directory. */
@@ -56,6 +60,13 @@ const maintainHelp = () => [
   '  It uses the same DAVE_GITHUB_TOKEN, which then also needs write access to contents and pull requests on that repository.',
 ].join('\n');
 
+const REDMINE_MODES = ['existing', 'configure', 'skip'];
+const DAVE_MCP_BUILT_INS = ['dave-redmine', 'dave-github'];
+const REUSE_HELP = [
+  "  Pick an entry that reads the intended Redmine instance/project; DAVE will use its existing credentials and access; setup won't start/test it or grant writes.",
+  '  Only server names are listed — never a command, URL, environment or description. Reuse is not permission to connect or write.',
+].join('\n');
+
 /** Collect and validate settings, then merge native MCP entries without connecting. */
 export async function configure(env = process.env) {
   const directory = path.resolve(env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi/agent'));
@@ -81,25 +92,68 @@ export async function configure(env = process.env) {
     if (repository && !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('GitHub repository must be owner/repository, for example thesawdawg/agent-dave.');
     const base = repository ? await ask('DAVE_GITHUB_BASE', 'Branch for draft pull requests', old.github?.base || 'main', 'The branch I open draft pull requests against. Press Enter for main unless your copy uses another default branch.') : String(old.github?.base || 'main');
     if (!base || /[\s~^:?*\[\\]/.test(base) || base.includes('..') || base.startsWith('-')) throw new Error('Invalid base branch.');
-    const redmineUrl = serviceUrl(await ask('DAVE_REDMINE_URL', 'Redmine website URL (blank disables)', old.redmine?.url || ''));
-    const project = redmineUrl ? await ask('DAVE_REDMINE_PROJECT', 'Redmine project identifier', old.redmine?.project || '') : '';
-    const redmineMcp = redmineUrl ? serviceUrl(await ask('DAVE_REDMINE_MCP_URL', 'Redmine MCP bridge URL (optional; not the website URL)', old.redmine?.mcpUrl || '')) : '';
-    if (redmineUrl && !project) throw new Error('Redmine requires a project identifier.');
+    // Part 3: Redmine — reuse an existing MCP entry (consent), set up DAVE's own connector, or leave off.
+    const servers = {...mcp.mcpServers};
+    const priorMode = old.redmine?.existingServer ? 'existing' : (old.redmine?.url || old.redmine?.mcpUrl ? 'configure' : 'skip');
+    let mode = env.DAVE_REDMINE_MODE?.trim() || (env.DAVE_REDMINE_EXISTING_MCP !== undefined ? 'existing' : '');
+    if (mode && !REDMINE_MODES.includes(mode)) throw new Error('DAVE_REDMINE_MODE must be existing, configure or skip.');
+    if (!mode) {
+      if (process.stdin.isTTY) {
+        mode = (await ask('DAVE_REDMINE_MODE', "Redmine: reuse an existing MCP (existing), set up DAVE's connector (configure), or leave off (skip)", priorMode)).toLowerCase();
+        if (!REDMINE_MODES.includes(mode)) throw new Error('Answer existing, configure or skip.');
+      } else if (env.DAVE_REDMINE_URL !== undefined || env.DAVE_REDMINE_MCP_URL !== undefined) mode = 'configure';
+      else mode = priorMode === 'existing' ? 'existing' : 'configure'; // unattended rerun keeps the old selection
+    }
+    let redmineUrl = '', project = '', redmineMcp = '', existingServer = '';
+    if (mode === 'existing') {
+      // Reuse is the user's own confirmation: unattended it needs the exact server ID; interactively it is
+      // picked from names only. Detection never selects a server on its own.
+      const candidates = reusableMcpServerNames(servers).filter(n => !DAVE_MCP_BUILT_INS.includes(n));
+      let pick = env.DAVE_REDMINE_EXISTING_MCP?.trim() || '';
+      if (!pick && process.stdin.isTTY) {
+        if (candidates.length) console.log(`\n  Existing MCP servers: ${candidates.join(', ')}`);
+        pick = await ask('DAVE_REDMINE_EXISTING_MCP', 'MCP server to reuse for Redmine (name only)', old.redmine?.existingServer || '', REUSE_HELP);
+      } else if (!pick) pick = String(old.redmine?.existingServer || '');
+      if (!pick) throw new Error('Reusing a Redmine MCP needs its exact server ID: set DAVE_REDMINE_EXISTING_MCP or answer the prompt.');
+      if (DAVE_MCP_BUILT_INS.includes(pick) || !isReusableMcpServer(servers, pick))
+        throw new Error('Selected MCP entry is missing, disabled, or not reusable in mcp.json — pick another with ./setup.sh --integrations or choose skip.');
+      // Only the same previously-selected server carries its project forward; switching means asking fresh.
+      project = await ask('DAVE_REDMINE_PROJECT', 'Redmine project identifier', old.redmine?.existingServer === pick ? old.redmine?.project || '' : '');
+      existingServer = pick;
+    } else if (mode === 'configure') {
+      redmineUrl = serviceUrl(await ask('DAVE_REDMINE_URL', 'Redmine website URL (blank disables)', old.redmine?.url || ''));
+      project = redmineUrl ? await ask('DAVE_REDMINE_PROJECT', 'Redmine project identifier', old.redmine?.project || '') : '';
+      redmineMcp = redmineUrl ? serviceUrl(await ask('DAVE_REDMINE_MCP_URL', 'Redmine MCP bridge URL (optional; not the website URL)', old.redmine?.mcpUrl || '')) : '';
+      if (redmineUrl && !project) throw new Error('Redmine requires a project identifier.');
+    }
     const workers = Number(await ask('DAVE_MAX_WORKERS', 'Maximum combined reviewers and writers (0–2)', old.workers?.max ?? 2));
     const minutes = Number(await ask('DAVE_WORKER_MINUTES', 'Worker time limit in minutes', old.workers?.minutes ?? 15));
     if (!Number.isInteger(workers) || workers < 0 || workers > 2 || !Number.isInteger(minutes) || minutes < 1 || minutes > 120) throw new Error('Invalid worker limits.');
-    const config = {...old, version: 1, github: {repository, base, mcpUrl: githubUrl}, redmine: {url: redmineUrl, project, mcpUrl: redmineMcp}, workers: {max: workers, minutes, enabled: workers > 0}};
-    const servers = {...mcp.mcpServers};
+    const config = {...old, version: 1, github: {repository, base, mcpUrl: githubUrl}, redmine: {url: redmineUrl, project, mcpUrl: redmineMcp, existingServer}, workers: {max: workers, minutes, enabled: workers > 0}};
     if (githubUrl) servers['dave-github'] = {url: githubUrl, headers: {Authorization: 'Bearer ${DAVE_GITHUB_TOKEN}', 'X-MCP-Readonly': 'true'}, description: 'DAVE GitHub issues, repositories and Actions; read-only by default.'};
     else if (servers['dave-github']) servers['dave-github'] = {...servers['dave-github'], enabled: false};
-    if (redmineMcp) servers['dave-redmine'] = {url: redmineMcp, headers: {Authorization: 'Bearer ${DAVE_REDMINE_MCP_TOKEN}'}, description: 'User-configured Redmine MCP bridge; writes require Guard approval.'};
-    else if (redmineUrl) servers['dave-redmine'] = {command: process.execPath, args: [fileURLToPath(new URL('../mcp/redmine/redmine-server.mjs', import.meta.url))], env: {DAVE_REDMINE_URL: redmineUrl, DAVE_REDMINE_PROJECT: project, DAVE_REDMINE_API_KEY: '${DAVE_REDMINE_API_KEY}'}, description: 'Read-only issues in the configured Redmine project.'};
-    else if (servers['dave-redmine']) servers['dave-redmine'] = {...servers['dave-redmine'], enabled: false};
+    if (mode === 'configure') {
+      if (redmineMcp) servers['dave-redmine'] = {url: redmineMcp, headers: {Authorization: 'Bearer ${DAVE_REDMINE_MCP_TOKEN}'}, description: 'User-configured Redmine MCP bridge; writes require Guard approval.'};
+      else if (redmineUrl) servers['dave-redmine'] = {command: process.execPath, args: [fileURLToPath(new URL('../mcp/redmine/redmine-server.mjs', import.meta.url))], env: {DAVE_REDMINE_URL: redmineUrl, DAVE_REDMINE_PROJECT: project, DAVE_REDMINE_API_KEY: '${DAVE_REDMINE_API_KEY}'}, description: 'Read-only issues in the configured Redmine project.'};
+      else if (servers['dave-redmine']) servers['dave-redmine'] = {...servers['dave-redmine'], enabled: false};
+    } else {
+      // Reuse or skip never creates dave-redmine. It is disabled only when the previous config proves it was
+      // DAVE-created: a stored redmine.url plus a matching stored mcpUrl, or the bundled server path.
+      const entry = servers['dave-redmine'];
+      const bundledPath = typeof entry?.args?.[0] === 'string' && entry.args[0].replace(/\\/g, '/').endsWith('mcp/redmine/redmine-server.mjs');
+      const provablyOurs = old.redmine?.url && ((Boolean(old.redmine?.mcpUrl) && entry?.url === old.redmine.mcpUrl) || bundledPath);
+      if (entry && provablyOurs) servers['dave-redmine'] = {...entry, enabled: false};
+    }
     await mkdir(directory, {recursive: true, mode: 0o700});
-    await saveJson(mcpFile, {...mcp, mcpServers: servers});
+    // Unchanged servers are never rewritten — reuse leaves the file, credentials and all, byte-identical.
+    const mcpChanged = JSON.stringify(servers) !== JSON.stringify(mcp.mcpServers ?? {});
+    if (mcpChanged) await saveJson(mcpFile, {...mcp, mcpServers: servers});
     await saveJson(configFile, config);
-    ok(`Saved your choices to ${configFile.replace(homedir(), '~')} and ${mcpFile.replace(homedir(), '~')}`);
-    note('No tokens were saved. For a service you turned on, export DAVE_GITHUB_TOKEN / DAVE_REDMINE_API_KEY (or DAVE_REDMINE_MCP_TOKEN for an external bridge) before you start pi.');
+    ok(`Saved your choices to ${configFile.replace(homedir(), '~')}${mcpChanged ? ` and ${mcpFile.replace(homedir(), '~')}` : ''}`);
+    const tokens = [githubUrl ? 'DAVE_GITHUB_TOKEN' : '', redmineMcp ? 'DAVE_REDMINE_MCP_TOKEN' : '', redmineUrl && !redmineMcp ? 'DAVE_REDMINE_API_KEY' : ''].filter(Boolean);
+    note(tokens.length ? `No tokens were saved. For a service you turned on, export ${tokens.join(' / ')} before you start pi.` : 'No tokens were saved.');
+    if (mode === 'existing')
+      note(isReusableMcpServer(servers, existingServer) ? `Redmine: existing MCP selected (check /mcp in Pi)` : 'Redmine: selected MCP entry missing or disabled');
     if (redmineUrl && !redmineMcp) note('Built-in read-only Redmine bridge configured. Its packages are installed next.');
     note('Nothing was connected or started. Reload pi (/reload) after changing settings.');
   } finally { reader?.close(); }
