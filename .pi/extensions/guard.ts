@@ -28,7 +28,7 @@ import { accepted, confirmNeeded, describeRisk, modelsCommand, reviewerHint, ris
 import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, type Checker } from "../lib/guard-models.ts";
 import type { TSchema } from "typebox";
 import { activityBoard } from "../lib/activity.ts";
-import { PROTECTION_SUMMARY, globMayHitSecret, inSkillRoot, insideProtection, protection, realish } from "../lib/guard-protect.ts";
+import { AGENT_EXTENSIONS_READONLY, PROTECTION_SUMMARY, agentFileAccess, globMayHitAgentExtensions, globMayHitSecret, inAgentSkills, inSkillRoot, insideProtection, protection, realish } from "../lib/guard-protect.ts";
 import { cdTarget, expandHome, shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
 import {
   AGENT_DIR, CONFIG_NAME, DIALS, DIAL_HELP, JUDGE_DEFAULTS, JUDGE_FILE, MODELS_FILE, MODES, USER_CONFIG, USER_SOURCE,
@@ -55,6 +55,11 @@ const KEEP_ALIVE_MIN = 30;
 const WARM_UP_MS = 5 * 60_000;
 /** Added to what the guard tells the model when it stops a call, so a small model knows where to read why. */
 const RULES_HINT = " The guard_rules tool explains the guard's rules and which one applies.";
+
+/** A write to pi's read-only code: blocked outright unless it only runs the file, unchanged. */
+function isReadOnlyWrite(hit: { level: string; access: string; runs: boolean; changes: boolean }): boolean {
+  return hit.level === "readonly" && hit.access === "write" && (!hit.runs || hit.changes);
+}
 /** Shown whenever dave-take-the-wheel is chosen or active: it is the least restrictive setting. */
 const WHEEL_WARNING = "dave-take-the-wheel is the most autonomous setting. Your never rules (git push, sudo, chmod 777, .git…) stop blocking and become questions that a model answers by itself, so DAVE can do them without asking you whenever that model says yes. That model can be wrong, or misled by text DAVE has read. The built-in protection (secrets, the guard's own files) and the last look (catastrophic commands) still stop it, and with nobody there it's still blocked. Use it for supervised work you can undo, with git as your undo button.";
 const CONFIG = CONFIG_NAME;
@@ -642,7 +647,7 @@ export default function (pi: ExtensionAPI) {
       if (command?.trim()) {
         const input = { command };
         const hits = protectedTouches("bash", input, ctx.cwd);
-        for (const h of hits) out.push(h.level === "secret" ? `BLOCKED by built-in protection: ${h.text} is ${h.what}; it is never read or changed.` : h.level === "guard" && h.access === "write" ? `Needs the user to type RUN: changing ${h.text} (${h.what}).` : h.level === "sensitive" && h.access === "write" ? `Always asks: changing ${h.text} (${h.what}).` : "");
+        for (const h of hits) out.push(h.level === "secret" ? `BLOCKED by built-in protection: ${h.text} is ${h.what}; it is never read or changed.` : isReadOnlyWrite(h) ? `BLOCKED by built-in protection: ${h.text} is ${h.what}; DAVE may not change it.` : (h.level === "guard" || h.level === "readonly") && h.access === "write" ? `Needs the user to type RUN: changing ${h.text} (${h.what}).` : h.level === "sensitive" && h.access === "write" ? `Always asks: changing ${h.text} (${h.what}).` : "");
         const d = decide(config, "bash", input, ctx.cwd);
         out.push(`Rules: ${d.mode.toUpperCase()}: ${MEANING[d.mode]}. It would ${d.why}. Decided by ${d.source}.`);
         if (d.rule) { const b = ruleBlock(config, d.rule, ctx.cwd); out.push(`${b.label}: ${b.text}`); }
@@ -656,7 +661,7 @@ export default function (pi: ExtensionAPI) {
         for (const r of listed.slice(0, 40)) { const b = ruleBlock(config, r, ctx.cwd); out.push(`- ${r.mode.toUpperCase()} · ${b.label}: ${b.text}`); }
         if (listed.length > 40) out.push(`… ${listed.length - 40} more; narrow it with \`search\`.`);
       }
-      if (!command?.trim() && !words.length) out.push(`Built in, whatever the rules say: secrets are never read or changed (${PROTECTION_SUMMARY.secret.join(", ")}); the guard's own files (${PROTECTION_SUMMARY.guard.join(", ")}) change only when the user types RUN; ${PROTECTION_SUMMARY.sensitive.join(", ")} always ask.`);
+      if (!command?.trim() && !words.length) out.push(`Built in, whatever the rules say: secrets are never read or changed (${PROTECTION_SUMMARY.secret.join(", ")}); ${PROTECTION_SUMMARY.readonly.join(", ")} can be read but never written; the guard's own files (${PROTECTION_SUMMARY.guard.join(", ")}) change only when the user types RUN; ${PROTECTION_SUMMARY.sensitive.join(", ")} always ask.`);
       return { content: [{ type: "text", text: out.filter(Boolean).join("\n") }], details: {} };
     },
   });
@@ -721,16 +726,20 @@ export default function (pi: ExtensionAPI) {
   /** What a call touches that's on the built-in lists (guard-protect.ts), with how it touches it. */
   function protectedTouches(toolName: string, input: Record<string, unknown>, cwd: string) {
     const touched = SHELLS.has(toolName) ? shellPaths(String(input.command ?? ""), cwd, toolName === "bash") : toolPaths(toolName, input, cwd);
+    // A native write inside the agent dir's scoped files is allowed by the gate, not by typing RUN:
+    // its 'guard' hits are set aside here. Secrets, read-only code and sensitive files still win.
+    const scopedWrite = WRITES.has(toolName) && agentFileAccess(toolName, touched);
     return touched.flatMap((t) => {
-      const p = t.glob ? (globMayHitSecret(t.abs, cwd) ? { level: "secret" as const, what: "files a pattern could match, including secrets" } : undefined)
+      const p = t.glob ? (globMayHitSecret(t.abs, cwd) ? { level: "secret" as const, what: "files a pattern could match, including secrets" } : t.access === "write" && globMayHitAgentExtensions(t.abs, cwd) ? AGENT_EXTENSIONS_READONLY : undefined)
         : protection(t.abs, cwd) ?? insideProtection(t.abs, cwd, { write: t.access === "write", readsAll: t.readsAll });
-      return p ? [{ ...t, ...p }] : [];
+      return p && !(scopedWrite && p.level === "guard") ? [{ ...t, ...p }] : [];
     });
   }
 
   /**
-   * Built-in protection. Secrets: blocked, always. The guard's own files: only with RUN typed by a
-   * person. Agent instructions and CI: passed on to the gate, which then always asks.
+   * Built-in protection. Secrets: blocked, always. Pi's own extension code: reads fine, writes never.
+   * The guard's own files: only with RUN typed by a person. Agent instructions and CI: passed on to
+   * the gate, which then always asks.
    */
   async function protect(event: any, ctx: any, trace: Trace): Promise<{ block?: { block: true; reason: string }; approved?: boolean; sensitive?: string } | undefined> {
     const input = (event.input ?? {}) as Record<string, unknown>;
@@ -750,10 +759,23 @@ export default function (pi: ExtensionAPI) {
       trace.protection = { what: `${first.what}: ${first.text}`, asked: false };
       return { block: { block: true, reason } };
     }
+    // pi's own extension code is read-only: a write to it is blocked outright, no RUN override, on or off.
+    const readOnly = hits.filter(isReadOnlyWrite);
+    if (readOnly.length) {
+      const [first] = readOnly;
+      const reason = `guard: ${first.text} is in Pi's read-only user extensions. DAVE may not change it. ${RULES_HINT}`;
+      showBlocked(ctx, event.toolName, input, {
+        title: "guard · protected", lead: `DAVE tried to change Pi's read-only user extensions: ${first.text}. That's always blocked.`, blocks: marked(readOnly),
+        details: [["protected", `Pi's read-only user extensions, on the guard's built-in list; guard.jsonc can't change that`], ...warned, ["told DAVE", reason]],
+      });
+      trace.protection = { what: `Pi's read-only user extensions: ${first.text}`, asked: false };
+      return { block: { block: true, reason } };
+    }
     const cfg = load(ctx.cwd).config;
     // Running an installed skill's script (dave.sh config) reads it; it is not a change to the file. Changing a skill still needs RUN.
-    const runsSkill = (h: (typeof hits)[number]) => cfg.installedSkills === "allow" && h.runs && !h.changes && inSkillRoot(h.abs);
-    const guarded = hits.filter((h) => h.level === "guard" && h.access === "write" && !runsSkill(h));
+    // A script under pi's own agent dir is tool-editable and not pretrusted: running it needs RUN like any change there.
+    const runsSkill = (h: (typeof hits)[number]) => cfg.installedSkills === "allow" && h.runs && !h.changes && inSkillRoot(h.abs) && !inAgentSkills(h.abs);
+    const guarded = hits.filter((h) => (h.level === "guard" || h.level === "readonly") && h.access === "write" && !runsSkill(h));
     // A never rule still wins: no RUN card for something the rules forbid outright; the gate blocks it.
     // Not under dave-take-the-wheel, where the gate wouldn't block it: the guard's own files still need RUN.
     if (guarded.length && on && cfg.dial !== "dave-take-the-wheel" && decide(cfg, event.toolName, input, ctx.cwd).mode === "never") return undefined;
@@ -1466,7 +1488,9 @@ export default function (pi: ExtensionAPI) {
         const hits = protectedTouches(toolName, input, ctx.cwd);
         const secret = hits.find((h) => h.level === "secret");
         if (secret) return show(ctx, testCard({ label, verdict: "never", why: `use ${secret.what} (${secret.text})`, source: "built-in protection; guard.jsonc can't change it", off: !on }));
-        const guarded = hits.find((h) => h.level === "guard" && h.access === "write");
+        const readOnly = hits.find(isReadOnlyWrite);
+        if (readOnly) return show(ctx, testCard({ label, verdict: "never", why: `change ${readOnly.what} (${readOnly.text})`, source: "built-in protection: read-only code is never written", off: !on }));
+        const guarded = hits.find((h) => (h.level === "guard" || h.level === "readonly") && h.access === "write");
         if (guarded) return show(ctx, testCard({ label, verdict: "run", why: `change ${guarded.what} (${guarded.text})`, source: "built-in protection: runs only if you type RUN; blocked when nobody is there", lastLook: catastropheIn(toolName, input, ctx.cwd), off: !on }));
         let d = await resolve(config, decide(config, toolName, input, ctx.cwd), toolName, input, ctx.cwd, ctx);
         const sensitive = hits.find((h) => h.level === "sensitive" && h.access === "write");

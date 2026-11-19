@@ -1,15 +1,18 @@
 // The guard's built-in protection: lists that guard.jsonc can't switch off, so a model that rewrites
 // or breaks that file still can't reach them.
 //   secret     never read or changed, by any tool or command: SSH keys, cloud logins, .env files…
+//   readonly   writes the guard can identify are never allowed: pi's own extension code (the agent's
+//              extensions folder). Reading is fine; identified writes are a hard block, no RUN
+//              override. It is a gate the guard applies, not an OS-level sandbox.
 //   guard      changes need the red card and the user typing RUN: the guard's own files, pi's config,
 //              shell startup files. With nobody at the keyboard they are blocked.
 //   sensitive  changes always ask: files that steer agents or run code for you (AGENTS.md, CI).
 // Paths are judged as written and by where they really lead, so a symlink can't hide a secret.
-import { lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export type ProtectionLevel = "secret" | "guard" | "sensitive";
+export type ProtectionLevel = "secret" | "readonly" | "guard" | "sensitive";
 export type Protection = { level: ProtectionLevel; what: string };
 
 /** Secrets under the home folder. */
@@ -33,23 +36,67 @@ const GUARD_PROJECT = [".pi/guard.jsonc", ".pi/guard.schema.json", ".pi/extensio
 const GUARD_HOME = [".pi/agent", ".agents/skills", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".config/fish/config.fish"];
 /** Files that steer agents or run code for you. */
 const SENSITIVE_PROJECT = ["AGENTS.md", "CLAUDE.md", ".envrc", ".vscode", ".github/workflows", ".git/hooks"];
-const RANK: Record<ProtectionLevel, number> = { secret: 0, guard: 1, sensitive: 2 };
+const RANK: Record<ProtectionLevel, number> = { secret: 0, readonly: 1, guard: 2, sensitive: 3 };
 
 /** The lists as the user reads them, for /guard. */
 export const PROTECTION_SUMMARY = {
   secret: [...SECRET_PLACES.map(([p]) => `~/${p}`), ".env, .env.* (not .env.example)", "*.pem, *.p12, *.pfx, *.key", "id_rsa, id_ed25519 and other SSH private keys"],
+  readonly: ["pi's own extension code (~/.pi/agent/extensions and the active agent dir's)"],
   guard: [...GUARD_PROJECT, ...GUARD_HOME.map(p => `~/${p}`)],
   sensitive: SENSITIVE_PROJECT,
 };
 
 /**
- * The user's installed skills, in the folders pi and the Agent Skills convention use. Reading a skill and
- * running its scripts is how a skill works, so guard.jsonc's "installedSkills" setting lets both through; changing
- * them stays behind RUN (they sit under GUARD_HOME), or a model could write a script and then run it unasked.
+ * The default installed-skill roots. Skills in Pi's agent directory have a native editing scope,
+ * so unlike the legacy Agent Skills root, their scripts do not get an automatic run exemption.
  */
 const SKILL_ROOTS = [".pi/agent/skills", ".agents/skills"];
 
-const inside = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
+/** Comparisons fold case only on Windows; Unix paths stay case-sensitive. */
+const pathKey = (p: string) => process.platform === "win32" ? p.toLowerCase() : p;
+const inside = (p: string, dir: string) => { const q = pathKey(p), d = pathKey(dir); return q === d || q.startsWith(d.endsWith(path.sep) ? d : d + path.sep); };
+
+/** The agent dir pi is actually using this session — PI_CODING_AGENT_DIR, else the default. */
+export function activeAgentDirectory(): string {
+  return path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), ".pi", "agent"));
+}
+/** Both roots the built-in protection watches: the default home agent dir and the active one, by
+ * the spelling used and by where a symlinked root really leads. */
+const agentRoots = () => [...new Set([path.join(os.homedir(), ".pi", "agent"), activeAgentDirectory()].flatMap(root => [root, realish(root)]))];
+/** The secret files every agent root holds, wherever it lives (auth, models, the judge's key). */
+const secretPlaces = () => [
+  ...SECRET_PLACES.map(([place, what]) => [path.join(os.homedir(), place), what] as const),
+  ...agentRoots().flatMap(root => SECRET_PLACES.filter(([place]) => place.startsWith(".pi/agent/")).map(([place, what]) => [path.join(root, path.basename(place)), what] as const)),
+];
+/** pi's own extension code, under either agent root, as written and canonical. */
+const agentExtensions = () => agentRoots().flatMap(root => { const dir = path.join(root, "extensions"); return [dir, realish(dir)]; });
+export const AGENT_EXTENSIONS_READONLY = { level: "readonly", what: "Pi's read-only user extensions" } as const;
+const agentMarkdown = new RegExp("^(?:AGENTS(?:\\.dave|\\.override)?|CLAUDE|MEMORY|README)\\.md$", process.platform === "win32" ? "i" : "");
+
+/** Location where native editing is allowed; scripts here are not pretrusted. */
+export function inAgentSkills(abs: string): boolean {
+  return agentRoots().some(root => [abs, realish(abs)].some(p => inside(p, path.join(root, "skills")) || inside(p, realish(path.join(root, "skills")))));
+}
+
+/** A narrowly scoped Pi-native file operation; never grant through a link or to another target. */
+export function agentFileAccess(tool: string, targets: readonly { abs: string; glob: boolean; nameOnly: boolean }[]): boolean {
+  const write = tool === "write" || tool === "edit";
+  if (!write && !["read", "ls", "find"].includes(tool)) return false;
+  const [target] = targets;
+  if (targets.length !== 1 || !target || target.glob || target.nameOnly) return false;
+  const { abs } = target;
+  const root = activeAgentDirectory();
+  const skills = path.join(root, "skills");
+  const extensions = path.join(root, "extensions");
+  if (!(inside(abs, skills) || (!write && inside(abs, extensions)) || (pathKey(path.dirname(abs)) === pathKey(root) && agentMarkdown.test(path.basename(abs))))) return false;
+  if ((write && pathKey(abs) === pathKey(skills)) || pathKey(realish(abs)) !== pathKey(abs)) return false;
+  try {
+    const st = statSync(abs);
+    return tool === "ls" || tool === "find" ? st.isDirectory() : st.isFile() && st.nlink === 1;
+  } catch (error) {
+    return write && (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
 
 /** Where a path really leads: symlinks in it resolved, even when the last part doesn't exist yet. */
 export function realish(p: string, depth = 0): string {
@@ -78,10 +125,13 @@ export function realish(p: string, depth = 0): string {
 function classify(p: string, cwd: string): Protection | undefined {
   const home = os.homedir();
   const name = path.basename(p);
-  for (const [place, what] of SECRET_PLACES) if (inside(p, path.join(home, place))) return { level: "secret", what };
+  for (const [place, what] of secretPlaces()) if (inside(p, place)) return { level: "secret", what };
   if (p.split(path.sep).includes(".ssh")) return { level: "secret", what: "SSH keys and settings" };
   if (!NOT_SECRET.test(name)) for (const [re, what] of SECRET_NAMES) if (re.test(name)) return { level: "secret", what };
+  // pi's own extension code is read-only for tools: a write the guard can identify is a hard no.
+  if (agentExtensions().some(root => inside(p, root))) return AGENT_EXTENSIONS_READONLY;
   for (const g of GUARD_PROJECT) if (inside(p, path.join(cwd, g))) return { level: "guard", what: "the guard's own settings and code" };
+  if (agentRoots().some(root => inside(p, root))) return { level: "guard", what: "pi's own settings and extensions" };
   for (const g of GUARD_HOME) if (inside(p, path.join(home, g))) return { level: "guard", what: g === ".pi/agent" ? "pi's own settings and extensions" : "a shell startup file" };
   for (const s of SENSITIVE_PROJECT) if (inside(p, path.join(cwd, s))) return { level: "sensitive", what: "a file that steers agents or runs code for you" };
   return undefined;
@@ -92,13 +142,12 @@ function classify(p: string, cwd: string): Protection | undefined {
  * files in it; reading all of it (grep -r x ~, tar ~) reads the secrets in it.
  */
 export function insideProtection(abs: string, cwd: string, access: { write: boolean; readsAll: boolean }): Protection | undefined {
-  const home = os.homedir();
   const dirs = [abs, realish(abs)];
   const holds = (place: string) => dirs.some(d => d !== place && inside(place, d));
-  if (access.readsAll && SECRET_PLACES.some(([place]) => holds(path.join(home, place)))) return { level: "secret", what: "a folder that holds secrets" };
-  if (access.write && [...GUARD_PROJECT.map(g => path.join(cwd, g)), path.join(home, ".pi/agent")].some(holds)) return { level: "guard", what: "a folder that holds the guard's own files" };
+  if (access.readsAll && secretPlaces().some(([place]) => holds(place))) return { level: "secret", what: "a folder that holds secrets" };
+  if (access.write && [...GUARD_PROJECT.map(g => path.join(cwd, g)), ...agentRoots()].some(holds)) return { level: "guard", what: "a folder that holds the guard's own files" };
   // Deleting or moving a folder that holds a login (rm -rf ~/.config) destroys it without reading it.
-  if (access.write && SECRET_PLACES.some(([place]) => holds(path.join(home, place)))) return { level: "guard", what: "a folder that holds logins or keys" };
+  if (access.write && secretPlaces().some(([place]) => holds(place))) return { level: "guard", what: "a folder that holds logins or keys" };
   return undefined;
 }
 
@@ -111,7 +160,7 @@ export function protection(abs: string, cwd: string): Protection | undefined {
 }
 
 /** A shell glob as a regex over one path; a leading * or ? doesn't match a leading dot, as in bash. */
-function shellGlobRe(glob: string): RegExp {
+function shellGlobRe(glob: string): RegExp | undefined {
   let re = "";
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i];
@@ -125,7 +174,7 @@ function shellGlobRe(glob: string): RegExp {
       i = end;
     } else re += c.replace(/[.+^${}()|\\]/g, "\\$&");
   }
-  return new RegExp(`^${re}$`);
+  try { return new RegExp(`^${re}$`); } catch { return undefined; }
 }
 
 /** "a{b,c}d" → ["abd", "acd"], one group at a time. */
@@ -133,6 +182,17 @@ function expandBraces(word: string, limit = 32): string[] {
   const m = /\{([^{}]*,[^{}]*)\}/.exec(word);
   if (!m) return [word];
   return m[1].split(",").flatMap(alt => expandBraces(word.slice(0, m.index) + alt + word.slice(m.index + m[0].length), limit)).slice(0, limit);
+}
+
+/** Whether a shell write glob can select the extension directory or a path below it. */
+export function globMayHitAgentExtensions(word: string, cwd: string): boolean {
+  const roots = agentExtensions().map(root => pathKey(root).split(path.sep));
+  return expandBraces(word).some(expanded => {
+    const parts = pathKey(path.resolve(cwd, expanded)).split(path.sep);
+    const globStar = parts.indexOf("**");
+    const prefix = globStar < 0 ? parts : parts.slice(0, globStar);
+    return roots.some(root => root.slice(0, prefix.length).every((part, i) => shellGlobRe(prefix[i])?.test(part) ?? true));
+  });
 }
 
 /** Could this glob (cat .e*, ~/.s*\/id_*, .{e,}nv) expand to a secret? Then it counts as naming one. */
@@ -143,6 +203,7 @@ export function globMayHitSecret(word: string, cwd: string): boolean {
     const abs = path.resolve(cwd, w.replace(/^~(?=\/|$)/, home));
     const dir = path.dirname(abs);
     const base = shellGlobRe(path.basename(abs));
+    if (!base) return true;
     if (!/[*?[]/.test(dir)) {
       if (protection(path.join(dir, "any-file"), cwd)?.level === "secret") return true;
       // What the glob would really expand to here: "cat *" skips .env (as bash does), "cat .e*" doesn't.
@@ -151,13 +212,14 @@ export function globMayHitSecret(word: string, cwd: string): boolean {
       return names.some(n => base.test(n) && protection(path.join(dir, n), cwd)?.level === "secret");
     }
     const dirs = shellGlobRe(dir);
-    return SECRET_PLACES.some(([place]) => dirs.test(path.join(home, place)) || dirs.test(path.dirname(path.join(home, place))))
+    if (!dirs) return true;
+    return secretPlaces().some(([place]) => dirs.test(place) || dirs.test(path.dirname(place)))
       || dirs.test(path.join(home, ".ssh"));
   });
 }
 
 /** Is this path in an installed-skill folder, by how it is written or by where it really leads? */
 export function inSkillRoot(abs: string): boolean {
-  const roots = SKILL_ROOTS.map(r => path.join(os.homedir(), r));
+  const roots = [...SKILL_ROOTS.map(r => path.join(os.homedir(), r)), path.join(activeAgentDirectory(), "skills")];
   return [abs, realish(abs)].some(p => roots.some(r => inside(p, r)));
 }

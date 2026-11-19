@@ -27,7 +27,7 @@ export interface StatusView {
   rules: RuleLine[];
   /** "When no rule matches" settings: [what, value]. A value that is not a mode (for example "the dial decides") shows as DIAL. */
   settings: [string, string][];
-  builtin: { secret: string[]; guard: string[]; sensitive: string[] };
+  builtin: { secret: string[]; readonly: string[]; guard: string[]; sensitive: string[] };
   judge?: { model: string; url: string; withKey: boolean; from: string; allowAt: number; ifUnavailable: string; maxVerdict: string };
   models: { modelCheck: string; judge: string; first: string; audit: boolean };
   sessionAllowed: string[];
@@ -52,6 +52,7 @@ export function statusCard(v: StatusView): BlockedCard {
     heading: "Always on (built in; guard.jsonc can't change these)",
     rows: [
       { badge: "NEVER", tone: "bad", text: "never read or changed", sub: v.builtin.secret.join(", ") },
+      { badge: "READ", tone: "bad", text: "read-only code: writes always blocked", sub: v.builtin.readonly.join(", ") },
       { badge: "RUN", tone: "warn", text: "changes need you to type RUN", sub: v.builtin.guard.join(", ") },
       { badge: "ASK", tone: "warn", text: "changes always ask", sub: v.builtin.sensitive.join(", ") },
     ],

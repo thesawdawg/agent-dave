@@ -82,8 +82,39 @@ export const ASSIGNERS = new Set(["export", "local", "declare", "typeset", "read
 const UNKNOWN_VAR = /\$\{?(?!HOME(?![A-Za-z0-9_]))[A-Za-z_]/;
 /** An assignment word, NAME=value. */
 export const ASSIGNMENT = /^[A-Za-z_]\w*=/;
+// git commands that only look at a working directory: their -C directory counts as read, not written.
+const GIT_INSPECT = new Set(["status", "diff", "log", "show", "ls-files", "blame", "grep", "rev-parse", "describe"]);
 // git commands that don't change the files they name (add and commit change git's records, not the files).
-const GIT_READ_ONLY = new Set(["status", "diff", "log", "show", "ls-files", "blame", "grep", "rev-parse", "describe", "branch", "remote", "add", "commit"]);
+const GIT_READ_ONLY = new Set([...GIT_INSPECT, "branch", "remote", "add", "commit"]);
+/** Whether a subcommand is proved to only inspect the directory -C points at. */
+export const gitReadsDirectory = (sub?: string): boolean => sub !== undefined && GIT_INSPECT.has(sub);
+
+/** Find Git's subcommand and literal working-directory operands. Unmodeled global flags may change its behavior. */
+export function gitInvocation(words: Word[]): { sub?: string; subIndex?: number; directories: Word[]; opaque: boolean } {
+  const directories: Word[] = [];
+  let i = 1;
+  for (; i < words.length && words[i].text.startsWith("-"); i++) {
+    const flag = words[i].text;
+    if (flag === "-C") {
+      const dir = words[++i];
+      if (!dir || !dir.text || /[$`*?[{}]/.test(dir.text) || dir.text.split(/[\\/]/).includes("..") || (dir.text.startsWith("~") && !dir.raw.startsWith("~/")))
+        return { directories, opaque: true };
+      directories.push(dir);
+    } else if (!["--no-pager", "--paginate", "-p", "-P", "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks", "--version", "--help"].includes(flag)) {
+      return { directories, opaque: true };
+    }
+  }
+  return { sub: words[i]?.text, subIndex: i, directories, opaque: false };
+}
+
+/** Find a literal inline jq filter, not a file operand or a filter that can load more code. */
+export function jqInlineFilter(words: Word[]): Word | undefined {
+  for (const word of words.slice(1)) {
+    if (/^-[nrRscCaSMje]+$/.test(word.text) || /^--(?:null-input|raw-input|slurp|compact-output|raw-output|ascii-output|sort-keys|monochrome-output|color-output|join-output|exit-status)$/.test(word.text)) continue;
+    if (!/^'[^']*'$/.test(word.raw) && !/^"[^"$`\\]*"$/.test(word.raw)) return undefined;
+    return word;
+  }
+}
 
 /** A glob as a regex: * stays within one path segment, ** crosses them, ? is one character. */
 export const globRe = (glob: string, flags = "i") =>
@@ -296,7 +327,9 @@ function dynamicReason(variants: Word[][], piece: Piece, first: boolean): string
   }
   // "cat $FILE", "rm $DIR/x", "> $OUT": the file can't be checked before it runs, so it's decided then (asks).
   const takesFiles = (READ_ONLY.has(program) && !NOT_FILES.has(program)) || CHANGES_ALL.has(program) || CHANGES_LAST.has(program);
-  const files = args.filter(w => !w.text.startsWith("-"));
+  // A jq filter holds its own variables ($foo is jq's, not the shell's): it is not a file.
+  const jqFilter = program === "jq" ? jqInlineFilter(words) : undefined;
+  const files = args.filter(w => !w.text.startsWith("-") && w !== jqFilter);
   const redirected = args.some((w, i) => /^\d*(>>?|>\||&>>?)/.test(w.bare) && UNKNOWN_VAR.test(/^\d*(>>?|>\||&>>?)$/.test(w.bare) ? args[i + 1]?.text ?? "" : w.text));
   if ((takesFiles && files.some(w => UNKNOWN_VAR.test(w.text))) || redirected) return `a file it names is held in a variable, so it's only known when it runs`;
   const inline = INLINE_CODE[program];
@@ -449,7 +482,7 @@ export function readOnlyStep(step: Step): boolean {
   const words = step.variants.at(-1)!;
   if (READ_ONLY.has(step.program)) return !(step.program === "tree" && words.some(w => w.text === "-o"));
   if (step.program === "find") return !words.some(w => /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/.test(w.text));
-  if (step.program === "git") return GIT_READ_ONLY.has(words.find((w, i) => i > 0 && !w.text.startsWith("-"))?.text ?? "");
+  if (step.program === "git") { const git = gitInvocation(words); return !git.opaque && GIT_READ_ONLY.has(git.sub ?? ""); }
   return false;
 }
 

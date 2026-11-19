@@ -10,7 +10,7 @@
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ASSIGNMENT, NOWHERE, baseWord, redirects, writeTargets, type Step } from "./guard-command.ts";
+import { ASSIGNMENT, NOWHERE, baseWord, gitInvocation, jqInlineFilter, redirects, writeTargets, type Step } from "./guard-command.ts";
 import type { TouchedPath } from "./guard-paths.ts";
 import { inSkillRoot, realish } from "./guard-protect.ts";
 
@@ -167,21 +167,6 @@ function localInputs(step: Step, touched: TouchedPath[], envNames: string[]): bo
   return touched.some((t) => !t.runs && !t.changes && !t.glob && !NOWHERE.test(t.abs) && existsSync(t.abs));
 }
 
-/** The git subcommand, after global flags. -c and the path flags make it unclassifiable. */
-function gitSubcommand(words: { text: string }[]): { sub?: string; opaque: boolean } {
-  let i = 1;
-  while (i < words.length && words[i].text.startsWith("-")) {
-    if (/^(-c|-C|--git-dir|--work-tree|--namespace|--exec-path|--literal-pathspecs|--glob-pathspecs|--noglob-pathspecs|--icase-pathspecs|--no-pager|--paginate|--bare|-p)$/.test(words[i].text)) {
-      if (["-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"].includes(words[i].text)) return { opaque: true };
-      i += 2;
-      continue;
-    }
-    if (words[i].text.startsWith("--git-dir=") || words[i].text.startsWith("--work-tree=") || words[i].text.startsWith("-c") || words[i].text.startsWith("--exec-path=")) return { opaque: true };
-    i++;
-  }
-  return { sub: words[i]?.text, opaque: false };
-}
-
 function gitEffect(sub: string, words: { text: string }[]): Effect {
   // A looking subcommand with a flag that writes or runs code (--output=f, grep -O x, -c pager) isn't a look.
   if (GIT_LOOK.has(sub)) return words.slice(1).some((w) => RISKY_FLAGS.test(w.text)) ? "unknown" : "look";
@@ -275,10 +260,16 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
     return network(sends);
   }
   if (prog === "git") {
-    const { sub, opaque } = gitSubcommand(words);
-    if (opaque) return done("opaque", "run git with a global flag that changes what it does");
-    if (!sub) return done("look", "run git with no command");
-    return done(gitEffect(sub, words), `git ${sub}`);
+    const { sub, subIndex, opaque } = gitInvocation(words);
+    // An unmodeled global flag or a GIT_* environment override can change what git does.
+    if (opaque || step.variants[0].some(w => /^GIT_[A-Za-z0-9_]+=/.test(w.text))) return done("opaque", "run git with a global flag or environment that changes what it does");
+    if (!sub) {
+      if (writeTargets(step).length) return classifyWrite(done, writes, scratchOnly, writesOut);
+      return done("look", "run git with no command");
+    }
+    // gitEffect looks at what follows the subcommand; start it at the subcommand even under -C.
+    const effect = gitEffect(sub, subIndex !== undefined ? [words[0], ...words.slice(subIndex)] : words);
+    return done(effect === "look" && pathsOut.length ? "look-out" : effect, `git ${sub}`);
   }
   if (["npm", "yarn", "pnpm"].includes(prog)) {
     const sub = argText.find((a) => !a.startsWith("-"));
@@ -335,6 +326,12 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
     if (prog === "go" && ["env", "version", "list", "doc"].includes(sub)) return done("look", `go ${sub}`);
     const named = argText.find((a) => !a.startsWith("-") && /[/.]/.test(a) && existsSync(path.resolve(cwd, a)));
     return done("run", `run ${prog}${named ? ` on ${named}` : ""}`, { runs: named ? path.resolve(cwd, named) : ["make"].includes(prog) ? path.join(cwd, "Makefile") : undefined });
+  }
+
+  // An inline jq filter is code: only a literal one, with no way to load more, may be called a look.
+  if (prog === "jq") {
+    const filter = jqInlineFilter(words);
+    if (!filter || /\b(?:include|import|module|env|get_jq_origin)\b|\$ENV/.test(filter.text) || argText.slice(argText.indexOf(filter.text) + 1).some(a => a.startsWith("-") && a !== "-")) return done("opaque", "run a jq filter with unverified code or file options");
   }
 
   // Looking programs: only reads, with risky flags ruled out.

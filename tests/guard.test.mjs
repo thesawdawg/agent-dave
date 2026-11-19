@@ -394,7 +394,7 @@ test('/guard test agrees with the real check, and the documented settings do wha
 
 // Audit batch 1: spellings the shell treats like the ones already guarded.
 test('$HOME paths and |& pipes are guarded like ~ paths and | pipes', async () => {
-  const h = harness({rules: [], otherCommands: 'allow', noOneToAsk: 'never'});
+  const h = harness({rules: [], otherCommands: 'allow', readOutsideThisFolder: 'allow', noOneToAsk: 'never'});
   for (const command of ['cat $HOME/.aws/credentials', 'cat ${HOME}/.netrc', 'echo x > $HOME/.bashrc', 'cd $HOME && cat .aws/credentials',
     "echo 'git push' |& sh", 'rm -rf /$HOME', 'rm -rf /etc/.']) {
     assert.equal((await h.call('bash', {command}))?.block, true, command);
@@ -416,7 +416,7 @@ test('the last look and the dynamic check catch the audit\'s spelled-differently
 
 // Audit batch 3: wrapper flags, shell writes into system folders, deleting a folder that holds logins.
 test('wrapper flags that take a value keep the real program visible; system folders are off limits to shell writes', async () => {
-  const h = harness({rules: [], otherCommands: 'allow', noOneToAsk: 'never'});
+  const h = harness({rules: [], otherCommands: 'allow', readOutsideThisFolder: 'allow', noOneToAsk: 'never'});
   for (const command of ['env -u X grep -r x ~/.config', 'sudo -u root grep -r x ~/.config', 'timeout -s KILL 5 grep -r x ~/.config',
     'echo x > /etc/hostname', 'echo x | sudo tee /etc/hosts', 'cp a /usr/bin/a', 'rm -rf ~/.config']) {
     assert.equal((await h.call('bash', {command}))?.block, true, command);
@@ -617,9 +617,9 @@ test('dave-take-the-wheel: never rules become questions the model answers; prote
 });
 
 test('installed skills can be read and their scripts run; changing one still needs RUN', async () => {
-  const skill = path.join(homedir(), '.pi/agent/skills/demo-skill');
-  // The shipped rule set asks before any change under ~/.pi/agent; running a script there is not a change.
-  const base = {rules: [{file: '~/.pi/agent', mode: 'ask'}], otherCommands: 'ask'};
+  const skill = path.join(homedir(), '.agents/skills/demo-skill');
+  // The shipped rule set asks before any change under ~/.agents/skills; running a script there is not a change.
+  const base = {rules: [{file: '~/.agents/skills', mode: 'ask'}], otherCommands: 'ask'};
   const h = harness(base);
   for (const command of [`${skill}/scripts/run.sh config`, `bash ${skill}/scripts/run.sh`, `cat ${skill}/SKILL.md`])
     assert.equal(await h.call('bash', {command}), undefined, command);
@@ -632,6 +632,53 @@ test('installed skills can be read and their scripts run; changing one still nee
   const strict = harness({...base, installedSkills: 'ask'});
   assert.equal((await strict.call('bash', {command: `${skill}/scripts/run.sh config`})).block, true);
   assert.equal((await strict.call('read', {path: `${skill}/SKILL.md`})).block, true);
+});
+
+test("the agent dir's skills and top-level notes are editable by native tools; its extensions stay read-only", async () => {
+  // Fixtures live only under the scratch agent dir (PI_CODING_AGENT_DIR), never the real home.
+  const skill = path.join(agentDir, 'skills', 'demo'), ext = path.join(agentDir, 'extensions');
+  mkdirSync(skill, {recursive: true});
+  mkdirSync(ext, {recursive: true});
+  writeFileSync(path.join(skill, 'SKILL.md'), '# demo');
+  writeFileSync(path.join(skill, 'secret[1].key'), 'fixture');
+  writeFileSync(path.join(ext, 'demo.ts'), '// x');
+  writeFileSync(path.join(ext, 'demo[0].ts'), '// x');
+  writeFileSync(path.join(agentDir, 'AGENTS.md'), '# me');
+  writeFileSync(path.join(agentDir, 'auth.json'), '{}');
+  const h = harness({rules: [{tool: 'bash', mode: 'allow'}]});
+  for (const [tool, input] of [
+    ['read', {path: `${skill}/SKILL.md`}], ['edit', {path: `${skill}/SKILL.md`, oldText: 'demo', newText: 'changed'}],
+    ['write', {path: `${skill}/notes.md`, content: 'x'}], ['ls', {path: `${agentDir}/skills`}], ['find', {path: `${agentDir}/skills`}],
+    ['read', {path: `${agentDir}/AGENTS.md`}], ['edit', {path: `${agentDir}/AGENTS.md`, oldText: 'me', newText: 'you'}],
+    ['read', {path: `${ext}/demo.ts`}],
+  ]) assert.equal(await h.call(tool, input), undefined, `${tool} ${JSON.stringify(input)}`);
+  for (const [tool, input] of [
+    ['write', {path: `${ext}/demo.ts`, content: 'x'}], ['edit', {path: `@${ext}/demo.ts`, oldText: 'x', newText: 'y'}],
+    ['bash', {command: `echo x > ${ext}/demo.ts`}], ['read', {path: `${agentDir}/auth.json`}],
+    // Brackets in a name are literal for native tools: this is a file named demo[0].ts or secret[1].key, not a glob.
+    ['read', {path: `${skill}/secret[1].key`}], ['edit', {path: `${ext}/demo[0].ts`, oldText: 'x', newText: 'y'}],
+    ['bash', {command: `rm ${ext}/*.ts`}], ['bash', {command: `git diff --output=${ext}/demo.ts`}], ['bash', {command: `git -C ${ext} init`}],
+  ]) assert.equal((await h.call(tool, input))?.block, true, `${tool} ${JSON.stringify(input)}`);
+  // A symlinked name inside skills still resolves into extensions: writes follow where it really leads.
+  symlinkSync(path.join(ext, 'demo.ts'), path.join(skill, 'linked.ts'));
+  assert.equal((await h.call('write', {path: `${skill}/linked.ts`, content: 'x'}))?.block, true);
+  // A script under the agent's own skills is not pretrusted: running it needs RUN like any change to the agent's files.
+  mkdirSync(path.join(skill, 'scripts'), {recursive: true});
+  writeFileSync(path.join(skill, 'scripts', 'run.sh'), 'echo hi');
+  assert.equal((await h.call('bash', {command: `bash ${skill}/scripts/run.sh`}))?.block, true);
+  // With the guard off, the read-only extension block still holds — natively and through a shell glob.
+  await h.commands.guard.handler('off', h.ctx);
+  assert.equal((await h.call('edit', {path: `@${ext}/demo.ts`, oldText: 'x', newText: 'y'}))?.block, true, '@ edit with the guard off');
+  assert.equal((await h.call('bash', {command: `rm ${ext}/*.ts`}))?.block, true, 'shell glob with the guard off');
+});
+
+test('git -C and jq inline filters classify; unverified forms ask', async () => {
+  const h = harness({rules: [], otherCommands: 'check', readOutsideThisFolder: 'ask'});
+  writeFileSync(path.join(h.ctx.cwd, 'fixture.json'), '[{"a":1}]');
+  assert.equal(await h.call('bash', {command: 'git -C . grep -l x -- . | head -20'}), undefined, 'read-only git under -C . runs');
+  assert.equal(await h.call('bash', {command: 'jq -r \'.[0:10] // [.a, (.b // []) | join(",")]\' fixture.json'}), undefined, 'a safe inline jq filter runs');
+  for (const command of ['git -C /etc status', 'git -c core.pager=x log', 'cat /etc/hostname', "jq -n 'env'", 'jq -f fixture.jq fixture.json'])
+    assert.equal((await h.call('bash', {command}))?.block, true, command);
 });
 
 test('commands that only look at this folder run unasked; anything that writes, runs code or reaches elsewhere still asks', async () => {

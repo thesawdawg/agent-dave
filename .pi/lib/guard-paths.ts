@@ -1,8 +1,11 @@
 // Which paths a tool call touches, and whether it reads or writes them. File rules and the built-in
 // protection both start here, so a path is found the same way whichever tool the model picks.
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ASSIGNERS, ASSIGNMENT, CHANGES_ALL, CHANGES_LAST, READS_CODE, readOnlyStep, shellSteps, writeTargets, type Span, type Step } from "./guard-command.ts";
+import { fileURLToPath } from "node:url";
+import { ASSIGNERS, ASSIGNMENT, CHANGES_ALL, CHANGES_LAST, READS_CODE, gitInvocation, gitReadsDirectory, jqInlineFilter, readOnlyStep, shellSteps, writeTargets, type Span, type Step } from "./guard-command.ts";
+import { realish } from "./guard-protect.ts";
 
 /** A path a call names, where it sits in the command (for highlighting), and what the call does to it. */
 export type TouchedPath = Span & {
@@ -44,13 +47,30 @@ const isGlob = (p: string) => /[*?[{]/.test(p);
 /** The paths a non-shell tool names in its input. */
 export function toolPaths(toolName: string, input: Record<string, unknown>, cwd: string): TouchedPath[] {
   const access = READ_TOOLS.has(toolName) ? "read" : "write";
-  const found: string[] = [];
-  for (const key of PATH_FIELDS) if (typeof input[key] === "string") found.push(input[key] as string);
-  for (const key of PATH_LISTS) if (Array.isArray(input[key])) found.push(...(input[key] as unknown[]).filter((v): v is string => typeof v === "string"));
+  const found: Array<{ text: string; pattern?: boolean }> = [];
+  for (const key of PATH_FIELDS) if (typeof input[key] === "string") found.push({ text: input[key] as string });
+  for (const key of PATH_LISTS) if (Array.isArray(input[key])) found.push(...(input[key] as unknown[]).filter((v): v is string => typeof v === "string").map(text => ({ text })));
   // grep's file filter can name files too: grep {glob: ".env*"}.
-  if (toolName === "grep" && typeof input.glob === "string") found.push(path.join(typeof input.path === "string" ? input.path : ".", input.glob));
-  if (!found.length && READ_TOOLS.has(toolName)) found.push(".");
-  return found.map(text => ({ text, start: 0, end: text.length, abs: path.resolve(cwd, expandHome(text)), access, glob: isGlob(expandHome(text)), nameOnly: false, readsAll: toolName === "grep", changes: access === "write" , runs: false}));
+  if (toolName === "grep" && typeof input.glob === "string") found.push({ text: path.join(typeof input.path === "string" ? input.path : ".", input.glob), pattern: true });
+  if (!found.length && READ_TOOLS.has(toolName)) found.push({ text: "." });
+  return found.map(({ text, pattern }) => {
+    // Native tools take Pi's spellings: an optional @, non-breaking spaces, file:// URLs, ~ and POSIX drive paths.
+    const native = READ_TOOLS.has(toolName) || WRITE_TOOLS.has(toolName);
+    const normalized = native ? text.replace(/^@/, "").replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, " ") : text;
+    const operand = native && normalized.startsWith("file://") ? fileURLToPath(normalized) : normalized;
+    // ~ alone or ~/ on every platform; ~\\ is a Windows path separator, so only there.
+    let expanded = native ? operand.replace(process.platform === "win32" ? /^~(?=$|[\/\\])/ : /^~(?=$|\/)/, os.homedir()) : expandHome(operand);
+    // POSIX spellings of Windows drives (as pi accepts them): /c/…, /mnt/c/…, /cygdrive/c/… → C:/…
+    if (process.platform === "win32" && !expanded.includes("\\")) expanded = expanded.replace(/^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i, (_m, drive, rest) => `${drive.toUpperCase()}:/${rest ?? ""}`);
+    const abs = path.resolve(cwd, expanded);
+    // read accepts a few fallback spellings of a real file (pi tries them before failing); judge it by the one that exists.
+    let resolved = abs;
+    if (toolName === "read" && !existsSync(abs)) {
+      const nfd = abs.normalize("NFD");
+      resolved = [abs.replace(/ (AM|PM)\./gi, "\u202f$1."), nfd, abs.replace(/'/g, "\u2019"), nfd.replace(/'/g, "\u2019")].find(candidate => candidate !== abs && existsSync(candidate)) ?? abs;
+    }
+    return { text, start: 0, end: text.length, abs: resolved, access, glob: pattern === true || (!native && isGlob(expanded)), nameOnly: false, readsAll: toolName === "grep", changes: access === "write", runs: false };
+  });
 }
 
 /**
@@ -92,8 +112,33 @@ export function shellPaths(line: string, cwd: string, heredocs = false): Touched
     const assigned = new Set<number>();
     for (const w of step.variants[0]) { if (!ASSIGNMENT.test(w.text)) break; assigned.add(w.start); }
     if (ASSIGNERS.has(step.program)) for (const w of args) if (ASSIGNMENT.test(w.text)) assigned.add(w.start);
+    // git -C DIR… moves where later relative operands resolve; each literal dir is touched by the
+    // subcommand — read only when it's proved to just inspect (git -C /etc status reads /etc; git -C
+    // X init writes it). A dir it can't be trusted with already made the step opaque.
+    const git = step.program === "git" ? gitInvocation(step.variants.at(-1)!) : undefined;
+    const gitBases = new Map<number, string | undefined>();
+    let gitBase = base;
+    for (const dir of git?.directories ?? []) {
+      gitBases.set(dir.start, gitBase);
+      gitBase = gitBase === undefined && !path.isAbsolute(expandHome(dir.text)) ? undefined : realish(path.resolve(gitBase ?? cwd, expandHome(dir.text)));
+    }
+    const gitReads = gitReadsDirectory(git?.sub) && !git?.opaque;
+    // A jq filter is code given to jq, not a file it names.
+    const jqFilter = step.program === "jq" ? jqInlineFilter(step.variants.at(-1)!) : undefined;
     for (const w of [...step.readings.flat(), ...writeTargets(step)]) {
-      if (assigned.has(w.start)) continue;
+      // Skip assignments and the jq filter word itself plus any word parsed out of its quoted text.
+      if (assigned.has(w.start) || (jqFilter && w.start >= jqFilter.start && w.end <= jqFilter.end)) continue;
+      if (gitBases.has(w.start)) {
+        // A -C directory names exactly one place, not every piece of the word.
+        const key = `${w.start}:${w.text}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push({ text: w.text, start: w.start, end: w.end, abs: path.resolve(gitBases.get(w.start) ?? cwd, expandHome(w.text)), access: gitReads ? "read" : "write", glob: false, nameOnly: true, readsAll: false, changes: false, runs: false });
+        }
+        continue;
+      }
+      // git writes the file --output names: "git diff --output=f" and "git diff --output f".
+      const gitOutput = step.program === "git" && (w.text.startsWith("--output=") || step.variants.at(-1)!.some((item, i, all) => item.text === "--output" && all[i + 1]?.start === w.start));
       // "a=b>c" names a, b and c; a leading @ (curl -d @.env, -F f=@.env) sends that file.
       let at = w.start;
       const exactPlace = w.raw === w.text;
@@ -106,10 +151,12 @@ export function shellPaths(line: string, cwd: string, heredocs = false): Touched
         if (seen.has(key)) continue;
         seen.add(key);
         const expanded = expandHome(text);
-        const abs = path.isAbsolute(expanded) ? expanded : path.resolve(base ?? cwd, expanded);
-        const changes = writes.has(`${w.start}:${w.text}`) || changed.has(w.start) || tarWrite.has(w.start);
+        // Operands resolve where git -C moved to; a redirection is the shell's, not git's (base).
+        const wordBase = writes.has(`${w.start}:${w.text}`) ? base : gitBase;
+        const abs = path.isAbsolute(expanded) ? expanded : path.resolve(wordBase ?? cwd, expanded);
+        const changes = writes.has(`${w.start}:${w.text}`) || changed.has(w.start) || tarWrite.has(w.start) || gitOutput;
         const access = tarRead.has(w.start) ? "read" : changes || (!readOnly && !sources.has(w.start)) ? "write" : "read";
-        out.push({ text, start, end, abs, access, glob: isGlob(expanded), nameOnly: !base && !path.isAbsolute(expanded), readsAll, changes, runs: runWords.has(w.start) && text === w.text });
+        out.push({ text, start, end, abs, access, glob: isGlob(expanded), nameOnly: !wordBase && !path.isAbsolute(expanded), readsAll, changes, runs: runWords.has(w.start) && text === w.text });
       }
     }
     if (!step.nested && step.program === "cd") dir = cdTarget(step, dir);

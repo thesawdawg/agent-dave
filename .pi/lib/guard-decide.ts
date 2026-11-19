@@ -11,7 +11,7 @@ import path from "node:path";
 import { allowable, baseWord, commandRuleHits, globRe, readOnlyStep, shellSteps, stepRuleHits, type Span, type Step } from "./guard-command.ts";
 import { shellPaths, toolPaths, type TouchedPath } from "./guard-paths.ts";
 import { skillUse } from "./guard-skills.ts";
-import { inSkillRoot, realish } from "./guard-protect.ts";
+import { agentFileAccess, inAgentSkills, inSkillRoot, realish } from "./guard-protect.ts";
 import { patternMatches } from "./guard-pattern.ts";
 import { effectsOf, personOnly, sendsOffMachine, tempRoots, type EffectFacts } from "./guard-effects.ts";
 import { covers, type Approval } from "./guard-approvals.ts";
@@ -90,13 +90,13 @@ function outcome(fx: EffectFacts, config: Config): { mode: Mode; why: string; so
 /** Which rule, approval, setting or effect decides this tool call. */
 export function decide(config: Config, toolName: string, input: Record<string, unknown>, cwd: string, deps: DecideDeps = {}): Decision {
   const rule = (r: Rule, hits: Span[]): Decision => ({ mode: r.mode, why: r.why, source: r.n === 0 ? "session pattern" : `rule ${r.n} in ${config.source}`, key: `rule:${r.n}:${r.why}`, rule: r, hits });
-  const target = typeof input.path === "string" ? path.resolve(cwd, input.path) : undefined;
   const command = SHELLS.has(toolName) ? String(input.command ?? "") : undefined;
   // Heredocs are grouped only for Bash: PowerShell must never hide purported POSIX literal payloads.
   const heredocs = toolName === "bash";
   // Every path the call names and what it does to it (guard-paths.ts), so a file rule also catches
   // "cat .env", a write through "echo x > f", a path after "cd dir", and MCP tools' file_path fields.
   const touched = command !== undefined ? shellPaths(command, cwd, heredocs) : toolPaths(toolName, input, cwd);
+  const target = touched[0]?.abs;
   /** Does a file rule's pattern name this path? Judged as written and by where it really leads (symlinks). */
   const names = (pattern: string, t: TouchedPath) => t.nameOnly && pattern.includes("/")
     ? globRe(path.basename(pattern)).test(path.basename(t.text))
@@ -107,7 +107,8 @@ export function decide(config: Config, toolName: string, input: Record<string, u
    * command names, since it may read it too (curl -d @x). Other tools (MCP) may do either.
    */
   // Running an installed skill's script is not a change to it, so a rule about changes does not cover it.
-  const skillRun = (t: TouchedPath) => config.installedSkills === "allow" && t.runs && !t.changes && inSkillRoot(t.abs);
+  // A script under pi's own agent dir is tool-editable and not pretrusted: it doesn't get this exemption.
+  const skillRun = (t: TouchedPath) => config.installedSkills === "allow" && t.runs && !t.changes && inSkillRoot(t.abs) && !inAgentSkills(t.abs);
   const fileHits = (r: Rule, within?: Span): TouchedPath[] => touched.filter((t) =>
     (!within || (t.start >= within.start && t.end <= within.end)) && (r.access !== "write" || (t.access === "write" && !skillRun(t)))
     && (r.access !== "read" || t.access === "read" || command !== undefined || !(WRITES.has(toolName) || READS.has(toolName)))
@@ -207,10 +208,11 @@ export function decide(config: Config, toolName: string, input: Record<string, u
         ? skillUse(mine, readOnlyStep(step), cwd) : undefined;
       if (use) return { ...at, mode: "allow" as const, why: use === "run" ? "run an installed skill's script" : "read an installed skill's files", source: "installedSkills in " + config.source, hits: [{ start: step.start, end: step.end }], effect: facts };
       // A command that only looks inside the project (or writes a scratch file) is harmless and runs:
-      // as before, that fast answer stands ahead of otherCommands. Anything riskier is governed by an
-      // explicit otherCommands policy where one is set, else by the effect mapped through the dial.
+      // as before, that fast answer stands ahead of otherCommands. A read outside is governed by the
+      // explicit readOutsideThisFolder setting, which also stands ahead of otherCommands. Anything
+      // riskier is governed by an explicit otherCommands policy where one is set, else by the dial.
       const o = outcome(facts, config);
-      const fast = (facts.effect === "look" || facts.effect === "scratch") && o.mode === "allow";
+      const fast = facts.effect === "look-out" || ((facts.effect === "look" || facts.effect === "scratch") && o.mode === "allow");
       if (config.otherCommands && !fast)
         return { ...at, mode: config.otherCommands, why: "run this command", source: `otherCommands in ${config.source}`, hits: [{ start: step.start, end: step.end }], effect: facts };
       return { ...at, mode: o.mode, why: o.why, source: o.source, personOnly: o.personOnly, effect: facts, hits: [{ start: step.start, end: step.end }] };
@@ -258,6 +260,10 @@ export function decide(config: Config, toolName: string, input: Record<string, u
   /** What decides a call no rule or approval matched: the settings, then the dial. */
   function otherwise(shell: boolean): Decision {
     if (shell && config.otherCommands) return { mode: config.otherCommands, why: "run this command", source: `otherCommands in ${config.source}`, key: `cmd:${command}` };
+    // Native tools may read/write the agent dir's skills and top-level notes, and read its extensions.
+    // The strict dials still ask; nothing else inside the agent dir gets this scope.
+    if (config.dial !== "ask-before-everything" && !(config.dial === "ask-before-changes" && WRITES.has(toolName)) && agentFileAccess(toolName, touched))
+      return { mode: "allow", why: "use a scoped Pi agent file", source: "built-in Pi agent file scope", key: "agent-file-scope" };
     // Judged by where paths really lead, so a symlink in the folder can't point a write outside it.
     const outside = (t: string) => { const rel = path.relative(realish(cwd), realish(t)); return rel.startsWith("..") || path.isAbsolute(rel); };
     if (target && WRITES.has(toolName) && outside(target)) {

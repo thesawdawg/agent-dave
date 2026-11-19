@@ -5,7 +5,7 @@
 // Editing a skill is neither: it never gets here, and needs RUN. Secrets are caught before this runs.
 import type { TouchedPath } from "./guard-paths.ts";
 import { namesOnlyHere } from "./guard-readonly.ts";
-import { inSkillRoot } from "./guard-protect.ts";
+import { inAgentSkills, inSkillRoot } from "./guard-protect.ts";
 
 export type SkillUse = "run" | "read";
 
@@ -16,7 +16,8 @@ export type SkillUse = "run" | "read";
 export function skillUse(touched: TouchedPath[], readOnly: boolean, cwd: string): SkillUse | undefined {
   const inSkills = touched.filter(t => inSkillRoot(t.abs));
   if (!inSkills.length || inSkills.some(t => t.changes || t.glob)) return undefined;
-  if (inSkills.some(t => t.runs)) return "run";
+  // Scripts under pi's own agent dir are editable by tools, so they are not pretrusted: running one is decided as usual.
+  if (inSkills.some(t => t.runs)) return inSkills.some(t => t.runs && inAgentSkills(t.abs)) ? undefined : "run";
   if (!readOnly) return undefined;
   // A read-only step is fine if it names nothing real outside the project and the skill folders.
   return namesOnlyHere(touched, cwd) ? "read" : undefined;
