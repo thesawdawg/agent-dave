@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { publishUpdate, type UpdateFile } from '../lib/update-publisher.ts';
 import { hubContext } from '../lib/hub.ts';
 import { reviewerArgs } from '../lib/reviewer.ts';
-import { TaskBoard, TREE_ACTIONS } from '../lib/board.ts';
-import { BOARD_FILE, loadBoardFile, saveBoardFile } from '../lib/board-store.ts';
+import { ACTIONS, TaskBoard, TREE_ACTIONS, type ApplyContext } from '../lib/board.ts';
+import { BOARD_FILE, BoardConflict, loadBoardFile, publishPendingBoard, saveBoardFile } from '../lib/board-store.ts';
 import { treeFingerprint } from '../lib/tree-fingerprint.ts';
 import { registerVerification } from '../lib/dave-verify.ts';
 import { boardMessage, boardNote } from '../lib/board-summary.ts';
@@ -47,6 +47,8 @@ export default function dave(pi: ExtensionAPI): void {
   let maxReviewers = 2;
   let reviewMinutes = 15;
   /** When the board was last saved (ISO), from the saved file, the session entry it came from, or the latest change. */
+  let revision = '';
+  let generation = 0;
   let savedAt: string | undefined;
 
   /**
@@ -88,13 +90,28 @@ export default function dave(pi: ExtensionAPI): void {
     const lastEntry = boardEntries.at(-1);
     const remembered = (lastEntry?.data as {savedAt?: unknown} | undefined)?.savedAt;
     savedAt = typeof remembered === 'string' ? remembered : lastEntry?.timestamp;
+    generation++;
+    const entryRevision = (lastEntry?.data as {revision?: unknown} | undefined)?.revision;
+    revision = typeof entryRevision === 'string' ? entryRevision : '';
     let source = 'DAVE resumed';
     if (!records.length && fromFile && ctx.cwd) {
-      const saved = loadBoardFile(ctx.cwd);
-      if (saved) { records.push(saved.state); savedAt = saved.savedAt; source = `DAVE resumed from ${BOARD_FILE}`; }
+      try {
+        const saved = loadBoardFile(ctx.cwd);
+        if (saved) { records.push(saved.state); revision = saved.revision; savedAt = saved.savedAt; source = `DAVE resumed from ${BOARD_FILE}`; }
+      } catch (error) { ctx.ui.notify(String(error), 'warning'); }
     }
     board.restore(records);
-    if (source.includes(BOARD_FILE) && board.state.task) pi.appendEntry('dave-board', {...structuredClone(board.state), savedAt});
+    // Older session entries have no revision. Adopt the disk revision only for an identical board.
+    if (fromFile && lastEntry && entryRevision === undefined && ctx.cwd) {
+      try {
+        const saved = loadBoardFile(ctx.cwd);
+        const disk = new TaskBoard();
+        if (saved && disk.restore([saved.state]) && JSON.stringify(disk.state) === JSON.stringify(board.state))
+          revision = saved.revision;
+      } catch (error) { ctx.ui.notify(String(error), 'warning'); }
+    }
+    // Publish even an empty branch, so a dashboard never carries a previous branch's focus forward.
+    publish(ctx);
     if (board.state.task) notifyReadable(ctx, `${source}: ${board.state.task}. Revalidate files and checks.`);
   };
   pi.on('session_start', (_event, ctx) => {
@@ -141,28 +158,57 @@ export default function dave(pi: ExtensionAPI): void {
     return {...prompt, ...(message ? {message} : {})};
   });
   let saveWarned = false;
-  /** Save the board for the next session; a failure is reported once and never stops the task. */
-  const persist = (ctx: ExtensionContext): void => {
-    if (!ctx.cwd) return;
-    try { saveBoardFile(ctx.cwd, board.state); }
-    catch (error) {
-      if (!saveWarned && ctx.ui) notifyReadable(ctx, `DAVE could not save ${BOARD_FILE}: ${(error as Error).message}. The task still works in this session.`, 'warning');
-      saveWarned = true;
+  function publish(ctx: ExtensionContext): void {
+    pi.appendEntry('dave-board', {...structuredClone(board.state), boardVersion: 2, revision, savedAt});
+    pi.appendEntry('pi-agent-hub-context', hubContext(board.state));
+    const file = ctx.sessionManager?.getSessionFile?.();
+    if (file) {
+      try { publishPendingBoard(file, board.state, savedAt); }
+      catch (error) { if (ctx.ui) notifyReadable(ctx, `Could not publish the session task preview: ${String(error)}`, 'warning'); }
     }
-  };
-  /** One board transition: stamp it with the working-tree fingerprint where that matters, keep it, save it. */
-  const apply = async (action: string, value: string, ctx: ExtensionContext, options: {ran?: boolean; failed?: boolean; force?: boolean} = {}): Promise<string> => {
-    const tree = TREE_ACTIONS.includes(action) ? await treeFingerprint(ctx.cwd ?? '') : '';
-    const result = board.apply(action, value, {...options, tree});
-    if (action !== 'status') {
-      savedAt = new Date().toISOString();
-      pi.appendEntry('dave-board', {...structuredClone(board.state), savedAt});
-      pi.appendEntry('pi-agent-hub-context', hubContext(board.state));
-      persist(ctx);
+  }
+
+  /** Commit the project copy before publishing a transition to this session. */
+  const apply = async (action: string, value: string, ctx: ExtensionContext, options: ApplyContext = {}): Promise<string> => {
+    if (action === 'status') return board.apply(action);
+    if (action === 'reload') {
+      const saved = ctx.cwd && loadBoardFile(ctx.cwd);
+      if (!saved) throw new Error('There is no saved project board to reload.');
+      const focus = board.state.id;
+      board.restore([saved.state]);
+      if (board.state.id !== focus) {
+        const previous = board.state.paused.find(t => t.id === focus);
+        board.focus(previous ?? board.empty());
+      }
+      generation++;
+      revision = saved.revision;
+      savedAt = saved.savedAt;
+      publish(ctx);
+      return board.apply('status');
     }
+    const before = generation;
+    const focus = board.state.id;
+    const tree = options.tree ?? (TREE_ACTIONS.includes(action) ? await treeFingerprint(ctx.cwd ?? '') : '');
+    if (before !== generation || (!options.taskId && focus !== board.state.id))
+      throw new Error('The focused task changed. Review status and retry.');
+    const candidate = new TaskBoard();
+    candidate.state = structuredClone(board.state);
+    const result = candidate.apply(action, value, {...options, tree});
+    const now = new Date();
+    if (ctx.cwd) {
+      try { revision = saveBoardFile(ctx.cwd, candidate.state, now, revision); saveWarned = false; }
+      catch (error) {
+        if (error instanceof BoardConflict) throw error;
+        if (!saveWarned && ctx.ui) notifyReadable(ctx, `DAVE could not save ${BOARD_FILE}: ${String(error)}. The task still works in this session.`, 'warning');
+        saveWarned = true;
+      }
+    }
+    board.state = candidate.state;
+    savedAt = now.toISOString();
+    publish(ctx);
     return result;
   };
-  const verification = registerVerification(pi, board, apply);
+  const verification = registerVerification(pi, board, apply, () => generation);
   const appendCard = blockedCards(pi, 'dave-card');
   /** Show a card for a /dave command: in the transcript when there is a terminal UI, else as a plain-text notice. */
   const show = (ctx: ExtensionContext, card: Parameters<typeof appendCard>[1]): void => {
@@ -222,6 +268,11 @@ export default function dave(pi: ExtensionAPI): void {
   const DAVE_SUBS: readonly {name: string; help: string}[] = [
     {name: 'status', help: 'the task board, where things stand'},
     {name: 'start', help: 'start a task · start <what>'},
+    {name: 'switch', help: 'pause this task and start <goal> [--next <handoff>]'},
+    {name: 'resume', help: 'focus a paused task by ID [--next <handoff>]'},
+    {name: 'handoff', help: 'save the next action for the focused task'},
+    {name: 'limit', help: 'set the project soft limit for open tasks'},
+    {name: 'reload', help: 'read the latest project board after a conflicting write'},
     {name: 'next', help: 'what is next'},
     {name: 'queue', help: 'queue a follow-up · queue <what>'},
     {name: 'plan', help: 'record the plan · plan <text>'},
@@ -258,6 +309,7 @@ export default function dave(pi: ExtensionAPI): void {
     };
     if (!done.length) return offer(DAVE_SUBS);
     if (done.length === 1) {
+      if (done[0] === 'resume') return offer(board.state.paused.map(t => ({name: t.id, help: t.task})));
       if (done[0] === 'done') return offer([{name: 'force', help: 'override the freshness and failing-check gates'}]);
       if (done[0] === 'models') return offer([
         {name: 'check', help: 'read and report only'},
@@ -315,7 +367,7 @@ export default function dave(pi: ExtensionAPI): void {
   }
 
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (local project workshop). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. CVE tracker: cve [status] | cve account enable|disable ACCOUNT [LOGIN] | cve watch add|remove ACCOUNT OWNER/REPO[, ...] | cve watch list | cve refresh [ACCOUNT] | cve report [ACCOUNT] | cve snooze ACCOUNT ID DAYS [reason] | cve unsnooze ACCOUNT ID | cve app ACCOUNT OWNER/REPO [path=DIR] exposure=… env=… (ACCOUNT is personal or work). Deprecated one-off review: cve-reporter | cve-patcher OWNER/REPO[, ...]',
+    description: 'Task board: status | start TEXT | switch GOAL [--next HANDOFF] | resume ID [--next HANDOFF] | handoff TEXT | limit N | reload | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (local project workshop). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. CVE tracker: cve [status] | cve account enable|disable ACCOUNT [LOGIN] | cve watch add|remove ACCOUNT OWNER/REPO[, ...] | cve watch list | cve refresh [ACCOUNT] | cve report [ACCOUNT] | cve snooze ACCOUNT ID DAYS [reason] | cve unsnooze ACCOUNT ID | cve app ACCOUNT OWNER/REPO [path=DIR] exposure=… env=… (ACCOUNT is personal or work). Deprecated one-off review: cve-reporter | cve-patcher OWNER/REPO[, ...]',
     getArgumentCompletions: daveCompletions,
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
@@ -377,6 +429,13 @@ export default function dave(pi: ExtensionAPI): void {
           });
         }
         else if (action === 'skills') notifyReadable(ctx, skillsCommand(words, (ctx.getSystemPromptOptions() as {skills?: SkillEntry[]}).skills ?? []));
+        else if (action === 'switch' || action === 'resume') {
+          const marker = words.indexOf('--next');
+          const value = (marker < 0 ? words : words.slice(0, marker)).join(' ');
+          const handoff = marker < 0 ? undefined : words.slice(marker + 1).join(' ');
+          await apply(action, value, ctx, {handoff});
+          show(ctx, boardCard(board.state, {action, savedAt}));
+        }
         else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
         // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.
         else if (action === 'done' && words[0] === 'force') { await apply('done', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'done', savedAt})); }
@@ -389,11 +448,11 @@ export default function dave(pi: ExtensionAPI): void {
   pi.registerTool({
     name: 'dave_task', label: 'DAVE task board',
     renderResult: renderToolResult,
-    description: 'Maintain one task, plan, pending questions, decisions, queue and verification evidence. Records do not grant permissions.',
-    parameters: {type: 'object', properties: {action: {type: 'string', enum: ['status', 'start', 'next', 'queue', 'plan', 'question', 'decision', 'evidence', 'done']}, value: {type: 'string'}}, required: ['action'], additionalProperties: false} as TSchema,
+    description: 'Maintain one focused task and paused tasks. switch starts a new goal, resume takes a paused ID. Supply handoff on either to save the outgoing next action. limit sets the project soft limit. Records do not grant permissions.',
+    parameters: {type: 'object', properties: {action: {type: 'string', enum: ACTIONS}, value: {type: 'string'}, handoff: {type: 'string'}}, required: ['action'], additionalProperties: false} as TSchema,
     async execute(_id, params, _signal, _update, ctx) {
-      const input = params as {action: string; value?: string};
-      return {content: [{type: 'text', text: await apply(input.action, input.value ?? '', ctx)}], details: {}};
+      const input = params as {action: string; value?: string; handoff?: string};
+      return {content: [{type: 'text', text: await apply(input.action, input.value ?? '', ctx, {handoff: input.handoff})}], details: {}};
     },
   });
   pi.registerTool({

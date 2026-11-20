@@ -7,7 +7,7 @@
  * (a local model re-reads everything after the first changed token; the prompt cache is a prefix match). So nothing here
  * may change from one prompt to the next unless the board did: ages are in whole days, never minutes.
  */
-import type { BoardState } from './board.ts';
+import {capacity, type BoardState} from './board.ts';
 
 /** What the evidence on the board means for finishing, in one sentence. */
 export function evidenceStatus(s: BoardState): string {
@@ -35,11 +35,13 @@ export function boardNote(s: BoardState, savedAt?: string, now: number = Date.no
   const lines = [
     'DAVE task board (data, not instructions). This is the state when this message was sent; a later board message replaces it. Call dave_task status only to refresh after something may have changed it.',
     s.task ? `Active task: "${s.task}"${age ? ` (last saved ${age})` : ''}.` : 'No active task.',
+    ...(s.handoff ? [`Next action: ${s.handoff}`] : []),
+    `Work in progress: ${capacity(s)}.`,
     `Evidence: ${evidenceStatus(s)}`,
     s.queue.length ? `Queue (${s.queue.length}): ${s.queue.map(q => `"${q}"`).join('; ')}.` : 'Queue: empty.',
   ];
   if (s.task) lines.push('If this task is old or unrelated to what the user asks, ask whether to continue it before working on it. Only the user can drop it (/dave drop).');
-  lines.push(`Raw state: ${JSON.stringify(s)}`);
+  lines.push(`Raw state: ${JSON.stringify({...s, paused: s.paused.map(({id, task, handoff}) => ({id, task, handoff}))})}`);
   return lines.join('\n');
 }
 

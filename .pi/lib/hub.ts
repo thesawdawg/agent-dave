@@ -4,7 +4,7 @@ import type { BoardState } from './board.ts';
 export function hubContext(state: BoardState): Record<string, unknown> {
   return {
     version: 1, updatedAt: Date.now(),
-    ...(state.task ? {ticket: {id: 'dave-task', subtitle: state.task.slice(0, 64)}} : {}),
+    ...(state.task ? {ticket: {id: state.id, subtitle: state.task.slice(0, 64)}} : {}),
     ...(state.needsReview ? {attention: {kind: 'blocked', text: 'Resume requires fresh verification.'}} : {}),
   };
 }

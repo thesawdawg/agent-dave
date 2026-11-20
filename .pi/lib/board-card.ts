@@ -5,7 +5,7 @@
  * Colour is never the only signal: each badge is a word (FRESH, STALE, FAILING, RAN, PASS, FAIL...) with its own glyph.
  */
 import type {BlockedCard} from './blocked-card.ts';
-import type {BoardState} from './board.ts';
+import {capacity, type BoardState} from './board.ts';
 import {ago, evidenceStatus} from './board-summary.ts';
 import type {CardRow, CardSection} from './question-card.ts';
 
@@ -26,6 +26,7 @@ const numbered = (items: string[], badge: Pick<CardRow, 'badge' | 'tone'> = {}):
 
 /** What the headline of the card says for each action that changed the board. */
 const HEADLINE: Record<string, string> = {
+  switch: 'Task switched', resume: 'Task resumed', reload: 'Project board reloaded', limit: 'Open task limit updated', handoff: 'Next action saved',
   status: 'Task board', start: 'Task started', next: 'Started the next task from the queue', queue: 'Queued', plan: 'Plan updated', question: 'Question noted',
   decision: 'Decision noted', evidence: 'Evidence recorded', done: 'Task finished', drop: 'Task dropped', check: 'Checks run',
 };
@@ -36,6 +37,11 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
   const state = evidenceBadge(s);
   const age = ago(options.savedAt, options.now);
   const sections: CardSection[] = [{heading: 'Evidence', rows: [{...state, text: evidenceStatus(s)}]}];
+  if (s.handoff) sections.unshift({heading: 'Next action', rows: [{text: s.handoff}]});
+  if (s.paused?.length) sections.push({heading: 'Paused · /dave resume <id>', rows: s.paused.map(t => ({
+    label: t.id, text: t.task, sub: t.handoff || undefined,
+  }))});
+  if (s.limit) sections.push({heading: 'Work in progress', rows: [{text: capacity(s), tone: s.paused.length + Number(Boolean(s.task)) > s.limit ? 'warn' : 'muted'}]});
   if (s.plan.length) sections.push({heading: `Plan (${s.plan.length})`, rows: numbered(s.plan)});
   if (s.questions.length) sections.push({heading: `Open questions (${s.questions.length})`, rows: numbered(s.questions, {badge: 'OPEN', tone: 'warn'})});
   if (s.decisions.length) sections.push({heading: `Decisions (${s.decisions.length})`, rows: numbered(s.decisions, {badge: 'DECIDED', tone: 'info'})});
@@ -52,9 +58,9 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
   return {
     title: `DAVE · ${HEADLINE[action]?.toLowerCase() ?? action}`,
     tone: s.checksFailing ? 'never' : s.task && state.badge === 'STALE' ? 'ask' : 'info',
-    lead: s.task ? `Active task: ${s.task}${age ? ` (last saved ${age})` : ''}` : s.queue.length ? 'No active task. /dave next starts the first one in the queue.' : 'No active task. /dave start <goal> begins one.',
+    lead: s.task ? `Active task: ${s.task}${age ? ` (last saved ${age})` : ''}` : s.paused?.length ? 'No active task. /dave resume <id> returns to paused work.' : s.queue.length ? 'No active task. /dave next starts the first one in the queue.' : 'No active task. /dave start <goal> begins one.',
     sections,
-    note: '/dave start|next|queue|plan|question|decision|evidence <text> · /dave check · /dave done · /dave done force · /dave drop',
+    note: '/dave switch <goal> · /dave resume <id> · /dave limit <n> · /dave start|next|queue|plan|question|decision|evidence <text> · /dave check · /dave done · /dave done force · /dave drop',
   };
 }
 

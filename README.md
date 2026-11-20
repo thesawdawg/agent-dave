@@ -13,6 +13,19 @@ The task board is saved to `.dave/task.json`, so a task survives a new session. 
 reviewed commands in `.pi/checks.json` and records the results as evidence tied to the files; `done` is refused while the last
 check failed or files changed after it. See [Verification and the saved board](docs/dave-implementation.md#verification-and-the-saved-board).
 
+### When priorities change
+
+`/dave switch Fix the release blocker --next Add the parser regression test` starts the
+interruption and saves the outgoing task's next action. The handoff is optional. Use
+`/dave status` to see paused IDs and `/dave resume <id>` to return. A unique ID prefix is enough. Plans, decisions,
+questions and check results travel with their task. Resuming calls for fresh verification.
+
+Each session focuses on one task. The project soft limit defaults to two open tasks, including
+paused work. Set it with `/dave limit 3`. Going over displays a warning and allows the switch.
+Queued ideas do not count. Use `/dave handoff <next action>` to update a handoff at any time.
+The same actions are available through `dave_task`. For `switch` and `resume`, pass
+the goal or ID as `value` and the optional outgoing next action as `handoff`.
+
 ## The parts
 
 | Robot part | What it is | File |

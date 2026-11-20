@@ -11,7 +11,7 @@
  */
 import type {ExtensionAPI, ExtensionContext} from '@earendil-works/pi-coding-agent';
 import type {TSchema} from 'typebox';
-import type {TaskBoard} from './board.ts';
+import type {ApplyContext, TaskBoard} from './board.ts';
 import {evidenceLine, loadProfile, passed, runCheck, type CheckResult, type Profile} from './checks.ts';
 import {evidenceStatus} from './board-summary.ts';
 import {treeFingerprint} from './tree-fingerprint.ts';
@@ -21,7 +21,7 @@ import {renderTerminalText, renderToolResult, textOf} from './terminal-text.ts';
 const EDIT_TOOLS: ReadonlySet<string> = new Set(['write', 'edit', 'multiedit']);
 
 /** Records one board action (stamping the tree, saving the board); supplied by dave.ts. */
-export type RecordAction = (action: string, value: string, ctx: ExtensionContext, options?: {ran?: boolean; failed?: boolean}) => Promise<string>;
+export type RecordAction = (action: string, value: string, ctx: ExtensionContext, options?: ApplyContext) => Promise<string>;
 
 export type Verification = {
   /** Run the verify checks and record evidence. Throws a plain sentence when it cannot. */
@@ -44,7 +44,7 @@ function requireProfile(ctx: ExtensionContext): Profile {
   return profile;
 }
 
-export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record: RecordAction): Verification {
+export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record: RecordAction, generation: () => number): Verification {
   pi.registerMessageRenderer('dave-stop-gate', (message, {outputPad}, theme) =>
     renderTerminalText(`[dave-stop-gate]\n\n${textOf(message.content)}`, theme, 'text', outputPad));
   let nudged = false;
@@ -56,17 +56,22 @@ export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record:
     const profile = requireProfile(ctx);
     if (!profile.verify.length) throw new Error('.pi/checks.json has no "verify" checks. Ask the user to add them.');
     if (!board.state.task) throw new Error('No active task. Use dave_task start first, so the results have somewhere to be recorded.');
+    const taskId = board.state.id;
+    const branch = generation();
+    const tree = await treeFingerprint(ctx.cwd);
     const lines: string[] = [];
     let failures = 0;
     for (const check of profile.verify) {
       const result = await runCheck(ctx.cwd, check, profile.timeoutMs, signal);
       if (!passed(result)) failures++;
       // Cumulative: a later passing check must not clear an earlier failure in the same run.
-      await record('evidence', evidenceLine(result), ctx, {ran: true, failed: failures > 0});
+      if (generation() !== branch) throw new Error('The session branch changed during verification. Run the checks again.');
+      await record('evidence', evidenceLine(result), ctx, {ran: true, failed: failures > 0, taskId, tree});
       lines.push(describe(result));
     }
     lines.push(failures ? `${failures} of ${profile.verify.length} checks failed. Fix the problem, then run dave_check again.` : `All ${profile.verify.length} checks passed. Evidence recorded.`);
     // The prompt's copy of the board is from the start of this prompt; say what it is now.
+    if (board.state.id !== taskId) lines.push(`Evidence recorded on paused task ${taskId}.`);
     lines.push(`Board now: ${evidenceStatus(board.state)}`);
     return lines.join('\n\n');
   };

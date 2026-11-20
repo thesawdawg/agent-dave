@@ -1,40 +1,75 @@
-/**
- * Keeps the task board in `.dave/task.json` so a brand-new session can pick up where the last one stopped.
- * The pi session still holds the authoritative per-branch copy; this file is only the fallback for a
- * session that has no board entries of its own. Content read back is untrusted data and is validated by
- * `TaskBoard.restore`, never executed.
- */
-import {mkdirSync, readFileSync, renameSync, statSync, writeFileSync} from 'node:fs';
+/** The session history keeps branch-local focus. This snapshot lets another session resume the project. */
+import {closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {createHash, randomUUID} from 'node:crypto';
 import path from 'node:path';
-import type {BoardState} from './board.ts';
+import {TaskBoard, type BoardState} from './board.ts';
 
 export const BOARD_FILE = '.dave/task.json';
-/** Refuse to read a board file larger than this. */
 const MAX_BYTES = 1024 * 1024;
+export class BoardConflict extends Error {}
 
-/** On-disk shape. `version` lets a later format be told apart. */
-export type BoardFile = {version: 1; savedAt: string; state: BoardState};
+export type SavedBoard = {state: BoardState; savedAt: string; revision: string};
 
-/** Write the board atomically (temp file, then rename). Throws on failure; the caller decides how to report it. */
-export function saveBoardFile(cwd: string, state: BoardState, now: Date = new Date()): void {
+function readCurrent(cwd: string): SavedBoard | undefined {
   const file = path.join(cwd, BOARD_FILE);
-  const body: BoardFile = {version: 1, savedAt: now.toISOString(), state};
-  mkdirSync(path.dirname(file), {recursive: true});
-  const temp = `${file}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(body, null, 2)}\n`, 'utf8');
-  renameSync(temp, file);
+  let body: string;
+  try {
+    if (statSync(file).size > MAX_BYTES) throw new BoardConflict('Saved task board exceeds the size limit.');
+    body = readFileSync(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  let parsed;
+  try { parsed = JSON.parse(body); } catch { throw new BoardConflict('Saved task board contains invalid JSON.'); }
+  if (!parsed || ![1, 2].includes(parsed.version) || !(new TaskBoard()).restore([parsed.state]))
+    throw new BoardConflict('Saved task board has an unsupported format. It was left intact.');
+  return {state: parsed.state, savedAt: typeof parsed.savedAt === 'string' ? parsed.savedAt : '',
+    revision: createHash('sha256').update(body).digest('hex')};
 }
 
-/** The saved state and when it was saved, or undefined when there is no usable file. Never throws. */
-export function loadBoardFile(cwd: string): {state: unknown; savedAt: string} | undefined {
-  try {
-    const file = path.join(cwd, BOARD_FILE);
-    if (statSync(file).size > MAX_BYTES) return undefined;
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    if (!parsed || typeof parsed !== 'object' || (parsed as {version?: unknown}).version !== 1) return undefined;
-    const {state, savedAt} = parsed as {state?: unknown; savedAt?: unknown};
-    return state === undefined ? undefined : {state, savedAt: typeof savedAt === 'string' ? savedAt : ''};
-  } catch {
-    return undefined;
+export function loadBoardFile(cwd: string): SavedBoard | undefined {
+  return readCurrent(cwd);
+}
+
+/** Compare under an exclusive lock, then publish one complete snapshot. No stale retry can overwrite newer work. */
+export function saveBoardFile(cwd: string, state: BoardState, now = new Date(), expectedRevision = ''): string {
+  const file = path.join(cwd, BOARD_FILE);
+  const body = JSON.stringify({version: 2, savedAt: now.toISOString(), state}) + '\n';
+  if (Buffer.byteLength(body) > MAX_BYTES) throw new BoardConflict('Task board is too large to save.');
+  mkdirSync(path.dirname(file), {recursive: true});
+  const lock = file + '.lock';
+  let fd: number;
+  try { fd = openSync(lock, 'wx', 0o600); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST')
+      throw new BoardConflict('Project board is locked. Retry after the writer finishes. After a crash, check the lock owner before removing .dave/task.json.lock.');
+    throw error;
   }
+  const temp = file + '.' + randomUUID() + '.tmp';
+  try {
+    writeFileSync(fd, String(process.pid));
+    if ((readCurrent(cwd)?.revision ?? '') !== expectedRevision)
+      throw new BoardConflict('Another session changed the project board. Use /dave reload, review the board, then retry.');
+    writeFileSync(temp, body, {mode: 0o600});
+    renameSync(temp, file);
+    return createHash('sha256').update(body).digest('hex');
+  } finally {
+    closeSync(fd);
+    try { rmSync(temp, {force: true}); } finally { rmSync(lock); }
+  }
+}
+
+/** Pi buffers custom entries until the first conversation message. Expose that session's
+ * latest board beside its pending transcript until the transcript itself is available. */
+export function publishPendingBoard(sessionFile: string, state: BoardState, savedAt?: string): void {
+  const file = sessionFile + '.dave-board.json';
+  if (existsSync(sessionFile)) {
+    rmSync(file, {force: true});
+    return;
+  }
+  const temp = file + '.' + randomUUID() + '.tmp';
+  try {
+    writeFileSync(temp, JSON.stringify({version: 2, savedAt, state}), {mode: 0o600});
+    renameSync(temp, file);
+  } finally { rmSync(temp, {force: true}); }
 }

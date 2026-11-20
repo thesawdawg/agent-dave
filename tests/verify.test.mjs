@@ -196,3 +196,79 @@ test('/dave cards: the board reads as grouped, badged rows; a failing check and 
   assert.match(checks, /1 of 2 checks failed/);
   assert.match(plainPrompt(refusalCard('done', 'Cannot finish: nothing.')), /done refused[\s\S]*Cannot finish: nothing\./);
 });
+
+test('interrupt a v1 task, finish the urgent work and resume it after restart', async () => {
+  const cwd = repo();
+  mkdirSync(path.join(cwd, '.dave'));
+  const legacy = {task: 'Parser', queue: ['Later'], plan: ['Fix lexer'], questions: ['Which locale?'],
+    evidence: ['[noted no-tree] reproduced'], decisions: ['Keep API'], startTree: '', evidenceTree: '', checksFailing: true};
+  writeFileSync(path.join(cwd, '.dave/task.json'), JSON.stringify({version: 1, state: legacy}));
+  const first = session(cwd);
+  const act = async (s, action, value, handoff) => JSON.parse((await s.tools.dave_task.execute('id', {action, value, handoff}, undefined, undefined, s.ctx)).content[0].text);
+  await first.handlers.session_start({}, first.ctx);
+  const id = (await act(first, 'status')).id;
+  await first.run('switch Release --next Add locale fixture');
+  const urgent = await act(first, 'status');
+  assert.equal(urgent.task, 'Release');
+  assert.notEqual(urgent.id, id);
+  assert.equal(urgent.paused[0].id, id);
+  assert.equal(urgent.limit, 2);
+  await act(first, 'evidence', 'release smoke test');
+  await act(first, 'done');
+  const fresh = session(cwd);
+  await fresh.handlers.session_start({}, fresh.ctx);
+  const resumed = await act(fresh, 'resume', id);
+  assert.equal(resumed.id, id);
+  for (const k of ['task', 'queue', 'plan', 'questions', 'evidence', 'decisions', 'checksFailing']) assert.deepEqual(resumed[k], legacy[k]);
+  assert.equal(resumed.handoff, 'Add locale fixture');
+  assert.equal(resumed.needsReview, true);
+  assert.equal(fresh.entries.filter(e => e.customType === 'pi-agent-hub-context').at(-1).data.ticket.id, id);
+  await assert.rejects(act(fresh, 'done'), /fresh evidence/);
+});
+
+test('stale writes require reload and preserve the session focus and other writer’s work', async () => {
+  const cwd = repo();
+  const a = session(cwd);
+  await a.run('start Parser');
+  const b = session(cwd);
+  await b.handlers.session_start({}, b.ctx);
+  await a.run('switch Release --next Fix lexer');
+  await b.run('decision Keep API');
+  assert.match(b.said.at(-1), /Another session changed/);
+  assert.equal(loadBoardFile(cwd).state.task, 'Release');
+  await b.run('reload');
+  await b.run('decision Keep API');
+  const saved = loadBoardFile(cwd).state;
+  assert.equal(saved.task, 'Parser');
+  assert.equal(saved.paused[0].task, 'Release');
+  assert.deepEqual(saved.decisions, ['Keep API']);
+  assert.equal(saved.handoff, 'Fix lexer');
+  await b.run('limit 1');
+  assert.match(b.said.at(-1), /2\/1 tasks open \(above soft limit\)/);
+  await b.run('switch Urgent');
+  assert.match(b.said.at(-1), /3\/1 tasks open/);
+  await b.run('resume ' + saved.paused[0].id);
+  assert.equal(loadBoardFile(cwd).state.task, 'Release');
+});
+
+test('a running check finishes against its originating task after a switch', async () => {
+  const cwd = repo();
+  mkdirSync(path.join(cwd, '.pi'));
+  const signal = path.join(cwd, '.dave', 'check-started');
+  const release = path.join(cwd, '.dave', 'finish-check');
+  const script = "const fs = require('node:fs'); fs.writeFileSync(process.argv[1], 'ready'); const t = setInterval(() => { if (fs.existsSync(process.argv[2])) clearInterval(t); }, 10)";
+  writeFileSync(path.join(cwd, '.pi/checks.json'), JSON.stringify({verify: [{name: 'tests', argv: ['node', '-e', script, signal, release]}], timeoutSeconds: 8}));
+  const s = session(cwd);
+  await s.run('start Parser');
+  const result = s.tools.dave_check.execute('1', {}, undefined, undefined, s.ctx);
+  const {existsSync} = await import('node:fs');
+  try {
+    for (let i = 0; i < 300 && !existsSync(signal); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(existsSync(signal));
+    await s.run('switch Release');
+  } finally { writeFileSync(release, 'go'); }
+  assert.match((await result).content[0].text, /Evidence recorded on paused task/);
+  const state = loadBoardFile(cwd).state;
+  assert.deepEqual(state.evidence, []);
+  assert.match(state.paused[0].evidence[0], /^\[ran tree/);
+});

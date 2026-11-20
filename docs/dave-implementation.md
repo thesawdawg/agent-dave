@@ -6,7 +6,7 @@ MCP remains the only transport; no MCP adapter is installed or required.
 ## Available now
 
 - `/dave start TEXT`, `status`, `queue TEXT`, `decision TEXT`, `evidence TEXT`,
-  `plan TEXT`, `question TEXT`, `next`, and `done`: one active task with a visible queue and session-persisted records.
+  `plan TEXT`, `question TEXT`, `next`, and `done`: one focused task, resumable paused tasks, and a queue of unstarted work.
   The model uses the same transitions through `dave_task`. `done` is gated on fresh, passing evidence; see
   [Verification and the saved board](#verification-and-the-saved-board). `dave_task` itself is still a record, not a test runner;
   `dave_check` is what runs the project's checks.
@@ -191,8 +191,18 @@ live pi behavior is for the hand tests in [acceptance-checklist.md](acceptance-c
 - **The board is saved.** Every change is also written to `.dave/task.json` (git-ignored, written atomically).
   A brand-new session in the same folder, with no board entries of its own, loads it and says
   "DAVE resumed from .dave/task.json". Resuming a session restores from the session's own entries instead, and
-  moving around the session tree never reads the file. A loaded task starts with `needsReview` set. Two pi
-  sessions in one folder share the file; the later write wins.
+  moving around the session tree never reads the file. A loaded task starts with `needsReview` set. Each session has its own focus. The shared file is the last saved project snapshot.
+  Updates compare the file revision under an exclusive lock. On conflict, `/dave reload` reads
+  the latest project board and retains the session's focus if that task is still open. Review it
+  and retry the action. A lock left by a crashed writer contains its PID. Once the writer has
+  exited and no session is saving, remove the orphaned `.dave/task.json.lock` to resume writes.
+- **Interruptions.** Version 2 saves a stable ID and handoff per task, full paused records,
+  the existing queue and a soft limit (default two). Version 1 files upgrade on the first
+  successful write. `switch` and `resume` save the outgoing task and change focus atomically.
+  Checks record against the task ID and tree captured at the start of their run.
+- **Dashboard.** The Hub ticket ID is the focused task ID. A `dave-board` session entry publishes
+  the full session view on each change and restore. While Pi buffers a command-only session,
+  DAVE writes a private preview beside the pending transcript (`<session-file>.dave-board.json`).
 - **Evidence is tied to the files.** Recording evidence stores a fingerprint of the project folder: git's tree hash
   of tracked files as they are on disk plus untracked, non-ignored files, with `.dave/` left out. It is built in a
   temporary index and object store, so nothing is written into `.git`, and it follows content, so committing the
