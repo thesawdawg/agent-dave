@@ -26,6 +26,7 @@ import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, t
 import { openInBrowser, publishWorld, windowsPath } from '../lib/world-launch.ts';
 import { reposCommand } from '../lib/repo-atlas-command.ts';
 import { cveCommand } from '../lib/cve-command.ts';
+import { cveStartup, cveTrackerCommand, type TrackerDeps } from '../lib/cve-tracker-command.ts';
 import { isPiMcpServerName } from '../lib/mcp-server-name.mjs';
 import { yieldToLoadedCopy } from '../lib/single-copy.ts';
 import { compareSemver, formatSemver } from '../lib/version.ts';
@@ -92,7 +93,22 @@ export default function dave(pi: ExtensionAPI): void {
     if (source.includes(BOARD_FILE) && board.state.task) pi.appendEntry('dave-board', {...structuredClone(board.state), savedAt});
     if (board.state.task) ctx.ui.notify(`${source}: ${board.state.task}. Revalidate files and checks.`, 'info');
   };
-  pi.on('session_start', (_event, ctx) => restore(ctx, true));
+  pi.on('session_start', (_event, ctx) => {
+    restore(ctx, true);
+    // Refresh stale CVE data in the background and show the banner. Only with a person at a local TUI: the
+    // banner is for them, and nothing should run unseen in RPC or bridge sessions. Never awaited.
+    if (ctx.hasUI && ctx.mode === 'tui') void cveStartup(cveDeps(ctx));
+  });
+
+  /** The CVE tracker's dependencies for this session (docs/cve-review/spec.md). */
+  const cveDeps = (ctx: ExtensionContext): TrackerDeps => ({
+    agentDir: process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent'),
+    local: ctx.hasUI && ctx.mode === 'tui',
+    confirm: (title, body) => ctx.ui.confirm(title, body),
+    notify: (text, level) => ctx.ui.notify(text, level),
+    open: openInBrowser,
+  });
+
   pi.on('session_tree', (_event, ctx) => restore(ctx, false));
   /** The board note the model was last given in this session's history; undefined when it has not been given one (new, resumed or navigated session). */
   let told: string | undefined;
@@ -202,8 +218,9 @@ export default function dave(pi: ExtensionAPI): void {
     {name: 'models', help: 'model connections · check | update | allow | revoke'},
     {name: 'relay', help: 'the pi-courier bridge · wizard | status | logs | restart | doctor | setup'},
     {name: 'skills', help: 'skills the model is told about · hide | show NAME'},
-    {name: 'cve-reporter', help: 'review authenticated Dependabot alerts · OWNER/REPO[, OWNER/REPO...]'},
-    {name: 'cve-patcher', help: 'save a defensive patch plan · OWNER/REPO[, OWNER/REPO...]'},
+    {name: 'cve', help: 'track CVEs in your repos · status | account | watch | refresh | report | snooze | unsnooze | app'},
+    {name: 'cve-reporter', help: 'deprecated, use cve · one-off Dependabot snapshot · OWNER/REPO[, ...]'},
+    {name: 'cve-patcher', help: 'deprecated, use cve · one-off patch plan · OWNER/REPO[, ...]'},
   ];
 
   /** Tab completion for /dave: the subcommand first, then the fixed words each one takes.
@@ -239,6 +256,16 @@ export default function dave(pi: ExtensionAPI): void {
         {name: 'private', help: 'private access · private OWNER on|off'},
         {name: 'lab', help: 'fixed /guard test examples'},
       ]);
+      if (done[0] === 'cve') return offer([
+        {name: 'status', help: 'each account: on/off, counts, last refresh and error'},
+        {name: 'account', help: 'enable personal|work LOGIN · disable personal|work'},
+        {name: 'watch', help: 'add|remove personal|work OWNER/REPO[, ...] · list'},
+        {name: 'refresh', help: 'refresh now · [personal|work]'},
+        {name: 'report', help: 'open the report page · [personal|work]'},
+        {name: 'snooze', help: 'personal|work CVE-ID DAYS(1-30) [reason]'},
+        {name: 'unsnooze', help: 'personal|work CVE-ID'},
+        {name: 'app', help: 'tag exposure · personal|work OWNER/REPO [path=DIR] exposure=… env=…'},
+      ]);
       if (done[0] === 'relay') return offer([
         {name: 'wizard', help: 'configure the bridge — systemd or the self-hosted Docker stack'},
         {name: 'status', help: 'is the bridge up and configured'},
@@ -251,18 +278,24 @@ export default function dave(pi: ExtensionAPI): void {
     }
     if (done.length === 2) {
       const pair = `${done[0]} ${done[1]}`;
+      if (pair === 'cve account') return offer([{name: 'enable', help: 'turn on background refresh (asks first)'}, {name: 'disable', help: 'turn it off, keep saved data'}]);
+      if (pair === 'cve watch') return offer([{name: 'add', help: 'watch repositories'}, {name: 'remove', help: 'stop watching'}, {name: 'list', help: 'both accounts'}]);
+      if (['cve refresh', 'cve report', 'cve snooze', 'cve unsnooze', 'cve app'].includes(pair))
+        return offer([{name: 'personal', help: 'personal account'}, {name: 'work', help: 'work account'}]);
       if (pair === 'repos private') return null;
       if (pair === 'models check' || pair === 'models update') return offer([{name: '--probe', help: 'ask each server what it has'}]);
       if (pair === 'skills hide') return offer(skillNames.filter((n) => !readHidden().includes(n)).map((name) => ({name, help: 'listed to the model'})));
       if (pair === 'skills show') return offer(readHidden().map((name) => ({name, help: 'hidden'})));
     }
+    if (done.length === 3 && done[0] === 'cve' && ['account', 'watch'].includes(done[1]) && done[2] !== 'list')
+      return offer([{name: 'personal', help: 'personal account'}, {name: 'work', help: 'work account'}]);
     if (done.length === 3 && done[0] === 'repos' && done[1] === 'private')
       return offer([{name: 'on', help: 'opt in to private repos for this owner'}, {name: 'off', help: 'back to public only'}]);
     return null;
   }
 
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. Dependabot review: cve-reporter OWNER/REPO[, ...] | cve-patcher OWNER/REPO[, ...]',
+    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. CVE tracker: cve [status] | cve account enable|disable ACCOUNT [LOGIN] | cve watch add|remove ACCOUNT OWNER/REPO[, ...] | cve watch list | cve refresh [ACCOUNT] | cve report [ACCOUNT] | cve snooze ACCOUNT ID DAYS [reason] | cve unsnooze ACCOUNT ID | cve app ACCOUNT OWNER/REPO [path=DIR] exposure=… env=… (ACCOUNT is personal or work). Deprecated one-off review: cve-reporter | cve-patcher OWNER/REPO[, ...]',
     getArgumentCompletions: daveCompletions,
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
@@ -309,7 +342,9 @@ export default function dave(pi: ExtensionAPI): void {
             packageRoot,
           });
         }
+        else if (action === 'cve') await cveTrackerCommand(words.join(' '), cveDeps(ctx));
         else if (action === 'cve-reporter' || action === 'cve-patcher') {
+          ctx.ui.notify(`/dave ${action} is deprecated and will be removed in the next version. Use /dave cve (watch, refresh, report).`, 'warning');
           await cveCommand(action, words.join(' '), {
             dir: process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent'),
             local: ctx.hasUI && ctx.mode === 'tui',
