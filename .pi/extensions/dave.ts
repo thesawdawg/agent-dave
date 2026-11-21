@@ -20,8 +20,6 @@ import { boardCard, checkCard, refusalCard } from '../lib/board-card.ts';
 import { askCard, plainPrompt } from '../lib/question-card.ts';
 import { notifyReadable, renderToolResult } from '../lib/terminal-text.ts';
 import { modelsCommand } from '../lib/connections/command.ts';
-import { relayCommand } from '../lib/relay-command.ts';
-import { relayWizard } from '../lib/relay-wizard.ts';
 import { addSection } from '../lib/prompt-section.ts';
 import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
 import { openInBrowser, openWorldUrl } from '../lib/world-launch.ts';
@@ -287,7 +285,6 @@ export default function dave(pi: ExtensionAPI): void {
     {name: 'world', help: 'open the project workshop on this machine'},
     {name: 'repos', help: 'local GitHub repo atlas · repos [OWNER] | map | explain | private | lab'},
     {name: 'models', help: 'model connections · check | update | allow | revoke'},
-    {name: 'relay', help: 'the pi-courier bridge · wizard | status | logs | restart | doctor | setup'},
     {name: 'skills', help: 'skills the model is told about · hide | show NAME'},
     {name: 'cve', help: 'track CVEs in your repos · status | account | watch | refresh | report | snooze | unsnooze | app'},
     {name: 'cve-reporter', help: 'deprecated, use cve · one-off Dependabot snapshot · OWNER/REPO[, ...]'},
@@ -338,14 +335,6 @@ export default function dave(pi: ExtensionAPI): void {
         {name: 'unsnooze', help: 'personal|work CVE-ID'},
         {name: 'app', help: 'tag exposure · personal|work OWNER/REPO [path=DIR] exposure=… env=…'},
       ]);
-      if (done[0] === 'relay') return offer([
-        {name: 'wizard', help: 'configure the bridge — systemd or the self-hosted Docker stack'},
-        {name: 'status', help: 'is the bridge up and configured'},
-        {name: 'logs', help: 'recent bridge log lines'},
-        {name: 'restart', help: 'restart the service/stack (asks first)'},
-        {name: 'doctor', help: 'check node, pi, pi-courier/docker, config, service'},
-        {name: 'setup', help: 'the manual steps on the server'},
-      ]);
       return null;
     }
     if (done.length === 2) {
@@ -367,7 +356,7 @@ export default function dave(pi: ExtensionAPI): void {
   }
 
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | switch GOAL [--next HANDOFF] | resume ID [--next HANDOFF] | handoff TEXT | limit N | reload | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (local project workshop). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. CVE tracker: cve [status] | cve account enable|disable ACCOUNT [LOGIN] | cve watch add|remove ACCOUNT OWNER/REPO[, ...] | cve watch list | cve refresh [ACCOUNT] | cve report [ACCOUNT] | cve snooze ACCOUNT ID DAYS [reason] | cve unsnooze ACCOUNT ID | cve app ACCOUNT OWNER/REPO [path=DIR] exposure=… env=… (ACCOUNT is personal or work). Deprecated one-off review: cve-reporter | cve-patcher OWNER/REPO[, ...]',
+    description: 'Task board: status | start TEXT | switch GOAL [--next HANDOFF] | resume ID [--next HANDOFF] | handoff TEXT | limit N | reload | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (local project workshop). Model connections: models check|update|allow|revoke. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. CVE tracker: cve [status] | cve account enable|disable ACCOUNT [LOGIN] | cve watch add|remove ACCOUNT OWNER/REPO[, ...] | cve watch list | cve refresh [ACCOUNT] | cve report [ACCOUNT] | cve snooze ACCOUNT ID DAYS [reason] | cve unsnooze ACCOUNT ID | cve app ACCOUNT OWNER/REPO [path=DIR] exposure=… env=… (ACCOUNT is personal or work). Deprecated one-off review: cve-reporter | cve-patcher OWNER/REPO[, ...]',
     getArgumentCompletions: daveCompletions,
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
@@ -378,21 +367,6 @@ export default function dave(pi: ExtensionAPI): void {
           confirm: (title, body) => ctx.ui.confirm(title, body),
           notify: (text, level) => notifyReadable(ctx, text, level),
         });
-        else if (action === 'relay') {
-          const execRelay = (cmd: string, args: string[], opts?: {timeout?: number}) => pi.exec(cmd, args, {cwd: ctx.cwd, ...opts});
-          if (words[0] === 'wizard') {
-            const result = await relayWizard({
-              ui: {select: (t, o) => ctx.ui.select(t, o), input: (t, p) => ctx.ui.input(t, p), confirm: (t, x) => ctx.ui.confirm(t, x)},
-              exec: execRelay,
-              overBridge: ctx.mode === 'rpc',
-            });
-            notifyReadable(ctx, result.text, result.warning ? 'warning' : 'info');
-            return;
-          }
-          if (words[0] === 'restart' && !(await ctx.ui.confirm('Restart the relay bridge?', 'If you are talking to DAVE through it (pi-courier → Matrix), this ends the channel until it is back — a few seconds.'))) return;
-          const result = await relayCommand(words, execRelay);
-          notifyReadable(ctx, result.text, result.warning ? 'warning' : 'info');
-        }
         else if (action === 'world') await world('', ctx);
         else if (action === 'repos') {
           const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');

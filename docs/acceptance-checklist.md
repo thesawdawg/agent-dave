@@ -245,20 +245,9 @@ Needs a published release newer than the one you have installed, so run P2 onwar
 | P8 | Edit a file in `~/.pi/agent/dave`, then `/dave version` and `/dave upgrade` | Shows `-dirty`, says an upgrade would have to move off your changes, and does not upgrade | ☐ |
 | P9 | In a clone: `git commit --allow-empty -m "updated stuff"` | Rejected with the format and examples; `git commit --allow-empty -m "chore: test"` is accepted | ☐ |
 
-## Q. DAVE over a self-hosted relay (revised 2026-11-17; roadmap #50; needs a Linux server, a Matrix account and pi-courier)
+## Q. Remote mode (removed 2026-11-21)
 
-See [relay.md](relay.md). The Telegram bridge this section used to test was removed (relay-review/spec.md); pi-courier itself is third-party and needs a live homeserver + real Matrix client, so nothing below has been machine-checked yet — this is a pure hand test.
-
-| # | Do | Look for | Result |
-|---|---|---|---|
-| Q1 | `pi-courier setup`, enable the service, then message the bot | Setup verifies the login, the service starts, the bot answers. From a second Matrix account: challenge code or no reply at all | ☐ |
-| Q2 | Ask DAVE to run `git status`, then to `touch x.txt` | The first runs with no question. The second posts the full command as a question; answering `n` blocks it, then ask again and answer `y` (reply or reaction) and the file exists | ☐ |
-| Q3 | Ask for something long (a long file listing) | The text arrives split across messages with nothing cut off | ☐ |
-| Q4 | Start a long answer, then send `/stop` | The queue is cleared and the run aborts; the reply says what was dropped | ☐ |
-| Q5 | `/dave status` and `/guard status` | Their cards arrive as readable plain messages | ☐ |
-| Q6 | In multi-project mode: `/pmctl` in the management room | Only trusted users can make project rooms; each project's context and cwd are isolated to its room | ☐ |
-| Q7 | Reboot the server (with linger enabled) | The bridge is back without anyone logging in | ☐ |
-| Q8 | Open a question, then `systemctl --user stop pi-courier`; start it again | The old question is dead; the call was blocked, not run | ☐ |
+The pi-courier relay was removed from DAVE; remote control of agent sessions moves to manager-dave, which has its own hand checks. Nothing to test here.
 
 ## R. Model connections (new; roadmap #37; see [connections.md](connections.md))
 

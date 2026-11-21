@@ -1,5 +1,7 @@
 # Relay review: work list
 
+> **Superseded 2026-11-21.** The pi-courier relay was removed from DAVE. Remote session control moves to manager-dave (`docs/specs/manager-dave/remote-control.md`). Kept as history.
+
 Plan for the changes in [spec.md](spec.md). Recommendation: pi-courier. The pick and the open
 questions (Q1–Q4 in spec.md) are Sawyer's to answer before removal starts.
 

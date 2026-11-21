@@ -1,5 +1,7 @@
 # Relay review: replacing the Telegram bridge
 
+> **Superseded 2026-11-21.** The pi-courier relay was removed from DAVE. Remote session control moves to manager-dave (`docs/specs/manager-dave/remote-control.md`). Kept as history.
+
 Research date: 2026-11-17. Branch: `feat/improvements`.
 
 Status: proposal for review. Nothing installed, nothing removed. Decision is Sawyer's.

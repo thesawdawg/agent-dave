@@ -83,7 +83,7 @@ Hand check for Sawyer after phase 1 (no judge connected, shipped dial):
   hand-written rules; `/guard approvals import` offers to move them to the store.
 - [ ] **`/guard approvals`**: list with last used and count; remove one.
 - [ ] Remove `saveRuleFromPrompt`, `promptPattern` and the two "where" cards once the new card covers them.
-- [ ] Check the approval card's `ctx.ui.select` fallback still reads cleanly over the relay bridge (`docs/relay.md`; the Telegram bridge was removed — pi-courier serves questions as messages with digit reactions).
+- [-] ~~Check the approval card's `ctx.ui.select` fallback over the relay bridge~~ — dropped 2026-11-21: the pi-courier relay was removed; remote control moves to manager-dave.
 
 Tests: one for the order (after approving a plain `curl`, `curl -d @f https://x` still asks), one for
 the store (a save lands in the agent folder and applies on the next call).

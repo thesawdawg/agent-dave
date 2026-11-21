@@ -41,7 +41,7 @@ the goal or ID as `value` and the optional outgoing next action as `handoff`.
 | Black box | Every session, step by step | `/tree`, `/export` in pi |
 | Fleet antenna | Worker DAVEs for a crew | `.pi/agents/*.md` (needs pi-subagents) |
 | Pocket mode | DAVE on an Android phone with a local model | `.pi/extensions/android.ts`, see [docs/android.md](docs/android.md) |
-| Remote mode | DAVE from your phone over a self-hosted Matrix relay, running on a Linux server | [pi-courier](https://github.com/Hi-Barry/pi-courier), see [docs/relay.md](docs/relay.md) |
+| Remote mode | Moved to [manager-dave](https://github.com/thesawdawg/manager-dave): phone control of every agent session on the machine, DAVE included | manager-dave remote control (planned) |
 | Repo atlas | A local browser page of a GitHub owner's repositories (`/dave repos`) | `.pi/lib/repo-atlas*.ts`, page in `repo-atlas/` |
 | Model connections | Check that models exist, tag them by purpose and keep the default valid (asks first) | `scripts/connections.mjs`, see [docs/connections.md](docs/connections.md) |
 | General skills | One copy in agent-skills, installed in setup (asks first); hide any from the model with `/dave skills hide` | `skills.json`, `scripts/skills.mjs`, see [docs/skills.md](docs/skills.md) |

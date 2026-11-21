@@ -186,10 +186,10 @@ risk warnings climb and the top level needs `RUN`; every decision is audited per
 ## Tier 11: remote use (2026-11-15, requested by Sawyer)
 
 - [x] **#36 DAVE over Telegram → superseded 2026-11-17 by #50 (self-hosted relay).** Built and live-checked against a fake Telegram; never deployed with a real bot. Removed because bot chats are not E2E and every conversation — including guard cards — passed through Telegram's servers. See [relay-review/spec.md](relay-review/spec.md).
-- [~] **#50 DAVE over a self-hosted relay (pi-courier → Matrix).** Replaces #36. A standalone bridge (`pi-courier`) drives `pi --mode rpc`; the homeserver is the relay — self-hosted Conduit/Synapse or matrix.org with E2EE. All slash commands work; guard questions are answered by reply or reaction tap. See [relay.md](relay.md) and [relay-review/todo.md](relay-review/todo.md).
+- [x] **#50 DAVE over a self-hosted relay (pi-courier → Matrix) → superseded 2026-11-21 by manager-dave remote control.** The relay code, wizard, tests and `relay.md` were removed; phone control of every agent session (DAVE included) is planned in manager-dave (`docs/specs/manager-dave/remote-control.md`). The `SAVE` gate over RPC stays. History below. Replaces #36. A standalone bridge (`pi-courier`) drives `pi --mode rpc`; the homeserver is the relay — self-hosted Conduit/Synapse or matrix.org with E2EE. All slash commands work; guard questions are answered by reply or reaction tap. See [relay-review/todo.md](relay-review/todo.md).
   - [x] Review of candidates (pi-courier vs remote-pi): spec.md; pick = pi-courier (2026-11-17)
   - [x] Telegram bridge code, tests and docs removed
-  - [ ] Hand test on the server: checklist Q1 to Q8
+  - [-] Hand test on the server: checklist Q1 to Q8 — dropped with the removal (never run)
   - [x] Fat-finger on save-scope answers (carried from #36): closed 2026-11-17 — over RPC a persistent save requires typing `SAVE`; session approvals stay one tap
   - [x] Android path stays (Q4 in spec.md, decided 2026-11-17) — out of scope for the relay work
 
