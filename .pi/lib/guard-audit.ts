@@ -22,11 +22,11 @@ const SECRETS = [
   /\b(gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b/g,
 ];
 
-/** Mask secret-looking values and keep the first TEXT_KEEP characters. */
-export function auditText(text: string): string {
+/** Mask secret-looking values and keep a bounded excerpt. */
+export function auditText(text: string, limit = TEXT_KEEP): string {
   let out = text.replace(/\s+/g, " ").trim();
   for (const pattern of SECRETS) out = out.replace(pattern, (m, key: string | undefined) => (key && /^[a-z_-]+$/i.test(key) ? `${key}=***` : "***"));
-  return out.length > TEXT_KEEP ? `${out.slice(0, TEXT_KEEP)}…` : out;
+  return out.length > limit ? `${out.slice(0, limit)}…` : out;
 }
 
 export function auditLine(entry: AuditEntry, now: Date = new Date()): string {

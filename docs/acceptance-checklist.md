@@ -375,19 +375,19 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | T5 | Run `./setup.sh` in a normal terminal | Banner and a greeting first, then a progress bar and a one-line reason for every step; a spinner while Node, pi, uv, the fetch server or the Redmine packages install; prompts start with a cyan `?`; a failed install shows the end of its output | ☐ |
 | T6 | `NO_COLOR=1 ./setup.sh`, or pipe it through `cat` | Same words, no colour codes, no spinner (a plain `…` line instead) | ☐ |
 
-## Y. DAVE World (roadmap #49; new, never run in a real pi)
+## Y. DAVE World (roadmap #49)
 
 Use DAVE for a few calls first (an allowed command, one you answer, one that is blocked), so there is something to see.
 
 | # | Do this | Expect | Done |
 |---|---|---|---|
-| Y1 | `/dave world` | A notice with the number of decisions and sessions and the page's path; the page opens in your browser (if not, open the path) | ☐ |
-| Y2 | On the title screen, press `V` | A made-up town with two projects, so you can try the page with no history | ☐ |
-| Y3 | Walk (arrows or WASD) to a house door | The text under the picture names the session; Enter goes in | ☐ |
-| Y4 | Pick a call (up/down), press Enter, then Enter at each gate | The call walks gate by gate; each keeper says what it decided and why; the exit opens for an allowed call and stays shut for a blocked one | ☐ |
-| Y5 | Pick a call settled by a rule or a pattern | Gates after it are dark, "Not asked: ... had already settled it" | ☐ |
-| Y6 | Space during a walk, then the left and right arrows | It jumps to the end; the arrows re-read each gate | ☐ |
-| Y7 | A call you answered (once, session, pattern, rule or no) | The last gate (YOU) shows what you answered | ☐ |
-| Y8 | Esc inside a session | Back in the town at that house | ☐ |
-| Y9 | `/guard models audit off`, use DAVE, `/dave world` | No new decisions appear (the log is off) | ☐ |
-| Y10 | A narrow window, or a phone | The picture shrinks; the on-screen buttons work; the written report stays readable | ☐ |
+| Y1 | `/dave-world soft-open` or `/dave world` | Dark workshop on this machine with the current project's save point and session journal | ☐ |
+| Y2 | Record evidence through DAVE, then select **Refresh** | The new receipt appears with its recorded source | ☐ |
+| Y3 | Select a different session | Its recorded decisions appear, or the journal explains there's no audit history for it | ☐ |
+| Y4 | Select a call and step through the Gatehouse | Each gate shows its reason, including who settled the call and who was skipped | ☐ |
+| Y5 | Play a call with multiple consultations | The packet moves through each consulted gate and stops at the end of the replay | ☐ |
+| Y6 | Enable reduced motion and select a call | The play button is hidden. Step controls and reasons remain available | ☐ |
+| Y7 | `/dave-world open`, then follow a link from another device on the same private IPv4 subnet | The full link opens that project's workshop. The URL without its key cannot load project data | ☐ |
+| Y8 | Switch from LAN to `soft-open`, then run `/dave-world close` | The old LAN link stops working on switch. The local link stops working on close | ☐ |
+| Y9 | Turn off Guard auditing, use DAVE, and refresh | The page shows existing history with no new Guard decisions | ☐ |
+| Y10 | Use a narrow window and keyboard navigation | The layout fits and the journal, replay, and receipts can all be read and operated | ☐ |

@@ -145,16 +145,21 @@ Want it tighter? Each of these is enforced by pi, not by the model:
 | Scoped workers | `.pi/agents/*.md` | `tools: read, write` gives a worker only what its job needs. |
 | The cage | outside pi | A container or VM, a separate account, short-lived keys, and git as the undo button. pi's own security guide calls this the only real boundary. |
 
-### DAVE World (`/dave world`)
+### DAVE World (`/dave-world`)
 
-An 8-bit page for seeing how the guard decided your calls. `/dave world` writes a small web page to `~/.pi/agent/dave-world/` and opens it in your browser. Nothing runs afterwards and nothing is sent anywhere.
+A dark, pixel-art workshop for picking up where you left off. The current project's save point shows the task, latest decision, recorded plan and questions, and evidence receipts. Use **Refresh** to read a new snapshot.
 
-- **The town.** One street per project folder, one house per session, drawn from the audit log (so it fills from the first call after you update; older sessions have no decisions to show and are left out). A green roof means every call was allowed without a problem, yellow means you were asked at least once, red means something was blocked. Walk with the arrow keys or WASD; Enter at a door goes in.
-- **The gates.** Inside a session, pick a call and press Enter. The call walks past the guard's gates in the order the guard asks: the Warden (built-in protection), the Rulebook monk, the Pattern clerk, the Model checker, the Judge, then you. Each says what it decided and why; gates after the one that settled the call stay dark, because they were never asked. Space skips ahead; the arrow keys re-read each gate afterwards.
-- **Everything is also written out** under the picture, with a list of all sessions, for reading or a screen reader. Press V on the title screen for a made-up demo town.
-- Commands and paths are shown as the audit log has them: cut to 200 characters, secret-looking values masked. Turn logging off with `/guard models audit off`.
+| Command | What it does |
+| --- | --- |
+| `/dave-world soft-open` | Open the workshop on this machine only. Bare `/dave-world` and `/dave world` also do this. |
+| `/dave-world open` or `/dave-world start` | Open the browser and print private links for devices on the same private IPv4 subnet. |
+| `/dave-world close` | Stop serving the workshop and revoke its links. Pi also closes it when the session ends or reloads. |
 
-Art: sprites are drawn by `scripts/make-world-sprites.mjs`; the font is Press Start 2P. See `world/assets/ATTRIBUTION.md`.
+The session journal shows up to 24 recent project sessions, including the current one, and up to 80 available Guard decisions per session. In **The Gatehouse**, choose a call and step through each decision or play the replay. Guard results describe permission to proceed. Verification receipts come from the DAVE task board. All details and controls are available in readable HTML, and playback is hidden when reduced motion is enabled.
+
+The workshop serves recent records for the working directory. LAN links grant read access to anyone on the subnet who has the link. They travel over HTTP, so use them on a trusted network. The page shows session names, board notes, and masked audit excerpts. Transcript messages stay in Pi. Switch to `soft-open` to close LAN access and create a new local link.
+
+The workshop uses DAVE's bundled sprites and Press Start 2P font. See `world/assets/ATTRIBUTION.md`.
 
 ### Repo Atlas (`/dave repos`)
 

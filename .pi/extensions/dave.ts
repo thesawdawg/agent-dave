@@ -24,7 +24,10 @@ import { relayCommand } from '../lib/relay-command.ts';
 import { relayWizard } from '../lib/relay-wizard.ts';
 import { addSection } from '../lib/prompt-section.ts';
 import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
-import { openInBrowser, publishWorld, windowsPath } from '../lib/world-launch.ts';
+import { openInBrowser, openWorldUrl } from '../lib/world-launch.ts';
+import { runWorldCommand, WORLD_ACTIONS } from '../lib/world-command.ts';
+import { WorldServer } from '../lib/world-server.ts';
+import { readWorkshop } from '../lib/world-workshop.ts';
 import { reposCommand } from '../lib/repo-atlas-command.ts';
 import { cveCommand } from '../lib/cve-command.ts';
 import { cveStartup, cveTrackerCommand, type TrackerDeps } from '../lib/cve-tracker-command.ts';
@@ -189,16 +192,32 @@ export default function dave(pi: ExtensionAPI): void {
       show(ctx, upgradeResultCard(true, tag, output));
     } catch (error) { show(ctx, upgradeResultCard(false, tag, error instanceof Error ? error.message : String(error))); }
   };
-  /** /dave world: write the 8-bit page of sessions and guard decisions, then open it in a browser. */
-  const world = async (ctx: ExtensionContext): Promise<void> => {
-    const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
-    const made = publishWorld(packageRoot, agentDir);
-    const sessions = made.world.districts.reduce((n, d) => n + d.sessions.length, 0);
-    const opened = await openInBrowser(made.index);
-    const where = windowsPath(made.index) ?? made.index;
-    const seen = made.world.calls ? `${made.world.calls} guard decisions in ${sessions} session${sessions === 1 ? '' : 's'}` : 'no guard decisions logged yet, so the world is empty until DAVE has done some work';
-    ctx.ui.notify(`world · ${seen}.\n${opened ? 'Sent to your browser. If nothing appeared, open this file: ' : 'Open this file in a browser: '}${where}`, 'info');
-  };
+  const worldServer = new WorldServer(path.join(packageRoot, 'world'));
+  const world = (args: string, ctx: ExtensionContext) => runWorldCommand(args, {
+    local: ctx.hasUI && ctx.mode === 'tui',
+    start: mode => worldServer.start(mode, () => readWorkshop({
+      cwd: ctx.cwd,
+      agentDir: process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent'),
+      sessionsDir: ctx.sessionManager.getSessionDir(),
+      current: {
+        id: ctx.sessionManager.getSessionId(),
+        title: ctx.sessionManager.getSessionName() ?? '',
+        started: ctx.sessionManager.getHeader()?.timestamp ?? '',
+      },
+      board: board.state,
+      savedAt,
+    })),
+    close: () => worldServer.close(),
+    open: openWorldUrl,
+    notify: (text, level) => ctx.ui.notify(text, level),
+  });
+  pi.on('session_shutdown', async () => { await worldServer.close(); });
+  pi.registerCommand('dave-world', {
+    description: 'Project workshop: open or start on the LAN, soft-open on this machine, close to stop',
+    getArgumentCompletions: prefix => WORLD_ACTIONS.filter(action => action.value.startsWith(prefix))
+      .map(action => ({...action, label: action.value})),
+    handler: world,
+  });
   /** The /dave subcommands, for tab completion and one-line help. */
   const DAVE_SUBS: readonly {name: string; help: string}[] = [
     {name: 'status', help: 'the task board, where things stand'},
@@ -214,7 +233,7 @@ export default function dave(pi: ExtensionAPI): void {
     {name: 'drop', help: 'abandon the task'},
     {name: 'version', help: 'installed version and what is new'},
     {name: 'upgrade', help: 'upgrade to the newest release'},
-    {name: 'world', help: 'an 8-bit page of sessions and guard decisions'},
+    {name: 'world', help: 'open the project workshop on this machine'},
     {name: 'repos', help: 'local GitHub repo atlas · repos [OWNER] | map | explain | private | lab'},
     {name: 'models', help: 'model connections · check | update | allow | revoke'},
     {name: 'relay', help: 'the pi-courier bridge · wizard | status | logs | restart | doctor | setup'},
@@ -296,7 +315,7 @@ export default function dave(pi: ExtensionAPI): void {
   }
 
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (an 8-bit page of sessions and guard decisions). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. CVE tracker: cve [status] | cve account enable|disable ACCOUNT [LOGIN] | cve watch add|remove ACCOUNT OWNER/REPO[, ...] | cve watch list | cve refresh [ACCOUNT] | cve report [ACCOUNT] | cve snooze ACCOUNT ID DAYS [reason] | cve unsnooze ACCOUNT ID | cve app ACCOUNT OWNER/REPO [path=DIR] exposure=… env=… (ACCOUNT is personal or work). Deprecated one-off review: cve-reporter | cve-patcher OWNER/REPO[, ...]',
+    description: 'Task board: status | start TEXT | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (local project workshop). Model connections: models check|update|allow|revoke. Relay bridge: relay wizard|status|logs|restart|doctor|setup. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. CVE tracker: cve [status] | cve account enable|disable ACCOUNT [LOGIN] | cve watch add|remove ACCOUNT OWNER/REPO[, ...] | cve watch list | cve refresh [ACCOUNT] | cve report [ACCOUNT] | cve snooze ACCOUNT ID DAYS [reason] | cve unsnooze ACCOUNT ID | cve app ACCOUNT OWNER/REPO [path=DIR] exposure=… env=… (ACCOUNT is personal or work). Deprecated one-off review: cve-reporter | cve-patcher OWNER/REPO[, ...]',
     getArgumentCompletions: daveCompletions,
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
@@ -322,7 +341,7 @@ export default function dave(pi: ExtensionAPI): void {
           const result = await relayCommand(words, execRelay);
           notifyReadable(ctx, result.text, result.warning ? 'warning' : 'info');
         }
-        else if (action === 'world') await world(ctx);
+        else if (action === 'world') await world('', ctx);
         else if (action === 'repos') {
           const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
           // argv-only gh calls through execFile — pi.exec ignores env, so GH_HOST must be set here directly.

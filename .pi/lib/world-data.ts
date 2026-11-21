@@ -1,130 +1,120 @@
-/**
- * The data behind `/dave world`: the guard's per-call audit lines (guard-trail.ts), grouped into one district per project
- * folder and one building per session, plus what pi's own session file says about each session (its time, model and first
- * request). Only sessions with logged calls appear; older ones have no decision trail to replay.
- *
- * Reading only: nothing here writes the audit log or the session files. Text comes through as logged (the audit log already
- * cuts it short and masks secret-looking values).
- */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
-import type { Layer } from "./guard-trail.ts";
+import {open} from 'node:fs/promises';
+import path from 'node:path';
+import {AUDIT_FILE_NAME, auditText} from './guard-audit.ts';
+import type {CheckSaid, Layer, Trace} from './guard-trail.ts';
 
-/** One call, as the world shows it: what was asked, what each gate said, who settled it. */
 export type WorldCall = {
   ts: string;
   tool: string;
   text: string;
-  final: "allow" | "block";
+  final: 'allow' | 'block';
   by: Layer;
-  dial: string;
-  first?: { layer: "rules" | "patterns"; says: string; source: string; why: string };
-  protection?: { what: string; asked: boolean };
-  checks: { by: "model" | "judge"; who: string; verdict: string; detail: string }[];
-  answers: { label: string; kind: string }[];
-  steps?: number;
-  nobodyThere?: boolean;
+  first?: Trace['first'];
+  protection?: Trace['protection'];
+  checks: CheckSaid[];
+  answers: {label: string; kind: string}[];
+  nobodyThere: boolean;
 };
+export type AuditHistory = Map<string, {calls: WorldCall[]; total: number}>;
 
-export type WorldSession = {
-  id: string;
-  start: string;
-  end: string;
-  title: string;
-  model: string;
-  calls: WorldCall[];
-  allowed: number;
-  blocked: number;
-  /** How many calls each layer settled. */
-  by: Partial<Record<Layer, number>>;
-};
+const LAYERS = new Set<unknown>(['protection', 'rules', 'patterns', 'model', 'judge', 'you', 'nobody']);
+const VERDICTS = new Set<unknown>(['allow', 'ask', 'never', 'check']);
+const AUDIT_WINDOW = 2 * 1024 * 1024 + 64 * 1024;
+export const CALLS_PER_SESSION = 80;
 
-export type WorldDistrict = { cwd: string; name: string; sessions: WorldSession[] };
-export type World = { generated: string; districts: WorldDistrict[]; calls: number };
-
-const asString = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
-
-/** The audit lines of every `call` event, oldest first. Unreadable lines are skipped. */
-export function readCalls(files: string[]): Record<string, unknown>[] {
-  const out: Record<string, unknown>[] = [];
-  for (const file of files) {
-    if (!existsSync(file)) continue;
-    for (const line of readFileSync(file, "utf8").split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const entry = JSON.parse(line) as Record<string, unknown>;
-        if (entry.event === "call") out.push(entry);
-      } catch { /* a torn line: skip it */ }
-    }
-  }
-  return out.sort((a, b) => asString(a.ts).localeCompare(asString(b.ts)));
+/** Use the Guard's existing masking for all text copied into the workshop. */
+export function workshopText(value: unknown, limit = 200): string {
+  return typeof value === 'string' ? auditText(value.replace(/[\p{Cc}\p{Cf}]/gu, ' '), limit) : '';
 }
 
-/** What pi's session file for this session id says: the model and the first request. Empty when the file isn't found. */
-export function sessionInfo(sessionsDir: string, id: string): { model: string; title: string; start: string } {
-  const none = { model: "", title: "", start: "" };
-  if (!id || !existsSync(sessionsDir)) return none;
-  for (const dir of readdirSync(sessionsDir)) {
-    const folder = path.join(sessionsDir, dir);
-    try { if (!statSync(folder).isDirectory()) continue; } catch { continue; }
-    const file = readdirSync(folder).find((name) => name.endsWith(`_${id}.jsonl`));
-    if (!file) continue;
-    const info = { ...none };
-    for (const line of readFileSync(path.join(folder, file), "utf8").split("\n")) {
-      if (!line.trim()) continue;
-      let entry: Record<string, any>;
-      try { entry = JSON.parse(line); } catch { continue; }
-      if (entry.type === "session") info.start = asString(entry.timestamp);
-      else if (entry.type === "model_change") info.model = `${asString(entry.provider)}/${asString(entry.modelId)}`;
-      else if (entry.type === "message" && entry.message?.role === "user" && !info.title) {
-        const content = entry.message.content;
-        const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((c: any) => asString(c?.text)).join(" ") : "";
-        info.title = text.replace(/\s+/g, " ").trim().slice(0, 80);
-      }
-      if (info.model && info.title && info.start) break;
-    }
-    return info;
-  }
-  return none;
+export function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
-const toCall = (e: Record<string, unknown>): WorldCall => ({
-  ts: asString(e.ts), tool: asString(e.tool), text: asString(e.text), final: e.final === "block" ? "block" : "allow",
-  by: asString(e.by, "rules") as Layer, dial: asString(e.dial),
-  ...(e.first ? { first: e.first as WorldCall["first"] } : {}),
-  ...(e.protection ? { protection: e.protection as WorldCall["protection"] } : {}),
-  checks: Array.isArray(e.checks) ? (e.checks as WorldCall["checks"]) : [],
-  answers: Array.isArray(e.answers) ? (e.answers as WorldCall["answers"]) : [],
-  ...(typeof e.steps === "number" ? { steps: e.steps } : {}),
-  ...(e.nobodyThere ? { nobodyThere: true } : {}),
-});
+export function parseLine(line: string): Record<string, unknown> | undefined {
+  try { return record(JSON.parse(line)); } catch { return undefined; }
+}
 
-/** Group the logged calls into districts (project folders) and sessions. */
-export function buildWorld(auditFiles: string[], sessionsDir: string, now: Date = new Date()): World {
-  const calls = readCalls(auditFiles);
-  const sessions = new Map<string, { cwd: string; calls: WorldCall[] }>();
-  for (const entry of calls) {
-    const cwd = asString(entry.cwd, "(unknown folder)");
-    const id = asString(entry.session) || `unnamed in ${cwd}`;
-    const slot = sessions.get(id) ?? { cwd, calls: [] };
-    slot.calls.push(toCall(entry));
-    sessions.set(id, slot);
+export function isoTime(value: unknown): string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value)) ? new Date(value).toISOString() : '';
+}
+
+export function sameProject(value: unknown, cwd: string): boolean {
+  return typeof value === 'string' && path.isAbsolute(value) && path.resolve(value) === path.resolve(cwd);
+}
+
+/** Read one window from a regular file. A truncated first line is discarded when reading the tail. */
+export async function readWindow(file: string, limit: number, end: 'head' | 'tail'): Promise<{
+  text: string; modified: string; trimmed: boolean;
+} | undefined> {
+  const handle = await open(file, 'r').catch(() => undefined);
+  if (!handle) return undefined;
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile()) return undefined;
+    const start = end === 'tail' ? Math.max(0, stat.size - limit) : 0;
+    const buffer = Buffer.alloc(Math.min(stat.size, limit));
+    const {bytesRead} = await handle.read(buffer, 0, buffer.length, start);
+    let text = buffer.toString('utf8', 0, bytesRead);
+    if (start > 0) {
+      const newline = text.indexOf('\n');
+      text = newline < 0 ? '' : text.slice(newline + 1);
+    }
+    return {text, modified: stat.mtime.toISOString(), trimmed: stat.size > limit};
+  } catch {
+    return undefined;
+  } finally {
+    await handle.close();
   }
-  const districts = new Map<string, WorldDistrict>();
-  for (const [id, slot] of sessions) {
-    const info = sessionInfo(sessionsDir, id);
-    const by: WorldSession["by"] = {};
-    for (const c of slot.calls) by[c.by] = (by[c.by] ?? 0) + 1;
-    const session: WorldSession = {
-      id, start: info.start || slot.calls[0].ts, end: slot.calls[slot.calls.length - 1].ts,
-      title: info.title || "(no request found)", model: info.model, calls: slot.calls,
-      allowed: slot.calls.filter((c) => c.final === "allow").length, blocked: slot.calls.filter((c) => c.final === "block").length, by,
-    };
-    const district = districts.get(slot.cwd) ?? { cwd: slot.cwd, name: path.basename(slot.cwd) || slot.cwd, sessions: [] };
-    district.sessions.push(session);
-    districts.set(slot.cwd, district);
+}
+
+function toCall(entry: Record<string, unknown>): WorldCall | undefined {
+  const ts = isoTime(entry.ts);
+  const tool = workshopText(entry.tool, 50);
+  if (!ts || !tool || !LAYERS.has(entry.by) || (entry.final !== 'block' && entry.final !== 'allow')) return undefined;
+  const first = record(entry.first);
+  const protection = record(entry.protection);
+  const checks: CheckSaid[] = [];
+  for (const value of Array.isArray(entry.checks) ? entry.checks.slice(0, 2) : []) {
+    const check = record(value);
+    if (!check || (check.by !== 'model' && check.by !== 'judge') || (!VERDICTS.has(check.verdict) && check.verdict !== 'error')) continue;
+    checks.push({by: check.by, who: workshopText(check.who), verdict: check.verdict as CheckSaid['verdict'], detail: workshopText(check.detail)});
   }
-  const list = [...districts.values()].sort((a, b) => a.name.localeCompare(b.name));
-  for (const d of list) d.sessions.sort((a, b) => b.start.localeCompare(a.start));
-  return { generated: now.toISOString(), districts: list, calls: calls.length };
+  const answers = (Array.isArray(entry.answers) ? entry.answers.slice(0, 12) : []).flatMap(value => {
+    const answer = record(value);
+    return answer ? [{label: workshopText(answer.label), kind: workshopText(answer.kind, 40)}] : [];
+  });
+  return {
+    ts, tool, text: workshopText(entry.text), final: entry.final, by: entry.by as Layer,
+    ...(first && (first.layer === 'rules' || first.layer === 'patterns') && VERDICTS.has(first.says)
+      ? {first: {layer: first.layer, says: first.says as NonNullable<Trace['first']>['says'], source: workshopText(first.source), why: workshopText(first.why)}}
+      : {}),
+    ...(protection ? {protection: {what: workshopText(protection.what), asked: protection.asked === true}} : {}),
+    checks, answers, nobodyThere: entry.nobodyThere === true,
+  };
+}
+
+/** Guard keeps the current log and one rotation. Only exact working-directory matches enter the snapshot. */
+export async function readProjectAudit(agentDir: string, cwd: string): Promise<{history: AuditHistory; trimmed: boolean}> {
+  const file = path.join(agentDir, AUDIT_FILE_NAME);
+  const windows = await Promise.all([readWindow(file + '.1', AUDIT_WINDOW, 'tail'), readWindow(file, AUDIT_WINDOW, 'tail')]);
+  const history: AuditHistory = new Map();
+  for (const window of windows) {
+    for (const line of window?.text.split('\n') ?? []) {
+      const entry = parseLine(line);
+      if (entry?.event !== 'call' || !sameProject(entry.cwd, cwd)) continue;
+      const call = toCall(entry);
+      if (!call) continue;
+      const id = workshopText(entry.session, 100) || 'unknown';
+      const session = history.get(id) ?? {calls: [], total: 0};
+      session.calls.push(call);
+      session.total++;
+      history.set(id, session);
+    }
+  }
+  for (const session of history.values()) {
+    session.calls.sort((a, b) => a.ts.localeCompare(b.ts));
+    session.calls = session.calls.slice(-CALLS_PER_SESSION);
+  }
+  return {history, trimmed: windows.some(window => window?.trimmed)};
 }

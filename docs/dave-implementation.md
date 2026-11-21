@@ -107,9 +107,11 @@ Code: `.pi/lib/guard-models.ts` (rules), `guard-models-command.ts` (`/guard mode
 - A model's `never` and the judge's `never` under `judge.maxVerdict: "ask"` become questions you cannot save as "always allow".
 - The audit log is `~/.pi/agent/guard-audit.jsonl` (mode 600, rotated at 2 MB, text cut to 200 characters with secret-looking values
   masked). Besides model and judge decisions it holds one `call` line per tool call (`.pi/lib/guard-trail.ts`: the layer that settled it,
-  what the rulebook or pattern clerk said first, each checker's verdict, your answers). `/dave world` (`.pi/lib/world-data.ts`,
-  `world-launch.ts`, the page in `world/`) reads those lines and pi's session files. It sits under `~/.pi/agent`, which already needs `RUN` to change. Tests use a scratch agent folder
-  (`tests/helpers/agent-dir.mjs`), never the real one.
+  what the rulebook or pattern clerk said first, each checker's verdict, your answers). DAVE World reads bounded portions
+  of the two audit logs and the current project's Pi session metadata. It combines them with the active task board in
+  `.pi/lib/world-workshop.ts`. The reader filters project paths on the server and omits transcript text. The page reads
+  JSON from an allowlisted HTTP server whose snapshot endpoint requires a fresh link key per listener.
+  Tests use scratch records (`tests/world-workshop.test.mjs`).
 
 ## Reviewer and Hub tools
 
