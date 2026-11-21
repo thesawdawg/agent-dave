@@ -30,11 +30,9 @@ export interface CodeBlock {
   text: string;
   /** Parts of `text` to highlight, e.g. the words a rule matched. */
   highlights?: ReadonlyArray<CardSpan>;
-  /** Plain prose (an explanation) rather than code: drawn in the normal text colour. */
-  prose?: boolean;
 }
 
-/** How a badge is coloured: good (green), warn (amber), bad (red), info (accent), muted (grey). Each also has its own glyph and word, so colour is never the only signal. */
+/** How a badge glyph is coloured. The word always uses the normal text foreground. */
 export type BadgeTone = "good" | "warn" | "bad" | "info" | "muted";
 
 /** One line of a section: an optional coloured badge ("ALLOW"), an optional label, the text, and an optional quieter line under it. */
@@ -43,7 +41,7 @@ export interface CardRow {
   tone?: BadgeTone;
   label?: string;
   text: string;
-  /** A second, muted line under the text (a reason, a hint). */
+  /** A second line under the text (a reason, a hint). */
   sub?: string;
 }
 
@@ -90,7 +88,7 @@ export interface CardTheme {
   bold(text: string): string;
   underline(text: string): string;
 }
-export type CardColor = "accent" | "muted" | "dim" | "success" | "error" | "warning" | "text" | "border" | "mdCodeBlock";
+export type CardColor = "accent" | "muted" | "success" | "error" | "warning" | "text";
 
 /** Measures and wraps plain (unstyled) text in terminal columns. */
 export interface Measure {
@@ -193,6 +191,8 @@ export function renderCardView(card: QuestionCard, selected: number, width: numb
   const inner = w - 4; // "│ " + content + " │"
   const frame = (s: string) => theme.fg(TONE[card.tone], s);
   const muted = (s: string) => theme.fg("muted", s);
+  const text = (s: string) => theme.fg("text", s);
+  const boldText = (s: string) => theme.bold(text(s));
   const paint = (segs: readonly Seg[]) => segs.map(([text, p]) => (p ? p(text) : text)).join("");
   const segWidth = (segs: readonly Seg[]) => segs.reduce((n, [text]) => n + measure.width(text), 0);
   const row = (...segs: Seg[]) => frame("│") + " " + paint(segs) + " ".repeat(Math.max(0, inner - segWidth(segs))) + " " + frame("│");
@@ -205,23 +205,21 @@ export function renderCardView(card: QuestionCard, selected: number, width: numb
   let focus = -1;
   const titleLines = measure.wrap(`${GLYPH[card.tone]} ${card.title}`, w - 6);
   const titleFirst = titleLines[0] ?? "";
-  lines.push(frame("╭─ ") + theme.bold(frame(titleFirst)) + frame(" " + "─".repeat(Math.max(0, w - 5 - measure.width(titleFirst))) + "╮"));
-  for (const more of titleLines.slice(1)) lines.push(row([more, s => theme.bold(frame(s))]));
+  lines.push(frame("╭─ ") + boldText(titleFirst) + frame(" " + "─".repeat(Math.max(0, w - 5 - measure.width(titleFirst))) + "╮"));
+  for (const more of titleLines.slice(1)) lines.push(row([more, boldText]));
   lines.push(blank());
-  lines.push(...hanging(card.lead, inner, [], [], s => theme.bold(s)));
+  lines.push(...hanging(card.lead, inner, [], [], boldText));
 
-  const code = (s: string) => theme.fg("mdCodeBlock", s);
-  const marked = (s: string) => theme.underline(theme.bold(frame(s)));
+  const marked = (s: string) => theme.underline(boldText(s));
   if (card.blocks?.length) lines.push(blank());
   for (const block of card.blocks ?? []) {
     const labelLines = measure.wrap(block.label, inner - 6);
     const label = labelLines[0] ?? "";
-    lines.push(row([`┌ ${label} ${"─".repeat(Math.max(0, inner - 4 - measure.width(label)))}┐`, muted]));
-    for (const more of labelLines.slice(1)) lines.push(row(["│ ", muted], [more, muted], [" ".repeat(Math.max(0, inner - 4 - measure.width(more))) + " │", muted]));
+    lines.push(row(["┌ ", muted], [label, text], [` ${"─".repeat(Math.max(0, inner - 4 - measure.width(label)))}┐`, muted]));
+    for (const more of labelLines.slice(1)) lines.push(row(["│ ", muted], [more, text], [" ".repeat(Math.max(0, inner - 4 - measure.width(more))) + " │", muted]));
     const wrapped = withOffsets(block.text, measure.wrap(block.text, inner - 4));
     for (const { line, at } of wrapped) {
-      const style = block.prose ? (s: string) => theme.fg("text", s) : code;
-      const body = at < 0 ? [[line, style] as Seg] : highlighted(line, at, block.highlights ?? [], style, marked);
+      const body = at < 0 ? [[line, text] as Seg] : highlighted(line, at, block.highlights ?? [], text, marked);
       if (focus < 0 && at >= 0 && (block.highlights ?? []).some(h => h.start < at + line.length && h.end > at)) focus = lines.length;
       lines.push(row(["│ ", muted], ...body, [" ".repeat(Math.max(0, inner - 4 - measure.width(line))) + " │", muted]));
     }
@@ -233,7 +231,7 @@ export function renderCardView(card: QuestionCard, selected: number, width: numb
     const pad = Math.min(Math.max(...card.details.map(([label]) => measure.width(label))) + 2, Math.max(4, Math.floor(inner / 3)));
     for (const [label, value] of card.details) {
       const shortLabel = measure.wrap(label, pad - 1)[0] ?? "";
-      lines.push(...hanging(value, inner - pad, [[shortLabel + " ".repeat(Math.max(0, pad - measure.width(shortLabel))), muted]], [[" ".repeat(pad)]], muted));
+      lines.push(...hanging(value, inner - pad, [[shortLabel + " ".repeat(Math.max(0, pad - measure.width(shortLabel))), text]], [[" ".repeat(pad)]], text));
     }
   }
 
@@ -241,8 +239,8 @@ export function renderCardView(card: QuestionCard, selected: number, width: numb
     lines.push(blank());
     const headLines = measure.wrap(section.heading, inner - 4);
     const head = headLines[0] ?? "";
-    lines.push(row([head, s => theme.bold(theme.fg("accent", s))], [" " + "─".repeat(Math.max(0, inner - measure.width(head) - 1)), muted]));
-    for (const more of headLines.slice(1)) lines.push(row([more, s => theme.bold(theme.fg("accent", s))]));
+    lines.push(row([head, boldText], [" " + "─".repeat(Math.max(0, inner - measure.width(head) - 1)), muted]));
+    for (const more of headLines.slice(1)) lines.push(row([more, boldText]));
     const badges = section.rows.map(r => (r.badge ? measure.width(`${BADGE[r.tone ?? "muted"][0]} ${r.badge}`) : 0));
     const badgeW = Math.min(MAX_BADGE, Math.floor(inner / 4), Math.max(0, ...badges));
     const lead = badgeW ? badgeW + 1 : 0;
@@ -257,17 +255,21 @@ export function renderCardView(card: QuestionCard, selected: number, width: numb
       const textLines = measure.wrap(r.text, room);
       for (let i = 0; i < Math.max(textLines.length, labelLines.length); i++) {
         const segs: Seg[] = [];
-        if (badgeW) segs.push([(i === 0 ? badgeText : "") + " ".repeat(Math.max(0, badgeW - measure.width(i === 0 ? badgeText : "")) + 1), s => (i === 0 && r.badge ? theme.bold(theme.fg(color, s)) : s)]);
-        if (labelW) segs.push([(labelLines[i] ?? "") + " ".repeat(Math.max(0, labelW - measure.width(labelLines[i] ?? "")) + 1), muted]);
-        lines.push(row(...segs, [textLines[i] ?? ""]));
+        if (badgeW) {
+          const badge = i === 0 ? badgeText : "";
+          segs.push([badge.slice(0, glyph.length), s => theme.fg(color, s)], [badge.slice(glyph.length), boldText],
+            [" ".repeat(Math.max(0, badgeW - measure.width(badge)) + 1)]);
+        }
+        if (labelW) segs.push([(labelLines[i] ?? "") + " ".repeat(Math.max(0, labelW - measure.width(labelLines[i] ?? "")) + 1), text]);
+        lines.push(row(...segs, [textLines[i] ?? "", text]));
       }
-      if (r.sub) lines.push(...hanging(r.sub, room, [[" ".repeat(gutter)]], [[" ".repeat(gutter)]], muted));
+      if (r.sub) lines.push(...hanging(r.sub, room, [[" ".repeat(gutter)]], [[" ".repeat(gutter)]], text));
     }
   }
 
   if (card.note) {
     lines.push(blank());
-    lines.push(...hanging(card.note, inner, [], []));
+    lines.push(...hanging(card.note, inner, [], [], text));
   }
 
   // Everything above scrolls; everything from here (the options and the key hints) stays in view.
@@ -280,26 +282,25 @@ export function renderCardView(card: QuestionCard, selected: number, width: numb
     card.options.forEach((option, i) => {
       const on = i === selected;
       const [icon, color] = ICON[option.kind ?? "more"];
-      const pointer: Seg = [on ? "❯ " : "  ", s => theme.fg("accent", s)];
-      const label = (s: string) => (on ? theme.bold(theme.fg("accent", s)) : s);
-      const text = option.label.replace(/\{value\}/g, () => option.adjust?.choices[option.adjust.index] ?? "");
-      const keyTag: Seg[] = option.key ? [[`[${option.key}] `, s => theme.bold(theme.fg("accent", s))]] : [];
+      const pointer: Seg = [on ? "❯ " : "  ", text];
+      const optionText = option.label.replace(/\{value\}/g, () => option.adjust?.choices[option.adjust.index] ?? "");
+      const keyTag: Seg[] = option.key ? [[`[${option.key}] `, boldText]] : [];
       optionAt[i] = tail.length;
-      tail.push(...hanging(text, inner - 4, [pointer, [icon + " ", s => theme.fg(color, s)], ...keyTag], [["    "]], label));
+      tail.push(...hanging(optionText, inner - 4, [pointer, [icon + " ", s => theme.fg(color, s)], ...keyTag], [["    "]], on ? boldText : text));
     });
     tail.push(blank());
     // While a note is being typed it sits above the key hints, with a block cursor at the end.
-    if (view?.noteLine !== undefined) tail.push(row(["note ▸ ", muted], [view.noteLine + "▌"]));
+    if (view?.noteLine !== undefined) tail.push(row(["note ▸ ", text], [view.noteLine + "▌", text]));
     const keys = card.options.some(o => o.key) ? "y/a/n/m keys or ↑↓ move" : "↑↓ move";
     const scope = card.options.some(o => o.adjust) ? " · ←→ scope" : "";
     const tab = card.options.some(o => o.notePrompt) ? " · tab add a note" : "";
     const scrollable = !!view && head.length + tail.length > view.rows;
-    tail.push(...hanging(`${keys}${scope} · enter choose${tab}${scrollable ? " · pgup/pgdn scroll" : ""}${card.escHint ? ` · esc ${card.escHint}` : ""}`, inner, [], [], s => theme.fg("dim", s)));
+    tail.push(...hanging(`${keys}${scope} · enter choose${tab}${scrollable ? " · pgup/pgdn scroll" : ""}${card.escHint ? ` · esc ${card.escHint}` : ""}`, inner, [], [], text));
     tail.push(frame("╰" + "─".repeat(w - 2) + "╯"));
   }
 
   if (!view || head.length + tail.length <= view.rows) return { lines: [...head, ...tail], scroll: 0, maxScroll: 0, focus, room: head.length };
-  const note = (text: string) => row([text, muted]);
+  const note = (message: string) => row([message, text]);
   // A terminal too short to pin the options: scroll the whole card instead, keeping the chosen option in view.
   if (tail.length > view.rows - 4) {
     const all = [...head, ...tail];

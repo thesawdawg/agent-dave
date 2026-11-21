@@ -218,7 +218,7 @@ spells its meaning in words (ALLOW, ASK, NEVER, RUN, ON, OFF, FRESH, STALE, FAIL
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| O1 | `/guard` | A framed card in the chat (not a one-line toast): "Dial", "Your rules", "When no rule matches", "Always on", "Models that look at calls". ALLOW green, ASK amber, NEVER red | ☐ |
+| O1 | `/guard` | A framed card in the chat with "Dial", "Your rules", "When no rule matches", "Always on", and "Models that look at calls". The ALLOW, ASK, and NEVER glyphs are green, amber, and red. Badge labels and details use the normal text color | ☐ |
 | O2 | `/guard` in a narrow terminal (about 60 columns) | Nothing runs off the right edge; long rules wrap under their badge | ☐ |
 | O3 | `/guard test git push origin main && rm -rf build`, then `/guard test cat ~/.ssh/id_rsa` | The call in its own box, one DECISION row, a "Step by step" list for the first; the second is a red NEVER card | ☐ |
 | O4 | `/guard dial`, then `/guard dial dave-take-the-wheel` | The first marks the current dial with NOW; the second does not change anything and shows the risk rows and the exact `yes`/`RUN` command to repeat | ☐ |

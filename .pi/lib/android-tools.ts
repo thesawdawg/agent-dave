@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type, type Static, type TSchema } from "typebox";
 import { guard, inside, roots, type Access, type Config, type Places } from "./android-guard.ts";
+import { renderToolResult } from "./terminal-text.ts";
 
 const run = promisify(execFile);
 const text = (description: string) => Type.String({ description });
@@ -63,6 +64,7 @@ export function registerAndroidTools(pi: ExtensionAPI, places: Places, config: (
       label,
       description,
       parameters,
+      renderResult: renderToolResult,
       async execute(_id, params, signal, _onUpdate, ctx) {
         const cfg = config();
         const resolve = (p: string, access: Access = "read") => guard(places, cfg, p, ctx.cwd, access);

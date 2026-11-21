@@ -28,6 +28,7 @@ import { accepted, confirmNeeded, describeRisk, modelsCommand, reviewerHint, ris
 import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, type Checker } from "../lib/guard-models.ts";
 import type { TSchema } from "typebox";
 import { activityBoard } from "../lib/activity.ts";
+import { notifyReadable, renderToolResult } from "../lib/terminal-text.ts";
 import { AGENT_EXTENSIONS_READONLY, PROTECTION_SUMMARY, agentFileAccess, globMayHitAgentExtensions, globMayHitSecret, inAgentSkills, inSkillRoot, insideProtection, protection, realish } from "../lib/guard-protect.ts";
 import { cdTarget, expandHome, shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
 import {
@@ -376,7 +377,7 @@ export default function (pi: ExtensionAPI) {
     }
     if (ctx?.hasUI && cache.problems.length && !cache.told) {
       cache.told = true;
-      ctx.ui.notify("guard: " + cache.problems.join("\n  "), "warning");
+      notifyReadable(ctx, "guard: " + cache.problems.join("\n  "), "warning");
     }
     return dialOverride && cache.config.source !== "built-in fallback" ? { config: { ...cache.config, dial: dialOverride }, problems: cache.problems } : cache;
   }
@@ -636,6 +637,7 @@ export default function (pi: ExtensionAPI) {
   pi.registerTool({
     name: "guard_rules",
     label: "Guard rulebook",
+    renderResult: renderToolResult,
     description: "Look up the safety guard's rules. Use it when a tool call was blocked or needed approval and you want to know why or what is allowed. Pass `command` to see what the guard would do with a shell command, `search` to find rules by word (a program, a file name, a reason), or nothing for the whole rulebook. Read-only: it can't change a rule.",
     parameters: { type: "object", properties: { command: { type: "string", description: "A shell command to check, such as \"git push origin main\"" }, search: { type: "string", description: "Words to find in the rules, such as \"push\" or \".env\"" } }, additionalProperties: false } as TSchema,
     async execute(_id: string, params: unknown, _signal: unknown, _update: unknown, ctx: any) {
@@ -880,11 +882,11 @@ export default function (pi: ExtensionAPI) {
     if (scope === "Back") return "back";
     if (scope.startsWith("Save in ")) {
       try { setDial(effectiveFile(ctx.cwd), dial); dialOverride = undefined; cache = undefined; }
-      catch (err) { ctx.ui.notify(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}); using it for this session only.`, "warning"); dialOverride = dial; }
+      catch (err) { notifyReadable(ctx, `guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}); using it for this session only.`, "warning"); dialOverride = dial; }
     } else dialOverride = dial;
     verdicts.clear();
     record(config, ctx, { event: "setting", what: "dial", from: config.dial, to: dial, scope: scope === "This session" ? "session" : "saved", level: after.level });
-    ctx.ui.notify(`guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${savedWhere(ctx.cwd)})`}.${dial === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}${reviewerHint(view, dial) ? `\n${reviewerHint(view, dial)}` : ""}`, dial === "dave-take-the-wheel" ? "warning" : "info");
+    notifyReadable(ctx, `guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${savedWhere(ctx.cwd)})`}.${dial === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}${reviewerHint(view, dial) ? `\n${reviewerHint(view, dial)}` : ""}`, dial === "dave-take-the-wheel" ? "warning" : "info");
     showDial(ctx);
     return "changed";
   }
@@ -985,10 +987,10 @@ export default function (pi: ExtensionAPI) {
    *  exact rule would widen into blocking the whole program. "No" once still works. */
   async function blockAlways(ctx: any, toolName: string, input: Record<string, unknown>): Promise<boolean> {
     const file = policyFiles(ctx.cwd).project ?? policyFiles(ctx.cwd).user;
-    if (!file) { ctx.ui.notify(`guard: there is no policy file (${CONFIG} or ${USER_SOURCE}) to save a rule in.`, "warning"); return false; }
+    if (!file) { notifyReadable(ctx, `guard: there is no policy file (${CONFIG} or ${USER_SOURCE}) to save a rule in.`, "warning"); return false; }
     const command = SHELLS.has(toolName) ? String(input.command ?? "") : undefined;
     if (command !== undefined && leadingHeredoc(command) !== undefined) {
-      ctx.ui.notify("guard: a heredoc can't be saved as a never rule — its body may hold secrets. Say No once instead.", "warning");
+      notifyReadable(ctx, "guard: a heredoc can't be saved as a never rule — its body may hold secrets. Say No once instead.", "warning");
       return false;
     }
     const rule = command !== undefined
@@ -998,10 +1000,10 @@ export default function (pi: ExtensionAPI) {
       insertRule(file, `{ ${Object.entries(rule).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(v)}`).join(", ")} }`, `// Saved from a guard prompt on ${new Date().toLocaleDateString("en-CA")}`);
       cache = undefined;
       verdicts.clear();
-      ctx.ui.notify(`guard: saved a never rule in ${file === USER_CONFIG ? USER_SOURCE : CONFIG}.`, "info");
+      notifyReadable(ctx, `guard: saved a never rule in ${file === USER_CONFIG ? USER_SOURCE : CONFIG}.`, "info");
       return true;
     } catch (error) {
-      ctx.ui.notify(`guard: couldn't save the rule (${error instanceof Error ? error.message : String(error)}).`, "warning");
+      notifyReadable(ctx, `guard: couldn't save the rule (${error instanceof Error ? error.message : String(error)}).`, "warning");
       return false;
     }
   }
@@ -1061,7 +1063,7 @@ export default function (pi: ExtensionAPI) {
       if (choice?.startsWith("Yes, and")) {
         const saved = await remember(ctx, d, toolName, list, out.adjust, "project", button);
         if (saved) return undefined;
-        ctx.ui.notify("guard: nothing was remembered — this one needs your answer each time.", "warning");
+        notifyReadable(ctx, "guard: nothing was remembered — this one needs your answer each time.", "warning");
         continue;
       }
       if (choice === MORE) {
@@ -1110,7 +1112,7 @@ export default function (pi: ExtensionAPI) {
     // Session-only or everywhere: each pending part at its default rung.
     const where = picked.startsWith("Everywhere") ? "everywhere" as const : "session" as const;
     const saved = await remember(ctx, d, event.toolName, list, undefined, where, button);
-    ctx.ui.notify(saved ? `guard: remembered ${saved} approval${saved === 1 ? "" : "s"} ${where === "everywhere" ? "for every folder" : "for this session"}.` : "guard: nothing could be saved for this call.", saved ? "info" : "warning");
+    notifyReadable(ctx, saved ? `guard: remembered ${saved} approval${saved === 1 ? "" : "s"} ${where === "everywhere" ? "for every folder" : "for this session"}.` : "guard: nothing could be saved for this call.", saved ? "info" : "warning");
     return saved ? "allow" : "back";
   }
 
@@ -1156,7 +1158,7 @@ export default function (pi: ExtensionAPI) {
         if (choice?.startsWith("Yes, and")) {
           const saved = await remember(ctx, d, toolName, [p], out.adjust, "project", button);
           if (saved) { approved.add(p); break; }
-          ctx.ui.notify("guard: nothing was remembered — this step needs your answer each time.", "warning");
+          notifyReadable(ctx, "guard: nothing was remembered — this step needs your answer each time.", "warning");
           continue;
         }
         return choice === "No" ? { declined: { index: all.indexOf(p.decision), text: p.decision.text, note: out.note } } : "closed";
@@ -1201,7 +1203,7 @@ export default function (pi: ExtensionAPI) {
 
   // /guard judge [setup | off]: connect the decision model, separately from DAVE's own model.
   async function judgeCommand(action: string, ctx: any) {
-    const say = (s: string, level: "info" | "warning" | "error" = "info") => ctx.ui.notify(s, level);
+    const say = (s: string, level: "info" | "warning" | "error" = "info") => notifyReadable(ctx, s, level);
     const file = policyFiles(ctx.cwd).project ?? policyFiles(ctx.cwd).user ?? path.join(ctx.cwd, CONFIG);
     const sample = { tool: "bash", command: "ls -la", folder: ctx.cwd };
     const probe = async (link: JudgeLink) => {
@@ -1355,7 +1357,7 @@ export default function (pi: ExtensionAPI) {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
       const rest = (args || "").trim().slice(sub.length).trim();
       const { config, problems } = load(ctx.cwd);
-      const say = (s: string, level: "info" | "warning" = "info") => ctx.ui.notify(s, level);
+      const say = (s: string, level: "info" | "warning" = "info") => notifyReadable(ctx, s, level);
 
       if (sub === "explain") {
         // /guard explain <command> explains any command; bare, the last call the guard blocked.
@@ -1371,7 +1373,7 @@ export default function (pi: ExtensionAPI) {
         }
         appendCard(ctx, {
           tone: "info", title: "guard · explanation", lead: rest ? "What this command does:" : "What the last blocked call does:",
-          blocks: [subject(target.toolName, target.input), { label: `explained by ${button.by} · AI-written, can be wrong`, text, prose: true }],
+          blocks: [subject(target.toolName, target.input), { label: `explained by ${button.by} · AI-written, can be wrong`, text }],
         });
         return;
       }

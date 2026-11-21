@@ -18,6 +18,7 @@ import { boardMessage, boardNote } from '../lib/board-summary.ts';
 import { blockedCards } from '../lib/blocked-card.ts';
 import { boardCard, checkCard, refusalCard } from '../lib/board-card.ts';
 import { askCard, plainPrompt } from '../lib/question-card.ts';
+import { notifyReadable, renderToolResult } from '../lib/terminal-text.ts';
 import { modelsCommand } from '../lib/connections/command.ts';
 import { relayCommand } from '../lib/relay-command.ts';
 import { relayWizard } from '../lib/relay-wizard.ts';
@@ -91,7 +92,7 @@ export default function dave(pi: ExtensionAPI): void {
     }
     board.restore(records);
     if (source.includes(BOARD_FILE) && board.state.task) pi.appendEntry('dave-board', {...structuredClone(board.state), savedAt});
-    if (board.state.task) ctx.ui.notify(`${source}: ${board.state.task}. Revalidate files and checks.`, 'info');
+    if (board.state.task) notifyReadable(ctx, `${source}: ${board.state.task}. Revalidate files and checks.`);
   };
   pi.on('session_start', (_event, ctx) => {
     restore(ctx, true);
@@ -105,7 +106,7 @@ export default function dave(pi: ExtensionAPI): void {
     agentDir: process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent'),
     local: ctx.hasUI && ctx.mode === 'tui',
     confirm: (title, body) => ctx.ui.confirm(title, body),
-    notify: (text, level) => ctx.ui.notify(text, level),
+    notify: (text, level) => notifyReadable(ctx, text, level),
     open: openInBrowser,
   });
 
@@ -142,7 +143,7 @@ export default function dave(pi: ExtensionAPI): void {
     if (!ctx.cwd) return;
     try { saveBoardFile(ctx.cwd, board.state); }
     catch (error) {
-      if (!saveWarned) ctx.ui?.notify(`DAVE could not save ${BOARD_FILE}: ${(error as Error).message}. The task still works in this session.`, 'warning');
+      if (!saveWarned && ctx.ui) notifyReadable(ctx, `DAVE could not save ${BOARD_FILE}: ${(error as Error).message}. The task still works in this session.`, 'warning');
       saveWarned = true;
     }
   };
@@ -302,7 +303,10 @@ export default function dave(pi: ExtensionAPI): void {
       try {
         if (action === 'version') show(ctx, versionCard(await checkVersion()));
         else if (action === 'upgrade') await upgrade(ctx);
-        else if (action === 'models') await modelsCommand(words, ctx.ui);
+        else if (action === 'models') await modelsCommand(words, {
+          confirm: (title, body) => ctx.ui.confirm(title, body),
+          notify: (text, level) => notifyReadable(ctx, text, level),
+        });
         else if (action === 'relay') {
           const execRelay = (cmd: string, args: string[], opts?: {timeout?: number}) => pi.exec(cmd, args, {cwd: ctx.cwd, ...opts});
           if (words[0] === 'wizard') {
@@ -311,12 +315,12 @@ export default function dave(pi: ExtensionAPI): void {
               exec: execRelay,
               overBridge: ctx.mode === 'rpc',
             });
-            ctx.ui.notify(result.text, result.warning ? 'warning' : 'info');
+            notifyReadable(ctx, result.text, result.warning ? 'warning' : 'info');
             return;
           }
           if (words[0] === 'restart' && !(await ctx.ui.confirm('Restart the relay bridge?', 'If you are talking to DAVE through it (pi-courier → Matrix), this ends the channel until it is back — a few seconds.'))) return;
           const result = await relayCommand(words, execRelay);
-          ctx.ui.notify(result.text, result.warning ? 'warning' : 'info');
+          notifyReadable(ctx, result.text, result.warning ? 'warning' : 'info');
         }
         else if (action === 'world') await world(ctx);
         else if (action === 'repos') {
@@ -333,7 +337,7 @@ export default function dave(pi: ExtensionAPI): void {
             agentDir, exec,
             open: index => openInBrowser(index),
             ui: {
-              notify: (text, level) => ctx.ui.notify(text, level),
+              notify: (text, level) => notifyReadable(ctx, text, level),
               confirm: ctx.ui.confirm ? (title, body) => ctx.ui.confirm(title, body) : undefined,
               setEditorText: ctx.ui.setEditorText ? text => ctx.ui.setEditorText(text) : undefined,
             },
@@ -344,16 +348,16 @@ export default function dave(pi: ExtensionAPI): void {
         }
         else if (action === 'cve') await cveTrackerCommand(words.join(' '), cveDeps(ctx));
         else if (action === 'cve-reporter' || action === 'cve-patcher') {
-          ctx.ui.notify(`/dave ${action} is deprecated and will be removed in the next version. Use /dave cve (watch, refresh, report).`, 'warning');
+          notifyReadable(ctx, `/dave ${action} is deprecated and will be removed in the next version. Use /dave cve (watch, refresh, report).`, 'warning');
           await cveCommand(action, words.join(' '), {
             dir: process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent'),
             local: ctx.hasUI && ctx.mode === 'tui',
             confirm: (title, body) => ctx.ui.confirm(title, body),
-            notify: (text, level) => ctx.ui.notify(text, level),
+            notify: (text, level) => notifyReadable(ctx, text, level),
             open: openInBrowser,
           });
         }
-        else if (action === 'skills') ctx.ui.notify(skillsCommand(words, (ctx.getSystemPromptOptions() as {skills?: SkillEntry[]}).skills ?? []), 'info');
+        else if (action === 'skills') notifyReadable(ctx, skillsCommand(words, (ctx.getSystemPromptOptions() as {skills?: SkillEntry[]}).skills ?? []));
         else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
         // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.
         else if (action === 'done' && words[0] === 'force') { await apply('done', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'done', savedAt})); }
@@ -365,6 +369,7 @@ export default function dave(pi: ExtensionAPI): void {
   });
   pi.registerTool({
     name: 'dave_task', label: 'DAVE task board',
+    renderResult: renderToolResult,
     description: 'Maintain one task, plan, pending questions, decisions, queue and verification evidence. Records do not grant permissions.',
     parameters: {type: 'object', properties: {action: {type: 'string', enum: ['status', 'start', 'next', 'queue', 'plan', 'question', 'decision', 'evidence', 'done']}, value: {type: 'string'}}, required: ['action'], additionalProperties: false} as TSchema,
     async execute(_id, params, _signal, _update, ctx) {
@@ -374,6 +379,7 @@ export default function dave(pi: ExtensionAPI): void {
   });
   pi.registerTool({
     name: 'dave_review', label: 'DAVE reviewer',
+    renderResult: renderToolResult,
     description: 'Run a synchronous read-only Pi reviewer in this repository. No shell, MCP, writes or background continuation. Guard approval is required.',
     parameters: {type: 'object', properties: {task: {type: 'string'}, model: {type: 'string'}}, required: ['task'], additionalProperties: false} as TSchema,
     async execute(_id, params, signal, _update, ctx) {
@@ -398,6 +404,7 @@ export default function dave(pi: ExtensionAPI): void {
 
   pi.registerTool({
     name: 'dave_implement', label: 'DAVE isolated writer',
+    renderResult: renderToolResult,
     description: 'Implement a bounded task in a new Git worktree from HEAD. File edits only, no shell, installs, commits or publication. Returns the worktree for parent review; never auto-merges or deletes it.',
     parameters: {type: 'object', properties: {task: {type: 'string'}, model: {type: 'string'}}, required: ['task'], additionalProperties: false} as TSchema,
     async execute(_id, params, signal, _update, ctx) {
@@ -436,6 +443,7 @@ export default function dave(pi: ExtensionAPI): void {
 
   pi.registerTool({
     name: 'dave_publish_update', label: 'Publish DAVE update PR',
+    renderResult: renderToolResult,
     description: 'Publish a reviewed package-only update as a draft GitHub PR via API. Reuses matching PRs. Requires explicit Guard approval, configured repository, token, and user verification evidence. Never installs, merges or pushes.',
     parameters: {type: 'object', properties: {
       files: {type: 'array', items: {type: 'object', properties: {path: {type: 'string'}, content: {type: 'string'}}, required: ['path', 'content'], additionalProperties: false}},

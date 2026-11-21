@@ -35,9 +35,9 @@ export function renderExplanationReader(
   const w = Math.max(20, Math.min(width, MAX_WIDTH));
   const inner = w - 4; // "│ " + content + " │"
   const frame = (s: string) => theme.fg("accent", s);
-  const muted = (s: string) => theme.fg("muted", s);
-  const row = (text = "", paint?: (s: string) => string) =>
-    frame("│") + " " + (paint ? paint(text) : text) + " ".repeat(Math.max(0, inner - measure.width(text))) + " " + frame("│");
+  const textPaint = (s: string) => theme.fg("text", s);
+  const row = (text = "") =>
+    frame("│") + " " + textPaint(text) + " ".repeat(Math.max(0, inner - measure.width(text))) + " " + frame("│");
 
   // A narrow terminal gets the short title; a long provenance moves into the scrollable body
   // (answer first, full source note last) instead of pinning several lines at the top.
@@ -51,17 +51,16 @@ export function renderExplanationReader(
     ? result.status === "error" ? "couldn't explain — choose as you would have" : "AI-written, can be wrong"
     : source;
   const head = [
-    frame("╭─ ") + theme.bold(frame(title)) + frame(" " + "─".repeat(Math.max(0, w - 5 - measure.width(title))) + "╮"),
-    ...measure.wrap(pinnedSource, inner).map(line => row(line, muted)),
+    frame("╭─ ") + theme.bold(textPaint(title)) + frame(" " + "─".repeat(Math.max(0, w - 5 - measure.width(title))) + "╮"),
+    ...measure.wrap(pinnedSource, inner).map(row),
     row(),
   ];
 
-  const textPaint = (s: string) => theme.fg("text", s);
   const body = visible(result.text).split("\n").flatMap((paragraph) => {
     const wrapped = measure.wrap(paragraph, Math.max(1, inner));
     return wrapped.length ? wrapped : [""]; // a blank paragraph stays a blank line
-  }).map(text => ({ text, paint: textPaint }));
-  if (sourceTall) body.push({ text: "", paint: textPaint }, ...sourceLines.map(text => ({ text, paint: muted })));
+  });
+  if (sourceTall) body.push("", ...sourceLines);
   const total = body.length;
 
   // The footer says how to scroll and get out; the position joins it only when there is room.
@@ -78,8 +77,8 @@ export function renderExplanationReader(
 
   const lines: string[] = [
     ...head,
-    ...body.slice(at, at + room).map(line => row(line.text, line.paint)),
-    row(hint, s => theme.fg("dim", s)),
+    ...body.slice(at, at + room).map(row),
+    row(hint),
     frame("╰" + "─".repeat(w - 2) + "╯"),
   ];
   return { lines, scroll: at, room, maxScroll };

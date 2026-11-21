@@ -15,6 +15,7 @@ import type {TaskBoard} from './board.ts';
 import {evidenceLine, loadProfile, passed, runCheck, type CheckResult, type Profile} from './checks.ts';
 import {evidenceStatus} from './board-summary.ts';
 import {treeFingerprint} from './tree-fingerprint.ts';
+import {renderTerminalText, renderToolResult, textOf} from './terminal-text.ts';
 
 /** Tools whose successful result means files may have changed. */
 const EDIT_TOOLS: ReadonlySet<string> = new Set(['write', 'edit', 'multiedit']);
@@ -44,6 +45,8 @@ function requireProfile(ctx: ExtensionContext): Profile {
 }
 
 export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record: RecordAction): Verification {
+  pi.registerMessageRenderer('dave-stop-gate', (message, {outputPad}, theme) =>
+    renderTerminalText(`[dave-stop-gate]\n\n${textOf(message.content)}`, theme, 'text', outputPad));
   let nudged = false;
   /** Fingerprint of the files when the current prompt began ('' = unknown or no task then). */
   let runStartTree = '';
@@ -70,6 +73,7 @@ export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record:
 
   pi.registerTool({
     name: 'dave_check', label: 'DAVE project checks',
+    renderResult: renderToolResult,
     description: 'Run the project\'s reviewed verify checks from .pi/checks.json and record each result as task evidence. Use it instead of describing a test result yourself; done is refused while the last run failed or files changed since it.',
     parameters: {type: 'object', properties: {}, additionalProperties: false} as TSchema,
     async execute(_id, _params, signal, _update, ctx) {

@@ -34,8 +34,8 @@ test('the selected option carries the pointer and the tone colours the frame', (
   assert.ok(lines[0].includes('\x1b[33m'), 'ask → warning');
   assert.ok(renderCard({...card, tone: 'danger'}, 0, 80, theme, plainMeasure)[0].includes('\x1b[31m'), 'danger → error');
   const code = lines.find(l => plain(l).startsWith('│ │ rm'));
-  assert.ok(code.includes('\x1b[4m\x1b[1m\x1b[33mrm\x1b[0m'), 'the highlighted "rm" is underlined in the tone colour');
-  assert.ok(!code.includes('\x1b[4m\x1b[1m\x1b[33m -r'), 'and nothing past it');
+  assert.ok(code.includes('\x1b[4m\x1b[1m\x1b[39mrm\x1b[0m'), 'the highlighted "rm" is underlined in the normal text colour');
+  assert.ok(!code.includes('\x1b[4m\x1b[1m\x1b[39m -r'), 'and nothing past it');
 });
 
 test('askCard draws the card in the terminal and falls back to select elsewhere', async () => {
@@ -65,6 +65,27 @@ test('a card without options is read-only: no pointer, no key hints', () => {
   assert.ok(lines[0].includes('\x1b[31m'), 'never → error');
   assert.ok(!lines.map(plain).some(l => /❯|enter choose/.test(l)));
   assert.match(plain(lines.at(-1)), /^╰─+╯$/);
+});
+
+test('approval controls and explanations use the normal text foreground', () => {
+  const styled = {
+    fg: (token, text) => `<${token}>${text}</${token}>`,
+    bold: text => text,
+    underline: text => text,
+  };
+  const approval = renderCard({
+    ...card,
+    blocks: [{label: 'Full command', text: 'ls'}],
+    sections: [{heading: 'Details', rows: [{text: 'Decision', sub: 'Review reason'}]}],
+  }, 1, 80, styled, plainMeasure).join('\n');
+  const runs = Array.from(approval.matchAll(/<text>(.*?)<\/text>/g), match => match[1]);
+  for (const text of ['Full command', 'ls', 'otherCommands in .pi/guard.jsonc', 'Review reason', 'enter choose', 'esc block this call']) {
+    assert.ok(runs.some(run => run.includes(text)), text);
+  }
+
+  const reader = renderExplanationReader({by: 'test model', text: 'Explanation', status: 'ready'}, 80, 12, 0, styled, plainMeasure).lines.join('\n');
+  assert.match(reader, /<text>test model .*AI-written, can be wrong<\/text>/);
+  assert.match(reader, /Esc back<\/text>/);
 });
 
 test('Explain opens a reading view: it scrolls, never answers, and reopens from cache', async () => {
@@ -224,8 +245,8 @@ test('a report card draws headed sections of badged rows, in colour, within the 
     assert.ok(lines.some(l => /maintain local task records/.test(l)) || width < 40, 'the quieter line');
   }
   const coloured = renderCard(report, -1, 80, theme, plainMeasure);
-  assert.ok(coloured.some(l => l.includes('\x1b[1m\x1b[32m✔ ALLOW')), 'allow is bold green');
-  assert.ok(coloured.some(l => l.includes('\x1b[1m\x1b[31m✖ NEVER')), 'never is bold red');
+  assert.ok(coloured.some(l => l.includes('\x1b[32m✔\x1b[0m\x1b[1m\x1b[39m ALLOW')), 'allow pairs a green glyph with bold text');
+  assert.ok(coloured.some(l => l.includes('\x1b[31m✖\x1b[0m\x1b[1m\x1b[39m NEVER')), 'never pairs a red glyph with bold text');
   assert.match(plainPrompt(report), /Your rules \(2\):\n  \[ALLOW\] 3  tool: dave_task\n      maintain local task records/);
 });
 

@@ -11,7 +11,7 @@ test('one active task, evidence gate, and restart recovery', async () => {
   const pi = {
     on: (name, fn) => { if (name === "session_start") start = fn; },
     registerTool() {},
-    registerCommand: (_name, command) => { commands = command; }, registerEntryRenderer() {},
+    registerCommand: (_name, command) => { commands = command; }, registerEntryRenderer() {}, registerMessageRenderer() {},
     appendEntry: (customType, data) => { if (customType === 'dave-board') entries.push({type: 'custom', customType, data}); },
   };
   const messages = [];
@@ -41,7 +41,7 @@ test('a reused Redmine MCP reaches the session as a server ID only — no URL, n
     let start, before;
     const pi = {
       on: (n, fn) => { if (n === 'session_start') start = fn; if (n === 'before_agent_start') before = fn; },
-      registerTool() {}, registerCommand() {}, registerEntryRenderer() {}, appendEntry() {},
+      registerTool() {}, registerCommand() {}, registerEntryRenderer() {}, registerMessageRenderer() {}, appendEntry() {},
       getActiveTools: () => [], setActiveTools() {},
     };
     dave(pi);

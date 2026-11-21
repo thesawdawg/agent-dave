@@ -29,6 +29,7 @@ import {
 import { permissionsReport } from "../lib/android-permissions.ts";
 import { blockedCards } from "../lib/blocked-card.ts";
 import { registerAndroidTools } from "../lib/android-tools.ts";
+import { notifyReadable } from "../lib/terminal-text.ts";
 
 /** Pi's built-in tools that take a `path` (optional for ls, grep and find, which then use the working folder). */
 const PATH_TOOLS: Record<string, Access> = { read: "read", ls: "read", grep: "read", find: "read", write: "write", edit: "write" };
@@ -106,8 +107,8 @@ export default function android(pi: ExtensionAPI): void {
   pi.on("session_start", async (_event, ctx) => {
     const loaded = await loadConfig(places);
     config = loaded.config;
-    ctx.ui.notify(config.mount ? `Android mount: ${config.mount}` : "Android files: Termux home only", "info");
-    if (loaded.problem) ctx.ui.notify(loaded.problem, "warning");
+    notifyReadable(ctx, config.mount ? `Android mount: ${config.mount}` : "Android files: Termux home only", "info");
+    if (loaded.problem) notifyReadable(ctx, loaded.problem, "warning");
   });
 
   // Tell the model, on every turn, exactly where its tools reach (the mount can change between turns).
@@ -155,7 +156,7 @@ export default function android(pi: ExtensionAPI): void {
     const args = sub === "start" ? ["serve", "--no-wait"] : [sub];
     const result = await pi.exec("bash", [SCRIPT, ...args], { cwd: path.dirname(SCRIPT), timeout: 30_000 });
     const out = `${result.stdout}\n${result.stderr}`.trim().split("\n").slice(-4).join("\n");
-    ctx.ui.notify(out || `dave-android.sh ${args.join(" ")} exited ${result.code}`, result.code === 0 ? "info" : "error");
+    notifyReadable(ctx, out || `dave-android.sh ${args.join(" ")} exited ${result.code}`, result.code === 0 ? "info" : "error");
   };
 
   pi.registerCommand("dave:android", {
@@ -170,13 +171,13 @@ export default function android(pi: ExtensionAPI): void {
         if (sub === "permissions") return;
       }
       if (sub === "model") {
-        if (!["start", "stop", "status"].includes(rest)) return ctx.ui.notify("usage: /dave:android model start|stop|status", "error");
+        if (!["start", "stop", "status"].includes(rest)) return notifyReadable(ctx, "usage: /dave:android model start|stop|status", "error");
         return model(rest, ctx);
       }
       if (sub === "mount") {
-        if (!ctx.hasUI) return ctx.ui.notify("mount needs you at the screen to confirm", "error");
+        if (!ctx.hasUI) return notifyReadable(ctx, "mount needs you at the screen to confirm", "error");
         const real = await validateMount(places, rest).catch((e: Error) => {
-          ctx.ui.notify(e.message, "error");
+          notifyReadable(ctx, e.message, "error");
           return null;
         });
         if (!real) return;
@@ -188,10 +189,10 @@ export default function android(pi: ExtensionAPI): void {
       } else if (sub === "delete" && (rest === "on" || rest === "off")) {
         config.allowDelete = rest === "on";
       } else if (sub !== "status") {
-        return ctx.ui.notify(USAGE, "error");
+        return notifyReadable(ctx, USAGE, "error");
       }
       if (sub !== "status") await saveConfig(places, config);
-      ctx.ui.notify(`mount: ${config.mount ?? "none"} · delete: ${config.allowDelete ? "on" : "off"}`, "info");
+      notifyReadable(ctx, `mount: ${config.mount ?? "none"} · delete: ${config.allowDelete ? "on" : "off"}`, "info");
     },
   });
 }

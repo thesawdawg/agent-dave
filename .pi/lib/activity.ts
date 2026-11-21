@@ -60,7 +60,7 @@ export function activityBoard(key: string) {
           const now = Date.now();
           return [...tasks.values()].map(t => {
             const line = text(t, now, width - 2);
-            return `${theme.fg("accent", spinnerFrame(now))} ${theme.fg("muted", line)}`;
+            return `${theme.fg("accent", spinnerFrame(now))} ${theme.fg("text", line)}`;
           });
         },
         invalidate() { /* renders from the task list every frame */ },

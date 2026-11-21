@@ -68,7 +68,8 @@ function session(cwd, branch = []) {
   let command;
   const pi = {
     on: (name, fn) => { handlers[name] = fn; }, registerTool: (t) => { tools[t.name] = t; },
-    registerCommand: (_n, c) => { command = c; }, registerEntryRenderer() {}, appendEntry: (customType, data) => entries.push({type: 'custom', customType, data}),
+    registerCommand: (_n, c) => { command = c; }, registerEntryRenderer() {}, registerMessageRenderer() {},
+    appendEntry: (customType, data) => entries.push({type: 'custom', customType, data}),
   };
   dave(pi);
   const ctx = {cwd, ui: {notify: (t) => said.push(t)}, sessionManager: {getBranch: () => branch}};

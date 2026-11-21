@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { fileURLToPath } from "node:url";
+import { notifyReadable } from "./terminal-text.ts";
 
 // pi refuses to load an extension whose tool names another extension already registered, and non-interactive runs exit.
 // That happens whenever two copies of DAVE are in reach: the one installed for your account (install.sh, a release tag)
@@ -40,7 +41,7 @@ export function yieldToLoadedCopy(pi: ExtensionAPI, name: string, moduleUrl: str
     return false;
   }
   pi.on("session_start", (_event, ctx) => {
-    if (ctx.hasUI) ctx.ui.notify(`DAVE (${name}) is already loaded from ${other}; the copy at ${file} stands aside.`, "info");
+    if (ctx.hasUI) notifyReadable(ctx, `DAVE (${name}) is already loaded from ${other}; the copy at ${file} stands aside.`);
   });
   return true;
 }
