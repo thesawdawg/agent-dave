@@ -19,14 +19,14 @@ Hard checks. Any "no" fails the gate:
 
 | # | Check | Pass when |
 |---|---|---|
-| H1 | A user doc set ships with the app | At least one user-facing doc exists in the package/image, not only design notes |
+| H1 | A user doc set ships with the app | Build the wheel/image (or list the site folder) and see a user-facing doc inside, not only design notes |
 | H2 | Docs are sectioned | Most documents have headings (more than one per ~100 lines); not a single wall of text |
 | H3 | Reference exists for the surface | There is a page for CLI/commands and one for configuration (or a clear equivalent) |
 | H4 | One obvious entry point | A README or index links to the rest, so nothing is orphaned |
 
 Coverage check. Script a list of the real surface (config keys, CLI subcommands, views and
 hotkeys added since the docs were last touched) and count how many appear anywhere in the
-shipped docs. **Fail when fewer than 70% appear**, or when a whole feature has no mention at all.
+shipped docs. Names must appear **as written** (case-sensitive). The denominator leaves out names on the repo's ignore list (`docs/.doc-coverage-ignore`) if one exists. **Fail when fewer than 70% appear**, or when a whole feature has no mention at all. 70% is only the triage line between "patch it yourself" and "call rdr"; rdr itself aims for 100%.
 Newly added features are the usual hole, so check `git log` for them by name.
 
 **If the gate fails: stop.** Do not change the search code yet. Report which checks failed and
@@ -59,13 +59,13 @@ If the gate passes, say so in one line (checks run, coverage %) and go on.
 
 ## 3. Check coverage against the code, mechanically
 
-Do not eyeball it. Write a throwaway script that lists the real surface and greps the shipped docs:
+Do not eyeball it. If rdr left an inventory script or a doc-coverage test, run that; otherwise write a throwaway script that lists the real surface and greps the shipped docs:
 
 - every config key / settings field (from the schema or dataclass fields),
 - every CLI subcommand and flag,
 - every view, screen, hotkey and mode added since the docs were last touched (read `git log`).
 
-Report the gaps as a list. Small gaps (a few undocumented keys) you fill in the shipped docs first, README second; if the gap is wide, you should have stopped at step 0 and recommended `rdr`. Add a
+Report the gaps as a list. Small gaps (a few undocumented keys) you fill in the shipped docs first, README second, under rdr's rule that every fact you write cites its source (a `path:line` or captured output) and unknowns get `<!-- rdr: unverified -->`; if the gap is wide, you should have stopped at step 0 and recommended `rdr`. Add a
 "not to be confused with" line where two features share a name.
 
 ## 4. Prove it
