@@ -28,7 +28,7 @@ const numbered = (items: string[], badge: Pick<CardRow, 'badge' | 'tone'> = {}):
 const HEADLINE: Record<string, string> = {
   switch: 'Task switched', resume: 'Task resumed', reload: 'Project board reloaded', limit: 'Open task limit updated', handoff: 'Next action saved',
   status: 'Task board', start: 'Task started', next: 'Started the next task from the queue', queue: 'Queued', plan: 'Plan updated', question: 'Question noted',
-  decision: 'Decision noted', evidence: 'Evidence recorded', done: 'Task finished', drop: 'Task dropped', check: 'Checks run',
+  decision: 'Decision noted', evidence: 'Evidence recorded', done: 'Task finished', pause: 'Task paused', archive: 'Task archived', drop: 'Task dropped', check: 'Checks run',
 };
 
 /** `/dave` and every action that changes the board: the whole board, grouped, with the action named in the title. */
@@ -39,6 +39,9 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
   const sections: CardSection[] = [{heading: 'Evidence', rows: [{...state, text: evidenceStatus(s)}]}];
   if (s.handoff) sections.unshift({heading: 'Next action', rows: [{text: s.handoff}]});
   if (s.paused?.length) sections.push({heading: 'Paused · /dave resume <id>', rows: s.paused.map(t => ({
+    label: t.id, text: t.task, sub: t.handoff || undefined,
+  }))});
+  if (s.archived?.length) sections.push({heading: 'Archived · /dave resume <id> reopens', rows: s.archived.map(t => ({
     label: t.id, text: t.task, sub: t.handoff || undefined,
   }))});
   if (s.limit) sections.push({heading: 'Work in progress', rows: [{text: capacity(s), tone: s.paused.length + Number(Boolean(s.task)) > s.limit ? 'warn' : 'muted'}]});
@@ -60,7 +63,7 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
     tone: s.checksFailing ? 'never' : s.task && state.badge === 'STALE' ? 'ask' : 'info',
     lead: s.task ? `Active task: ${s.task}${age ? ` (last saved ${age})` : ''}` : s.paused?.length ? 'No active task. /dave resume <id> returns to paused work.' : s.queue.length ? 'No active task. /dave next starts the first one in the queue.' : 'No active task. /dave start <goal> begins one.',
     sections,
-    note: '/dave switch <goal> · /dave resume <id> · /dave limit <n> · /dave start|next|queue|plan|question|decision|evidence <text> · /dave check · /dave done · /dave done force · /dave drop',
+    note: '/dave switch <goal> · /dave pause · /dave archive · /dave resume <id> · /dave limit <n> · /dave start|next|queue|plan|question|decision|evidence <text> · /dave check · /dave done · /dave done force · /dave drop',
   };
 }
 

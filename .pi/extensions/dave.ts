@@ -279,7 +279,9 @@ export default function dave(pi: ExtensionAPI): void {
     {name: 'evidence', help: 'record verification evidence'},
     {name: 'check', help: 'run the verification checks'},
     {name: 'done', help: 'finish the task · done force overrides the gates'},
-    {name: 'drop', help: 'abandon the task'},
+    {name: 'pause', help: 'set the task aside, keep everything · pause [handoff]'},
+    {name: 'archive', help: 'finished for now, keep the record · archive [handoff]'},
+    {name: 'drop', help: 'abandon the task (asks first, deletes it)'},
     {name: 'version', help: 'installed version and what is new'},
     {name: 'upgrade', help: 'upgrade to the newest release'},
     {name: 'world', help: 'open the project workshop on this machine'},
@@ -306,8 +308,8 @@ export default function dave(pi: ExtensionAPI): void {
     };
     if (!done.length) return offer(DAVE_SUBS);
     if (done.length === 1) {
-      if (done[0] === 'resume') return offer(board.state.paused.map(t => ({name: t.id, help: t.task})));
-      if (done[0] === 'done') return offer([{name: 'force', help: 'override the freshness and failing-check gates'}]);
+      if (done[0] === 'resume') return offer([...board.state.paused, ...board.state.archived].map(t => ({name: t.id, help: t.task})));
+      if (done[0] === 'done') return offer([{name: 'force', help: 'override the freshness and failing-check gates (asks first)'}]);
       if (done[0] === 'models') return offer([
         {name: 'check', help: 'read and report only'},
         {name: 'update', help: 'apply the plan (asks first, backs up)'},
@@ -355,8 +357,41 @@ export default function dave(pi: ExtensionAPI): void {
     return null;
   }
 
+  /** What the active task holds, so the user sees what a drop would lose. */
+  const taskSummary = (): string => {
+    const t = board.state;
+    return `"${t.task}"\n${t.plan.length} plan · ${t.decisions.length} decisions · ${t.questions.length} open questions · ${t.evidence.length} evidence\nNext action: ${t.handoff || '(none saved)'}`;
+  };
+  /**
+   * Asks before /dave drop deletes the active task. Returns what to do: drop, or pause/archive (which keep the task whole),
+   * or undefined when cancelled. Without a terminal UI nothing is asked, so the user must type `/dave drop confirm`.
+   */
+  const confirmDrop = async (ctx: ExtensionContext, typedConfirm: boolean): Promise<'drop' | 'pause' | 'archive' | undefined> => {
+    if (!board.state.task) return 'drop'; // nothing to lose; board.apply reports "No active task".
+    if (!ctx.hasUI) {
+      if (typedConfirm) return 'drop';
+      show(ctx, refusalCard('drop', `This would delete ${taskSummary()}\nType /dave drop confirm to delete it, or /dave pause or /dave archive to keep it.`));
+      return undefined;
+    }
+    const pick = await ctx.ui.select(`Drop the active task? Dropping deletes its plan, decisions and evidence.\n\n${taskSummary()}`, [
+      'Cancel', 'Pause it (keep everything, resume later)', 'Archive it (keep everything, off the open list)', 'Drop it (delete)',
+    ]);
+    if (pick?.startsWith('Pause')) return 'pause';
+    if (pick?.startsWith('Archive')) return 'archive';
+    return pick?.startsWith('Drop') ? 'drop' : undefined;
+  };
+  /** Asks before `/dave done force` clears the task with the freshness and failing-check gates skipped. */
+  const confirmDone = async (ctx: ExtensionContext, typedConfirm: boolean): Promise<boolean> => {
+    if (!board.state.task) return true; // board.apply reports "No active task".
+    const body = `This marks the task finished and clears it, skipping the evidence checks${board.state.checksFailing ? ' (the last check FAILED)' : board.state.needsReview ? ' (the evidence is stale)' : ''}.\n\n${taskSummary()}`;
+    if (ctx.hasUI) return ctx.ui.confirm('Finish the task without passing the gates?', body);
+    if (typedConfirm) return true;
+    show(ctx, refusalCard('done force', `${body}\nType /dave done force confirm to proceed.`));
+    return false;
+  };
+
   pi.registerCommand('dave', {
-    description: 'Task board: status | start TEXT | switch GOAL [--next HANDOFF] | resume ID [--next HANDOFF] | handoff TEXT | limit N | reload | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | drop. Versions: version | upgrade. World: world (local project workshop). Model connections: models check|update|allow|revoke. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. CVE tracker: cve [status] | cve account enable|disable ACCOUNT [LOGIN] | cve watch add|remove ACCOUNT OWNER/REPO[, ...] | cve watch list | cve refresh [ACCOUNT] | cve report [ACCOUNT] | cve snooze ACCOUNT ID DAYS [reason] | cve unsnooze ACCOUNT ID | cve app ACCOUNT OWNER/REPO [path=DIR] exposure=… env=… (ACCOUNT is personal or work). Deprecated one-off review: cve-reporter | cve-patcher OWNER/REPO[, ...]',
+    description: 'Task board: status | start TEXT | switch GOAL [--next HANDOFF] | resume ID [--next HANDOFF] | handoff TEXT | limit N | reload | next | queue TEXT | plan TEXT | question TEXT | decision TEXT | evidence TEXT | check | done [force] | pause [HANDOFF] | archive [HANDOFF] | drop (asks first). Versions: version | upgrade. World: world (local project workshop). Model connections: models check|update|allow|revoke. Skills the model is told about: skills | skills hide NAME | skills show NAME. Repo atlas: repos [OWNER] | repos map OWNER/REPO | repos explain OWNER/REPO [DIR] | repos private OWNER on|off | repos lab. CVE tracker: cve [status] | cve account enable|disable ACCOUNT [LOGIN] | cve watch add|remove ACCOUNT OWNER/REPO[, ...] | cve watch list | cve refresh [ACCOUNT] | cve report [ACCOUNT] | cve snooze ACCOUNT ID DAYS [reason] | cve unsnooze ACCOUNT ID | cve app ACCOUNT OWNER/REPO [path=DIR] exposure=… env=… (ACCOUNT is personal or work). Deprecated one-off review: cve-reporter | cve-patcher OWNER/REPO[, ...]',
     getArgumentCompletions: daveCompletions,
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
@@ -412,9 +447,18 @@ export default function dave(pi: ExtensionAPI): void {
         }
         else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
         // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.
-        else if (action === 'done' && words[0] === 'force') { await apply('done', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'done', savedAt})); }
-        // "drop" abandons the active task (keeping the queue); the model's tool cannot send it either.
-        else if (action === 'drop') { await apply('drop', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'drop', savedAt})); }
+        else if (action === 'done' && words[0] === 'force') {
+          if (!await confirmDone(ctx, words[1] === 'confirm')) return;
+          await apply('done', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'done', savedAt}));
+        }
+        // "drop" abandons the active task (keeping the queue) only after the user confirms what is lost; the model's tool cannot send it.
+        // "pause" and "archive" keep the task whole; they are user-only too.
+        else if (action === 'drop' || action === 'pause' || action === 'archive') {
+          const chosen = action === 'drop' ? await confirmDrop(ctx, words[0] === 'confirm') : action;
+          if (!chosen) return;
+          await apply(chosen, chosen === 'pause' || chosen === 'archive' ? words.join(' ') : '', ctx, {force: true});
+          show(ctx, boardCard(board.state, {action: chosen, savedAt}));
+        }
         else { await apply(action || 'status', words.join(' '), ctx); show(ctx, boardCard(board.state, {action: action || 'status', savedAt})); }
       } catch (error) { show(ctx, refusalCard(action, error instanceof Error ? error.message : String(error))); }
     },

@@ -12,7 +12,8 @@ export type Task = {
   checksFailing: boolean;
 };
 
-export type BoardState = Task & {queue: string[]; paused: Task[]; limit: number};
+/** `archived` holds tasks set aside as finished-for-now: kept whole, not counted against the limit, reopened with resume. */
+export type BoardState = Task & {queue: string[]; paused: Task[]; archived: Task[]; limit: number};
 
 function emptyTask(task = '', startTree = ''): Task {
   return {task, id: task ? randomUUID() : '', handoff: '', evidence: [], decisions: [], plan: [], questions: [],
@@ -61,6 +62,7 @@ export type ApplyContext = {
 export const TREE_ACTIONS: readonly string[] = ['start', 'switch', 'next', 'evidence', 'done'];
 
 const MAX_RECORD = 16000;
+/** What the model's dave_task tool may send. pause, archive and drop are the user's slash commands only. */
 export const ACTIONS = ['status', 'switch', 'resume', 'handoff', 'limit', 'reload', 'start', 'next', 'queue', 'plan', 'question', 'decision', 'evidence', 'done'];
 
 /** One-line label for a task in an error message. */
@@ -71,7 +73,7 @@ export class TaskBoard {
 
   /** Return a new empty board without sharing mutable arrays. */
   empty(): BoardState {
-    return {...emptyTask(), queue: [], paused: [], limit: 2};
+    return {...emptyTask(), queue: [], paused: [], archived: [], limit: 2};
   }
 
   restore(records: unknown[]): boolean {
@@ -86,9 +88,12 @@ export class TaskBoard {
       if (!task || (!legacy && (!Array.isArray(s.paused) || !validLimit(s.limit)))) continue;
       const paused = (s.paused ?? []).map(item => readTask(item, false));
       if (!paused.every((item): item is Task => Boolean(item?.id))) continue;
-      const ids = paused.map(item => item.id);
+      // Boards saved before archiving have no `archived` list; a malformed one refuses the whole record.
+      const archived = (s.archived ?? []).map(item => readTask(item, false));
+      if (!archived.every((item): item is Task => Boolean(item?.id))) continue;
+      const ids = [...paused, ...archived].map(item => item.id);
       if (new Set(ids).size !== ids.length || ids.includes(task.id)) continue;
-      this.state = {...task, queue: [...s.queue], paused, limit: s.limit ?? 2};
+      this.state = {...task, queue: [...s.queue], paused, archived, limit: s.limit ?? 2};
       valid = true;
     }
     return valid;
@@ -96,10 +101,10 @@ export class TaskBoard {
 
   /** Exchange focus without copying board-level settings into the paused task. */
   focus(next: Task, handoff?: string): void {
-    const {queue, paused, limit, ...previous} = this.state;
+    const {queue, paused, archived, limit, ...previous} = this.state;
     const others = paused.filter(t => t.id !== next.id);
     if (previous.id && previous.id !== next.id) others.push({...previous, handoff: handoff ?? previous.handoff});
-    this.state = {...next, queue, paused: others, limit};
+    this.state = {...next, queue, paused: others, archived: archived.filter(t => t.id !== next.id), limit};
   }
 
   /** Apply a bounded task transition, throwing before mutation on invalid input. */
@@ -120,10 +125,10 @@ export class TaskBoard {
       }
       case 'resume': {
         if (s.id && s.id === value) break;
-        const matches = value ? s.paused.filter(t => t.id.startsWith(value)) : [];
-        if (matches.length > 1) fail('That ID prefix matches multiple paused tasks. Use a longer prefix.');
+        const matches = value ? [...s.paused, ...s.archived].filter(t => t.id.startsWith(value)) : [];
+        if (matches.length > 1) fail('That ID prefix matches multiple paused or archived tasks. Use a longer prefix.');
         const next = matches[0];
-        if (!next) throw new Error('No paused task with that ID. Use status to see paused tasks.');
+        if (!next) throw new Error('No paused or archived task with that ID. Use status to see them.');
         this.focus({...next, needsReview: true}, context.handoff);
         break;
       }
@@ -131,6 +136,20 @@ export class TaskBoard {
         if (!value) fail('switch needs the goal of the new task.');
         this.focus(emptyTask(value, tree), context.handoff);
         break;
+      case 'pause':
+        // Sets the focused task aside whole, with its next action, so nothing is lost. Resume returns to it.
+        if (!context.force) fail('pause is only available to the user, with /dave pause.');
+        if (!s.task) fail('No active task to pause.');
+        this.focus(emptyTask(), value || undefined);
+        break;
+      case 'archive': {
+        // Finished-for-now: kept whole in the archive, off the open-task count. Resume reopens it.
+        if (!context.force) fail('archive is only available to the user, with /dave archive.');
+        if (!s.task) fail('No active task to archive.');
+        const {queue, paused, archived, limit, ...task} = s;
+        this.state = {...emptyTask(), queue, paused, archived: [...archived, {...task, handoff: value || task.handoff}], limit};
+        break;
+      }
       case 'handoff':
         if (!s.task || !value) fail('handoff needs a focused task and its next action.');
         s.handoff = value;

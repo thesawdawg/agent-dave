@@ -47,3 +47,21 @@ test('drop abandons a task but only when the user asks; the model cannot use it 
   assert.equal(board.state.task, '');
   assert.deepEqual(board.state.queue, ['Review']);
 });
+
+test('pause and archive keep the whole task and resume returns it; the model cannot send them', () => {
+  const board = new TaskBoard();
+  board.apply('start', 'Fix parser');
+  board.apply('decision', 'use a PEG grammar');
+  assert.throws(() => board.apply('pause'), /only available to the user/);
+  assert.throws(() => board.apply('archive'), /only available to the user/);
+  board.apply('pause', 'start at the lexer', {force: true});
+  assert.equal(board.state.task, '');
+  assert.equal(board.state.paused[0].handoff, 'start at the lexer');
+  const id = board.state.paused[0].id;
+  board.apply('resume', id);
+  board.apply('archive', '', {force: true});
+  assert.deepEqual([board.state.paused.length, board.state.archived.length, board.state.archived[0].decisions], [0, 1, ['use a PEG grammar']]);
+  board.apply('resume', id);
+  assert.equal(board.state.task, 'Fix parser');
+  assert.equal(board.state.archived.length, 0);
+});

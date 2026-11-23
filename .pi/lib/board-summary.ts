@@ -40,8 +40,8 @@ export function boardNote(s: BoardState, savedAt?: string, now: number = Date.no
     `Evidence: ${evidenceStatus(s)}`,
     s.queue.length ? `Queue (${s.queue.length}): ${s.queue.map(q => `"${q}"`).join('; ')}.` : 'Queue: empty.',
   ];
-  if (s.task) lines.push('If this task is old or unrelated to what the user asks, ask whether to continue it before working on it. Only the user can drop it (/dave drop).');
-  lines.push(`Raw state: ${JSON.stringify({...s, paused: s.paused.map(({id, task, handoff}) => ({id, task, handoff}))})}`);
+  if (s.task) lines.push('If this task is old or unrelated to what the user asks, ask whether to continue it before working on it. Only the user can pause, archive or drop it (/dave pause, archive, drop).');
+  lines.push(`Raw state: ${JSON.stringify({...s, paused: s.paused.map(({id, task, handoff}) => ({id, task, handoff})), archived: (s.archived ?? []).map(({id, task, handoff}) => ({id, task, handoff}))})}`);
   return lines.join('\n');
 }
 
