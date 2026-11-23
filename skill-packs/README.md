@@ -8,7 +8,7 @@ it every time. These packs live outside `.pi/skills/` so they cost nothing until
 |---|---|---|
 | `aws/` | 14: Bedrock, CDK, compute, containers, database, deployment, IAM, observability, serverless, storage, SDK usage, sign-in | about 12,000 characters (roughly 3,000 tokens) |
 | `worker/` | 1: `worker-task`, for running DAVE as a sub-agent on a small model. See [worker/README.md](worker/README.md) | about 250 characters |
-| `docs-search/` | 2: `docs-search-audit` ("the agent could not find the docs": gate, search and coverage checks) and `repo-docs-rectifier` (rdr: writes the missing, shipped, searchable docs). See [docs-search/README.md](docs-search/README.md) | about 430 characters |
+| `docs-search/` | 2: `docs-search-audit` ("the agent could not find the docs": gate, search and coverage checks) and `repo-docs-rectifier` (rdr: writes the missing, shipped, searchable docs). See [docs-search/README.md](docs-search/README.md) | about 500 characters |
 
 ## Turn a pack on
 

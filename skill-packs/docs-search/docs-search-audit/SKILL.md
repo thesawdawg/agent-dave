@@ -7,7 +7,7 @@ description: Audit doc search so users and an app's agent can find things; first
 
 Use when a person or the app's own assistant cannot find documentation that should exist. Work from
 evidence: reproduce the miss first, fix the cheapest cause first, and prove each fix with the same
-query that failed. Learned from the llamactl `agent-stack` miss. Step 0 decides whether to start here at all.
+query that failed. Step 0 decides whether to start here at all.
 
 ## 0. Gate: are the docs fit to search? (do this first)
 
@@ -19,7 +19,7 @@ Hard checks. Any "no" fails the gate:
 
 | # | Check | Pass when |
 |---|---|---|
-| H1 | A user doc set ships with the app | Build the wheel/image (or list the site folder) and see a user-facing doc inside, not only design notes |
+| H1 | A user doc set ships with the app | Build the wheel/image into a scratch directory outside the repo (or list the site folder) and see a user-facing doc inside, not only design notes |
 | H2 | Docs are sectioned | Most documents have headings (more than one per ~100 lines); not a single wall of text |
 | H3 | Reference exists for the surface | There is a page for CLI/commands and one for configuration (or a clear equivalent) |
 | H4 | One obvious entry point | A README or index links to the rest, so nothing is orphaned |
@@ -65,7 +65,7 @@ Do not eyeball it. If rdr left an inventory script or a doc-coverage test, run t
 - every CLI subcommand and flag,
 - every view, screen, hotkey and mode added since the docs were last touched (read `git log`).
 
-Report the gaps as a list. Small gaps (a few undocumented keys) you fill in the shipped docs first, README second, under rdr's rule that every fact you write cites its source (a `path:line` or captured output) and unknowns get `<!-- rdr: unverified -->`; if the gap is wide, you should have stopped at step 0 and recommended `rdr`. Add a
+Report the gaps as a list. Small gaps (a few undocumented keys): list them, get the person's approval, then fill them in the shipped docs first, README second, under rdr's rule that every fact you write cites its source (a `path:line` or captured output) and unknowns get `<!-- rdr: unverified -->`; if the gap is wide, you should have stopped at step 0 and recommended `rdr`. Add a
 "not to be confused with" line where two features share a name.
 
 ## 4. Prove it
