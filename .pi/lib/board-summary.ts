@@ -38,10 +38,12 @@ export function boardNote(s: BoardState, savedAt?: string, now: number = Date.no
     ...(s.handoff ? [`Next action: ${s.handoff}`] : []),
     `Work in progress: ${capacity(s)}.`,
     `Evidence: ${evidenceStatus(s)}`,
-    s.queue.length ? `Queue (${s.queue.length}): ${s.queue.map(q => `"${q}"`).join('; ')}.` : 'Queue: empty.',
+    ...(s.blocked ? [`The task is BLOCKED, waiting for the user: ${s.blocked}`] : []),
+    ...(s.review ? ['The task passed its checks and waits for the user to sign off (/dave signoff). Do not call it finished.'] : []),
+    s.queue.length ? `Queue (${s.queue.length}): ${s.queue.map(q => `"${q.task}" [${q.priority}]`).join('; ')}.` : 'Queue: empty.',
   ];
-  if (s.task) lines.push('If this task is old or unrelated to what the user asks, ask whether to continue it before working on it. Only the user can pause, archive or drop it (/dave pause, archive, drop).');
-  lines.push(`Raw state: ${JSON.stringify({...s, paused: s.paused.map(({id, task, handoff}) => ({id, task, handoff})), archived: (s.archived ?? []).map(({id, task, handoff}) => ({id, task, handoff}))})}`);
+  if (s.task) lines.push('If this task is old or unrelated to what the user asks, ask whether to continue it before working on it. Only the user can pause, archive, drop or sign off it (/dave pause, archive, drop, signoff).');
+  lines.push(`Raw state: ${JSON.stringify({...s, paused: s.paused.map(({id, task, handoff}) => ({id, task, handoff})), archived: (s.archived ?? []).map(({id, task, handoff}) => ({id, task, handoff})), queue: s.queue.map(({id, task, priority}) => ({id, task, priority}))})}`);
   return lines.join('\n');
 }
 

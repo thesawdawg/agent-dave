@@ -28,7 +28,8 @@ const numbered = (items: string[], badge: Pick<CardRow, 'badge' | 'tone'> = {}):
 const HEADLINE: Record<string, string> = {
   switch: 'Task switched', resume: 'Task resumed', reload: 'Project board reloaded', limit: 'Open task limit updated', handoff: 'Next action saved',
   status: 'Task board', start: 'Task started', next: 'Started the next task from the queue', queue: 'Queued', plan: 'Plan updated', question: 'Question noted',
-  decision: 'Decision noted', evidence: 'Evidence recorded', done: 'Task finished', pause: 'Task paused', archive: 'Task archived', drop: 'Task dropped', check: 'Checks run',
+  decision: 'Decision noted', evidence: 'Evidence recorded', done: 'Task finished', signoff: 'Task signed off', block: 'Task blocked', unblock: 'Task unblocked',
+  priority: 'Priority changed', note: 'Note saved', move: 'Queue reordered', config: 'Board settings', pause: 'Task paused', archive: 'Task archived', drop: 'Task dropped', check: 'Checks run',
 };
 
 /** `/dave` and every action that changes the board: the whole board, grouped, with the action named in the title. */
@@ -38,6 +39,9 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
   const age = ago(options.savedAt, options.now);
   const sections: CardSection[] = [{heading: 'Evidence', rows: [{...state, text: evidenceStatus(s)}]}];
   if (s.handoff) sections.unshift({heading: 'Next action', rows: [{text: s.handoff}]});
+  if (s.blocked) sections.unshift({heading: 'Waiting for you', rows: [{badge: 'BLOCKED', tone: 'bad', text: s.blocked}]});
+  if (s.review) sections.unshift({heading: 'Ready for sign-off', rows: [{badge: 'REVIEW', tone: 'good', text: 'Checks passed. /dave signoff finishes it; new failing evidence takes it back.'}]});
+  if (s.workers?.length) sections.push({heading: `Workers (${s.workers.length})`, rows: s.workers.map(w => ({label: w.id.slice(0, 8), badge: w.kind, text: w.state, sub: w.branch || undefined}))});
   if (s.paused?.length) sections.push({heading: 'Paused · /dave resume <id>', rows: s.paused.map(t => ({
     label: t.id, text: t.task, sub: t.handoff || undefined,
   }))});
@@ -57,11 +61,13 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
     if (s.evidence.length > shown.length) rows.unshift({text: `… ${s.evidence.length - shown.length} earlier`});
     sections.push({heading: `Evidence recorded (${s.evidence.length}) · RAN means DAVE ran the check itself`, rows});
   }
-  if (s.queue.length) sections.push({heading: `Queue (${s.queue.length})`, rows: numbered(s.queue)});
+  if (s.queue.length) sections.push({heading: `Queue (${s.queue.length}) · /dave next starts the most urgent`, rows: s.queue.map((t, i) => ({
+    label: t.id.slice(0, 8), badge: t.priority, tone: t.priority === 'high' ? 'warn' as const : 'muted' as const, text: `${i + 1}. ${t.task}`, sub: t.notes ? t.notes.split('\n')[0].slice(0, 100) : undefined,
+  }))});
   return {
     title: `DAVE · ${HEADLINE[action]?.toLowerCase() ?? action}`,
     tone: s.checksFailing ? 'never' : s.task && state.badge === 'STALE' ? 'ask' : 'info',
-    lead: s.task ? `Active task: ${s.task}${age ? ` (last saved ${age})` : ''}` : s.paused?.length ? 'No active task. /dave resume <id> returns to paused work.' : s.queue.length ? 'No active task. /dave next starts the first one in the queue.' : 'No active task. /dave start <goal> begins one.',
+    lead: s.task ? `Active task [${s.priority}]: ${s.task}${age ? ` (last saved ${age})` : ''}` : s.paused?.length ? 'No active task. /dave resume <id> returns to paused work.' : s.queue.length ? 'No active task. /dave next starts the first one in the queue.' : 'No active task. /dave start <goal> begins one.',
     sections,
     note: '/dave switch <goal> · /dave pause · /dave archive · /dave resume <id> · /dave limit <n> · /dave start|next|queue|plan|question|decision|evidence <text> · /dave check · /dave done · /dave done force · /dave drop',
   };

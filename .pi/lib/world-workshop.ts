@@ -37,7 +37,7 @@ function checkpoint(board: BoardState, savedAt: unknown) {
     decision: workshopText(board.decisions.at(-1), 700),
     questions: board.questions.slice(-5).map(question => workshopText(question, 400)),
     plan: board.plan.slice(-6).map(step => workshopText(step, 400)),
-    queued: workshopText(board.queue[0], 400),
+    queued: workshopText(board.queue[0]?.task, 400),
     evidence,
     evidenceStatus: board.checksFailing ? 'Last check failed' : board.needsReview ? 'Recheck after resume' : evidence.length ? 'Evidence recorded' : 'No evidence recorded',
   };

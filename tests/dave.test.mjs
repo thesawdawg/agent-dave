@@ -28,8 +28,10 @@ test('one active task, evidence gate, and restart recovery', async () => {
   assert.match(messages.at(-1), /Fix parser/);
   await commands.handler('evidence node --test passed', ctx);
   await commands.handler('done', ctx);
+  assert.equal(entries.at(-1).data.status, 'review');
+  await commands.handler('signoff', ctx);
   assert.equal(entries.at(-1).data.task, '');
-  assert.deepEqual(entries.at(-1).data.queue, ['Review docs']);
+  assert.deepEqual(entries.at(-1).data.queue.map(t => t.task), ['Review docs']);
 });
 
 test('a reused Redmine MCP reaches the session as a server ID only — no URL, no credentials', async () => {

@@ -156,6 +156,8 @@ test('dave_check records what it ran, blocks done while failing, and the stop ga
   const passing = await s.tools.dave_check.execute('2', {}, undefined, undefined, s.ctx);
   assert.match(passing.content[0].text, /Board now: Evidence is recorded and fresh/);
   await s.run('done');
+  assert.equal(s.entries.filter(e => e.customType === 'dave-board').at(-1).data.status, 'review');
+  await s.run('signoff');
   assert.equal(s.entries.filter(e => e.customType === 'dave-board').at(-1).data.task, '');
 });
 
@@ -180,10 +182,10 @@ test('the board note tells the model what the state means, how old it is, and no
 test('/dave cards: the board reads as grouped, badged rows; a failing check and a refusal say so in words', async () => {
   const {boardCard, checkCard, refusalCard} = await import('../.pi/lib/board-card.ts');
   const {plainPrompt} = await import('../.pi/lib/question-card.ts');
-  const state = {task: 'Fix parse', queue: ['Tag release'], evidence: ['[ran tree 3a071cd18d84] tests -> exit 0'], decisions: [], plan: ['write a test'], questions: ['Which locale?'],
+  const state = {task: 'Fix parse', priority: 'normal', queue: [{id: 'abcdef123456', task: 'Tag release', priority: 'normal', notes: ''}], evidence: ['[ran tree 3a071cd18d84] tests -> exit 0'], decisions: [], plan: ['write a test'], questions: ['Which locale?'],
     needsReview: false, startTree: '', evidenceTree: '3a071cd18d84', checksFailing: false};
   const board = plainPrompt(boardCard(state, {savedAt: new Date().toISOString()}));
-  assert.match(board, /Active task: Fix parse \(last saved today\)/);
+  assert.match(board, /Active task \[normal\]: Fix parse \(last saved today\)/);
   assert.match(board, /\[FRESH\]/);
   assert.match(board, /\[OPEN\] 1  Which locale\?/);
   assert.match(board, /\[RAN\] 3a071cd18d84  tests -> exit 0/);
@@ -219,7 +221,8 @@ test('interrupt a v1 task, finish the urgent work and resume it after restart', 
   await fresh.handlers.session_start({}, fresh.ctx);
   const resumed = await act(fresh, 'resume', id);
   assert.equal(resumed.id, id);
-  for (const k of ['task', 'queue', 'plan', 'questions', 'evidence', 'decisions', 'checksFailing']) assert.deepEqual(resumed[k], legacy[k]);
+  assert.deepEqual(resumed.queue.map(t => t.task), legacy.queue);
+  for (const k of ['task', 'plan', 'questions', 'evidence', 'decisions', 'checksFailing']) assert.deepEqual(resumed[k], legacy[k]);
   assert.equal(resumed.handoff, 'Add locale fixture');
   assert.equal(resumed.needsReview, true);
   assert.equal(fresh.entries.filter(e => e.customType === 'pi-agent-hub-context').at(-1).data.ticket.id, id);
