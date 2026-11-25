@@ -13,7 +13,7 @@ import { reviewerArgs } from '../lib/reviewer.ts';
 import { ACTIONS, TaskBoard, TREE_ACTIONS, type ApplyContext } from '../lib/board.ts';
 import { appendEvents, BOARD_FILE, BOARD_VERSION, BoardConflict, loadBoardFile, publishPendingBoard, resolveBoardRoot, saveBoardFile } from '../lib/board-store.ts';
 import { loadBoardConfig } from '../lib/board-config.ts';
-import { ensureInbox, processInbox } from '../lib/board-inbox.ts';
+import { ensureInbox, processInbox, readSignoffKey } from '../lib/board-inbox.ts';
 import { treeFingerprint } from '../lib/tree-fingerprint.ts';
 import { registerVerification } from '../lib/dave-verify.ts';
 import { boardMessage, boardNote } from '../lib/board-summary.ts';
@@ -452,6 +452,8 @@ export default function dave(pi: ExtensionAPI): void {
           config: board.config,
           apply: (action, value, options) => apply(action, value, here, options),
           revision: () => revision,
+          signoffKey: () => readSignoffKey(),
+          activeTask: () => (board.state.task ? {id: board.state.id, review: board.state.review} : undefined),
           confirm: here.hasUI ? (title, body) => here.ui.confirm(title, body) : undefined,
         });
         if (handled && here.ui) notifyReadable(here, `manager-dave: ${handled} board request${handled === 1 ? '' : 's'} handled.`, 'info');

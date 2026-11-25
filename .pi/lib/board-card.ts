@@ -41,6 +41,8 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
   if (s.handoff) sections.unshift({heading: 'Next action', rows: [{text: s.handoff}]});
   if (s.blocked) sections.unshift({heading: 'Waiting for you', rows: [{badge: 'BLOCKED', tone: 'bad', text: s.blocked}]});
   if (s.review) sections.unshift({heading: 'Ready for sign-off', rows: [{badge: 'REVIEW', tone: 'good', text: 'Checks passed. /dave signoff finishes it; new failing evidence takes it back.'}]});
+  // Open questions come first and in the warning colour: they are the part of the board that is waiting for the person.
+  if (s.questions.length) sections.unshift({heading: `? Questions for you (${s.questions.length}) · answer them in chat`, tone: 'warn', rows: numbered(s.questions, {badge: 'OPEN', tone: 'warn'})});
   if (s.workers?.length) sections.push({heading: `Workers (${s.workers.length})`, rows: s.workers.map(w => ({label: w.id.slice(0, 8), badge: w.kind, text: w.state, sub: w.branch || undefined}))});
   if (s.paused?.length) sections.push({heading: 'Paused · /dave resume <id>', rows: s.paused.map(t => ({
     label: t.id, text: t.task, sub: t.handoff || undefined,
@@ -50,7 +52,6 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
   }))});
   if (s.limit) sections.push({heading: 'Work in progress', rows: [{text: capacity(s), tone: s.paused.length + Number(Boolean(s.task)) > s.limit ? 'warn' : 'muted'}]});
   if (s.plan.length) sections.push({heading: `Plan (${s.plan.length})`, rows: numbered(s.plan)});
-  if (s.questions.length) sections.push({heading: `Open questions (${s.questions.length})`, rows: numbered(s.questions, {badge: 'OPEN', tone: 'warn'})});
   if (s.decisions.length) sections.push({heading: `Decisions (${s.decisions.length})`, rows: numbered(s.decisions, {badge: 'DECIDED', tone: 'info'})});
   if (s.evidence.length) {
     const shown = s.evidence.slice(-MAX_EVIDENCE);

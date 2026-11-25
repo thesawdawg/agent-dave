@@ -188,6 +188,7 @@ test('/dave cards: the board reads as grouped, badged rows; a failing check and 
   assert.match(board, /Active task \[normal\]: Fix parse \(last saved today\)/);
   assert.match(board, /\[FRESH\]/);
   assert.match(board, /\[OPEN\] 1  Which locale\?/);
+  assert.ok(board.indexOf('? Questions for you (1)') < board.indexOf('Evidence:'), 'open questions come before the rest of the board');
   assert.match(board, /\[RAN\] 3a071cd18d84  tests -> exit 0/);
   assert.match(plainPrompt(boardCard({...state, needsReview: true})), /\[STALE\]/);
   assert.match(plainPrompt(boardCard({...state, checksFailing: true})), /\[FAILING\]/);

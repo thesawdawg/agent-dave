@@ -5,11 +5,17 @@
  * checks it against the allowlist below, applies it through the same path as a typed `/dave` command, writes
  * `<id>.result.json` beside it and deletes the request. File text is data: it is validated and never executed.
  *
- * Never accepted from here, whatever the request says: drop, done, done force, signoff, evidence, block and
- * anything else not listed. Those stay commands the person types.
+ * Never accepted from here, whatever the request says: drop, done, done force, evidence, block and anything else
+ * not listed. Those stay commands the person types.
+ *
+ * One exception, `signoff`, because the web view is where the person reviews a task: it is applied only when the
+ * request carries an HMAC made with the key in manager-dave's `signoff.key` (a `.key` file is a secret to the guard,
+ * so the model cannot read it), over this request's id, the task, the board revision the person looked at and the
+ * time. A stale revision, an old request, a wrong task or a missing key is refused.
  */
 import {existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
-import {randomUUID} from 'node:crypto';
+import {createHmac, randomUUID, timingSafeEqual} from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import type {ApplyContext} from './board.ts';
 import type {BoardConfig} from './board-config.ts';
@@ -29,9 +35,53 @@ export type InboxDeps = {
   apply: (action: string, value: string, options: ApplyContext) => Promise<unknown>;
   /** The saved board file's revision (sha256 of its bytes), for `expectRevision`. */
   revision: () => string;
+  /** The signing key manager-dave made for web sign-off, or undefined when there is none or the file is not private. */
+  signoffKey?: () => string | undefined;
+  /** The task `signoff` would finish: the active task's id, and whether it waits in review. */
+  activeTask?: () => {id: string; review: boolean} | undefined;
   /** Ask the person about a move that changes what the agent is working on. Undefined when nobody is there. */
   confirm?: (title: string, body: string) => Promise<boolean>;
 };
+
+/** How old a signed request may be. */
+const SIGNOFF_MAX_AGE_MS = 10 * 60 * 1000;
+
+/** manager-dave's signing key file: `$MDAVE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/manager-dave`, else `~/.config/manager-dave`. */
+export function signoffKeyFile(env: NodeJS.ProcessEnv = process.env): string {
+  const dir = env.MDAVE_CONFIG_DIR || path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'manager-dave');
+  return path.join(dir, 'signoff.key');
+}
+
+/** Read the key file if it is a private regular file of this user holding at least 32 characters. */
+export function readSignoffKey(file = signoffKeyFile()): string | undefined {
+  try {
+    const st = lstatSync(file);
+    if (!st.isFile() || st.size > 1024 || (st.mode & 0o077)) return undefined;
+    if (typeof process.getuid === 'function' && st.uid !== process.getuid()) return undefined;
+    const key = readFileSync(file, 'utf8').trim();
+    return key.length >= 32 ? key : undefined;
+  } catch { return undefined; }
+}
+
+/** The text manager-dave signs for a sign-off: one line per field, so no field can run into the next. */
+export const signoffMessage = (req: InboxRequest): string => ['signoff', req.id, req.taskId ?? '', req.expectRevision ?? '', req.createdAt ?? ''].join('\n');
+
+/** Why a sign-off request cannot be trusted, or undefined when its signature, age, revision and task all check out. */
+function signoffRefusal(req: InboxRequest, deps: InboxDeps, now: number): string | undefined {
+  if (!deps.config.inbox.signoff) return 'Sign-off from manager-dave is switched off (inbox.signoff).';
+  const key = deps.signoffKey?.();
+  if (!key) return 'Sign-off from manager-dave needs its signing key, and there is none.';
+  if (!req.taskId || !req.expectRevision || !req.createdAt) return 'A sign-off names the task, the board revision reviewed and when.';
+  const age = now - Date.parse(req.createdAt);
+  if (!Number.isFinite(age) || age > SIGNOFF_MAX_AGE_MS || age < -60_000) return 'The sign-off request is too old. Review the task again and send a new one.';
+  const given = str((req.args ?? {}).signature, 128);
+  const want = createHmac('sha256', key).update(signoffMessage(req)).digest('hex');
+  if (given.length !== want.length || !timingSafeEqual(Buffer.from(given), Buffer.from(want))) return 'The sign-off is not signed with manager-dave\'s key.';
+  const active = deps.activeTask?.();
+  if (!active || active.id !== req.taskId) return 'That task is not the one on the board now.';
+  if (!active.review) return 'Nothing is waiting for sign-off.';
+  return undefined;
+}
 
 const str = (v: unknown, max = 2000): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
@@ -56,7 +106,8 @@ function plan(req: InboxRequest): Plan | string {
     case 'pause': return {action: 'pause', value: str(a.handoff), options: {force: true}, summary: 'Pause the current task'};
     case 'resume': return id ? {action: 'resume', value: id, options: {force: true}, summary: `Switch to the paused task ${id}`} : 'resume needs taskId.';
     case 'switch': return str(a.title) ? {action: 'switch', value: str(a.title), options: {force: true}, summary: `Start "${str(a.title)}" now, pausing the current task`} : 'switch needs args.title.';
-    default: return `"${req.op}" is not a request the board can make. Moves like drop, done and signoff are typed by the person.`;
+    case 'signoff': return id ? {action: 'signoff', value: '', options: {force: true}, summary: `Sign off ${id}`} : 'signoff needs taskId.';
+    default: return `"${req.op}" is not a request the board can make. Moves like drop and done are typed by the person.`;
   }
 }
 
@@ -109,6 +160,7 @@ export async function processInbox(root: string, deps: InboxDeps, now = Date.now
       if (req.expectRevision && req.expectRevision !== deps.revision()) return {status: 'rejected', reason: 'The board changed since you looked. Refresh and try again.'};
       const wanted = plan(req);
       if (typeof wanted === 'string') return {status: 'rejected', reason: wanted};
+      if (req.op === 'signoff') { const refusal = signoffRefusal(req, deps, now); if (refusal) return {status: 'rejected', reason: refusal}; }
       if (PROPOSED.has(req.op)) {
         if (!deps.confirm) return {status: 'rejected', reason: 'This changes what the agent is working on, and nobody is at the terminal to agree.'};
         if (!await deps.confirm('manager-dave asks to move a task', `${wanted.summary}.\n\nThis changes what DAVE is working on right now.`)) return {status: 'declined', reason: 'The user said no.'};

@@ -21,8 +21,8 @@ export type BoardConfig = {
   eventsMax: number;
   /** A session started inside a git worktree of the repo uses the main checkout's board. */
   shareAcrossWorktrees: boolean;
-  /** manager-dave's request inbox (`.dave/inbox/`). */
-  inbox: {enabled: boolean; pollSeconds: number; maxPending: number};
+  /** manager-dave's request inbox (`.dave/inbox/`). `signoff` lets a request signed with manager-dave's key finish a task in review. */
+  inbox: {enabled: boolean; pollSeconds: number; maxPending: number; signoff: boolean};
 };
 
 export const DEFAULT_BOARD_CONFIG: BoardConfig = {
@@ -32,7 +32,7 @@ export const DEFAULT_BOARD_CONFIG: BoardConfig = {
   signoff: true,
   eventsMax: 5000,
   shareAcrossWorktrees: true,
-  inbox: {enabled: true, pollSeconds: 5, maxPending: 50},
+  inbox: {enabled: true, pollSeconds: 5, maxPending: 50, signoff: true},
 };
 
 const LEVEL = /^[a-z][a-z0-9-]{0,23}$/;
@@ -67,6 +67,7 @@ export function mergeBoardConfig(base: BoardConfig, raw: unknown): BoardConfig {
       enabled: typeof inbox.enabled === 'boolean' ? inbox.enabled : base.inbox.enabled,
       pollSeconds: clamp(inbox.pollSeconds, 1, 300, base.inbox.pollSeconds),
       maxPending: clamp(inbox.maxPending, 1, 500, base.inbox.maxPending),
+      signoff: typeof inbox.signoff === 'boolean' ? inbox.signoff : base.inbox.signoff,
     },
   };
 }

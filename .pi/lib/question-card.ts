@@ -48,6 +48,8 @@ export interface CardRow {
 /** A headed group of rows, for a card that is a report (a status) rather than a question. */
 export interface CardSection {
   heading: string;
+  /** Draws the heading and its rule in this tone's colour, to set the section apart from the report around it (open questions). */
+  tone?: BadgeTone;
   rows: ReadonlyArray<CardRow>;
 }
 
@@ -117,7 +119,7 @@ function shown(card: QuestionCard): QuestionCard {
     ...card, title: v(card.title), lead: v(card.lead), note: card.note && v(card.note), escHint: card.escHint && v(card.escHint),
     blocks: card.blocks?.map(b => ({ ...b, label: v(b.label), text: v(b.text) })),
     details: card.details?.map(([label, value]) => [v(label), v(value)] as const),
-    sections: card.sections?.map(sec => ({ heading: v(sec.heading), rows: sec.rows.map(r => ({ ...r, badge: r.badge && v(r.badge), label: r.label && v(r.label), text: v(r.text), sub: r.sub && v(r.sub) })) })),
+    sections: card.sections?.map(sec => ({ heading: v(sec.heading), tone: sec.tone, rows: sec.rows.map(r => ({ ...r, badge: r.badge && v(r.badge), label: r.label && v(r.label), text: v(r.text), sub: r.sub && v(r.sub) })) })),
     options: card.options?.map(o => ({ ...o, label: v(o.label) })),
   };
 }
@@ -239,8 +241,10 @@ export function renderCardView(card: QuestionCard, selected: number, width: numb
     lines.push(blank());
     const headLines = measure.wrap(section.heading, inner - 4);
     const head = headLines[0] ?? "";
-    lines.push(row([head, boldText], [" " + "─".repeat(Math.max(0, inner - measure.width(head) - 1)), muted]));
-    for (const more of headLines.slice(1)) lines.push(row([more, boldText]));
+    const headColor = section.tone ? BADGE[section.tone][1] : undefined;
+    const headStyle = headColor ? (t: string) => theme.bold(theme.fg(headColor, t)) : boldText;
+    lines.push(row([head, headStyle], [" " + "─".repeat(Math.max(0, inner - measure.width(head) - 1)), headColor ? headStyle : muted]));
+    for (const more of headLines.slice(1)) lines.push(row([more, headStyle]));
     const badges = section.rows.map(r => (r.badge ? measure.width(`${BADGE[r.tone ?? "muted"][0]} ${r.badge}`) : 0));
     const badgeW = Math.min(MAX_BADGE, Math.floor(inner / 4), Math.max(0, ...badges));
     const lead = badgeW ? badgeW + 1 : 0;

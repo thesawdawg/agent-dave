@@ -7,7 +7,8 @@ import path from 'node:path';
 import {TaskBoard} from '../.pi/lib/board.ts';
 import {DEFAULT_BOARD_CONFIG, loadBoardConfig} from '../.pi/lib/board-config.ts';
 import {appendEvents, loadBoardFile, resolveBoardRoot, saveBoardFile} from '../.pi/lib/board-store.ts';
-import {processInbox} from '../.pi/lib/board-inbox.ts';
+import {createHmac} from 'node:crypto';
+import {processInbox, readSignoffKey, signoffMessage} from '../.pi/lib/board-inbox.ts';
 
 const tmp = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'dave-v3-')));
 const git = (cwd, ...args) => execFileSync('git', args, {cwd, stdio: 'ignore'});
@@ -101,4 +102,48 @@ test('inbox: queue applies; drop, done and signoff are refused; a stale revision
   send('req-pause-03', {op: 'switch', args: {title: 'X'}});
   await processInbox(root, deps(undefined)); // nobody at the terminal
   assert.match(result('req-pause-03').reason, /nobody is at the terminal/);
+});
+
+test('inbox: a task in review is signed off only by a request signed with manager-dave\'s key, for the revision reviewed', async () => {
+  const root = tmp();
+  const inbox = path.join(root, '.dave/inbox');
+  mkdirSync(inbox, {recursive: true});
+  const keyFile = path.join(root, 'signoff.key');
+  const key = 'k'.repeat(64);
+  writeFileSync(keyFile, key + '\n', {mode: 0o600});
+  assert.equal(readSignoffKey(keyFile), key);
+  writeFileSync(path.join(root, 'loose.key'), key, {mode: 0o644});
+  assert.equal(readSignoffKey(path.join(root, 'loose.key')), undefined); // a key others can read is not trusted
+
+  const board = new TaskBoard();
+  board.apply('start', 'Ship it');
+  board.state.review = true; // its checks passed and it waits for the person
+  const id = board.state.id;
+  const deps = {
+    config: DEFAULT_BOARD_CONFIG,
+    apply: async (action, value, options) => { board.apply(action, value, options); },
+    revision: () => 'rev-1',
+    signoffKey: () => readSignoffKey(keyFile),
+    activeTask: () => ({id: board.state.id, review: board.state.review}),
+  };
+  const now = Date.now();
+  const sign = (reqId, over = {}, secret = key) => {
+    const req = {id: reqId, op: 'signoff', taskId: id, expectRevision: 'rev-1', createdAt: new Date(now).toISOString(), ...over};
+    writeFileSync(path.join(inbox, `${reqId}.json`), JSON.stringify({op: 'signoff', taskId: req.taskId, expectRevision: req.expectRevision, createdAt: req.createdAt, args: {signature: createHmac('sha256', secret).update(signoffMessage(req)).digest('hex')}}), {mode: 0o600});
+  };
+  const result = (reqId) => JSON.parse(readFileSync(path.join(inbox, `${reqId}.result.json`), 'utf8'));
+
+  sign('sign-forged1', {}, 'x'.repeat(64));
+  sign('sign-stale-01', {expectRevision: 'rev-0'});
+  sign('sign-oldreq-1', {createdAt: new Date(now - 3600_000).toISOString()});
+  await processInbox(root, deps, now);
+  assert.match(result('sign-forged1').reason, /not signed with/);
+  assert.match(result('sign-stale-01').reason, /changed since/);
+  assert.match(result('sign-oldreq-1').reason, /too old/);
+  assert.equal(board.state.task, 'Ship it'); // nothing finished
+
+  sign('sign-good-001');
+  await processInbox(root, deps, now);
+  assert.equal(result('sign-good-001').status, 'applied');
+  assert.equal(board.state.task, '');
 });

@@ -183,6 +183,7 @@ in the project (a `board` key, or the keys at top level). A bad value is ignored
 | `eventsMax` | `5000` | Lines kept in `.dave/events.jsonl` (100 to 100000) |
 | `shareAcrossWorktrees` | `true` | A linked worktree uses the main checkout's board |
 | `inbox.enabled` / `pollSeconds` / `maxPending` | `true` / `5` / `50` | manager-dave request inbox |
+| `inbox.signoff` | `true` | accept a signed `signoff` from manager-dave's web view (see "Web sign-off") |
 
 A task whose priority is no longer in the list keeps it as written and sorts last.
 
@@ -196,10 +197,27 @@ review blocked unblocked priority worker finished`, each with `at` and `session`
 
 Applied at once: `queue`, `reprioritize`, `note`, `reorder`, `archive` (a queued or paused task by `taskId`).
 Asks the person first (refused with no one at the terminal): `pause`, `resume`, `switch`. Everything else,
-including `drop`, `done`, `signoff` and `block`, is refused. Requests must be small regular files owned
+including `drop`, `done` and `block`, is refused (`signoff` only with a valid signature: see "Web sign-off"). Requests must be small regular files owned
 by the user and not writable by others; `expectRevision` (sha256 of `task.json`) makes a stale request fail.
 
 ### Not built yet
 
 Structured evidence; the model's `dave_task` has no `priority` parameter (the user sets it);
 reaching the inbox over anything but local files.
+
+### Web sign-off (2026-11-24, decided by Sawyer)
+
+`signoff` is now accepted from the inbox, but only when the person has reviewed the task in
+manager-dave's web view and confirmed with its PIN. Because the agent runs as the same user and could
+write an inbox file, the request must be **signed**:
+
+- manager-dave makes `signoff.key` (64 hex characters, mode 0600) in its config folder
+  (`$MDAVE_CONFIG_DIR`, else `$XDG_CONFIG_HOME/manager-dave`, else `~/.config/manager-dave`) the first
+  time a sign-off is sent. A `.key` file is a secret to the guard, so the model cannot read or change it.
+  This is the guard's gate, not an OS sandbox.
+- The request carries `args.signature` = HMAC-SHA256 of `signoff`, the request id, `taskId`,
+  `expectRevision` and `createdAt`, one per line. DAVE refuses it when the key is missing or not private,
+  the signature is wrong, the request is older than 10 minutes, the revision is not the board's current
+  one (so what the person reviewed is what is signed off), the task is not the active one, or it is not
+  in review. `drop`, `done`, `done force`, `block` and evidence still cannot be sent.
+- `inbox.signoff: false` turns it off.
