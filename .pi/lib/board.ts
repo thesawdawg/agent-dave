@@ -7,6 +7,9 @@ import {DEFAULT_BOARD_CONFIG, type BoardConfig} from './board-config.ts';
  */
 export type TaskStatus = 'queued' | 'active' | 'paused' | 'blocked' | 'review' | 'archived';
 
+/** Who made a task outside DAVE (for example `dave-factory`) and its reference there. Tasks people make have none. */
+export type TaskOrigin = {source: string; ref: string};
+
 /** A subagent run (dave_review or dave_implement) that belongs to a task. */
 export type WorkerRef = {id: string; kind: 'review' | 'implement'; state: string; branch: string; worktree: string};
 
@@ -32,6 +35,10 @@ export type Task = {
   /** The session that started or resumed it ('' = unknown). */
   owner: string;
   workers: WorkerRef[];
+  /** A project the task belongs to, so a board reader can group them ('' = none). */
+  project: string;
+  /** Set when a tool queued the task through the inbox; only that tool may finish it the same way. */
+  origin: TaskOrigin | null;
   createdAt: string; updatedAt: string;
 };
 
@@ -57,7 +64,7 @@ function emptyTask(task = '', startTree = '', priority = DEFAULT_BOARD_CONFIG.de
   return {task, id: task ? randomUUID() : '', handoff: '', evidence: [], decisions: [], plan: [], questions: [],
     needsReview: false, startTree, evidenceTree: '', checksFailing: false,
     status: '', priority: task ? priority : '', notes: '', blocked: '', blockedSince: '', review: false, owner: '', workers: [],
-    createdAt: at, updatedAt: at};
+    project: '', origin: null, createdAt: at, updatedAt: at};
 }
 
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string');
@@ -74,6 +81,13 @@ function titleOf(entry: string): {title: string; notes: string} {
   const title = sentence.length > TITLE_MAX ? `${sentence.slice(0, TITLE_MAX - 3)}...` : sentence;
   return {title, notes: clean};
 }
+
+/** A task origin from a file or a request, or null when it is not a usable one. */
+export const readOrigin = (v: unknown): TaskOrigin | null => {
+  const o = v as Partial<TaskOrigin> | null;
+  const source = o && typeof o.source === 'string' ? o.source.trim().slice(0, 40) : '';
+  return source && /^[a-z][a-z0-9-]*$/.test(source) ? {source, ref: typeof o!.ref === 'string' ? o!.ref.trim().slice(0, 160) : ''} : null;
+};
 
 const readWorkers = (v: unknown): WorkerRef[] => (Array.isArray(v) ? v : []).flatMap((w): WorkerRef[] => {
   const x = w as Partial<WorkerRef> | null;
@@ -95,7 +109,8 @@ function readTask(raw: unknown, legacy: boolean, config: BoardConfig): Task | un
     needsReview: Boolean(s.task),
     status: '', priority: s.task ? text(s.priority) || config.defaultPriority : '', notes: text(s.notes),
     blocked: text(s.blocked), blockedSince: text(s.blockedSince), review: s.review === true && Boolean(s.task),
-    owner: text(s.owner), workers: readWorkers(s.workers), createdAt: text(s.createdAt), updatedAt: text(s.updatedAt)};
+    owner: text(s.owner), workers: readWorkers(s.workers), project: text(s.project).slice(0, 64), origin: readOrigin(s.origin),
+    createdAt: text(s.createdAt), updatedAt: text(s.updatedAt)};
 }
 
 /** A queue entry: a v3 task record, or an old free-text string turned into one with a stable id. */
@@ -138,8 +153,12 @@ export type ApplyContext = {
   notes?: string;
   /** The session doing this, recorded on the task it starts or resumes. */
   owner?: string;
-  /** For archive: a queued or paused task to archive instead of the focused one. */
+  /** For archive and finish: a queued, paused or archived task to act on instead of the focused one. */
   target?: string;
+  /** For queue: the project the new task belongs to. */
+  project?: string;
+  /** For queue: the tool that made the task. For finish: the tool asking, which must be the one that made it. */
+  origin?: TaskOrigin;
 };
 
 /** Actions that read or stamp the tree fingerprint, so callers only pay for git when needed. */
@@ -149,7 +168,7 @@ const MAX_RECORD = 16000;
 /** What the model's dave_task tool may send. pause, archive, drop, signoff, priority, note, move and worker are the user's (or DAVE's own) only. */
 export const ACTIONS = ['status', 'switch', 'resume', 'handoff', 'limit', 'reload', 'start', 'next', 'queue', 'plan', 'question', 'decision', 'evidence', 'done', 'block', 'unblock'];
 /** Actions that change the board but are never open to the model. */
-export const USER_ACTIONS = ['pause', 'archive', 'drop', 'signoff', 'priority', 'note', 'move', 'worker'];
+export const USER_ACTIONS = ['pause', 'archive', 'drop', 'signoff', 'priority', 'note', 'move', 'worker', 'finish'];
 
 /** One-line label for a task in an error message. */
 const brief = (text: string): string => (text.length > 60 ? `${text.slice(0, 57)}...` : text);
@@ -331,7 +350,8 @@ export class TaskBoard {
       case 'queue': {
         if (!value) fail('queue needs the follow-up as its value.');
         const {title, notes} = titleOf(value);
-        const item = {...emptyTask(title, '', context.priority ? level(context.priority) : this.config.defaultPriority), notes: context.notes ?? notes, status: 'queued' as const};
+        const item = {...emptyTask(title, '', context.priority ? level(context.priority) : this.config.defaultPriority), notes: context.notes ?? notes, status: 'queued' as const,
+          project: (context.project ?? '').slice(0, 64), origin: context.origin ? readOrigin(context.origin) : null};
         s.queue.push(item);
         this.note('created', item);
         break;
@@ -426,6 +446,18 @@ export class TaskBoard {
         if (!s.task) fail('No active task to drop.');
         this.finish('dropped');
         break;
+      case 'finish': {
+        // A tool finishing a task it queued itself (a signed board request; see board-inbox.ts). Never the model's,
+        // never a task a person made, and never the focused one: that one ends with done and sign-off as usual.
+        userOnly('finish');
+        const hit = this.find(context.target ?? '');
+        if (hit.where === 'focus') fail('That task is the one being worked on. It finishes with done and sign-off.');
+        if (!hit.task.origin || !context.origin || hit.task.origin.source !== context.origin.source) fail('Only the tool that queued a task may finish it this way.');
+        const list = hit.where === 'queue' ? s.queue : hit.where === 'paused' ? s.paused : s.archived;
+        const [ended] = list.splice(hit.index, 1);
+        this.note('finished', ended, {outcome: 'done', checks: 'none', detail: `finished by ${context.origin.source}${value ? `: ${value}` : ''}`});
+        break;
+      }
       case 'worker': {
         // DAVE's own bookkeeping when a reviewer or writer starts or ends: {taskId, id, kind, state, branch?, worktree?}.
         userOnly('worker');

@@ -200,6 +200,27 @@ Asks the person first (refused with no one at the terminal): `pause`, `resume`, 
 including `drop`, `done` and `block`, is refused (`signoff` only with a valid signature: see "Web sign-off"). Requests must be small regular files owned
 by the user and not writable by others; `expectRevision` (sha256 of `task.json`) makes a stale request fail.
 
+### Tasks from tools (dave-factory), 2026-11-25
+
+Built from dave-factory's feedback (its `docs/tool-builder/spec.md`, items 1 to 3) so a tool can keep its own tasks on
+this board without workarounds:
+
+- **Project and origin.** Every task has `project` ('' = none) and `origin` (`{source, ref}` or `null`). An inbox
+  `queue` may set them with `args.project` and `args.origin`. An origin's `source` must equal the request's `from`,
+  so a request can't borrow another tool's name. Tasks people make have no origin. A board reader can group by
+  `project`; manager-dave does not yet.
+- **The new task's id.** The result of an applied `queue` carries `taskId`.
+- **`finish`**, a signed op for tools. A tool may finish a task it queued (same `origin.source`), never one a person
+  made and never the focused one. The task leaves the board with a `finished` event, outcome `done`, and
+  `detail: "finished by <tool>: <evidence>"`.
+  - **Who:** only `from: "dave-factory"` for now.
+  - **Signature:** HMAC-SHA256 with `factory.key` (`$DAVE_FACTORY_HOME`, else `~/.dave-factory`). DAVE requires
+    the key file to be private, and the guard keeps `.key` files from the model. The signed lines are `finish`,
+    request id, `taskId`, `createdAt` and `args.evidence`. Requests older than 10 minutes are refused.
+  - **When the factory sends it:** after you confirm a project's merge, which is the project's sign-off. Until
+    then, an accepted task only gets a note.
+- `finish` is a user-only board action (`USER_ACTIONS`), so the model's `dave_task` can't call it.
+
 ### Not built yet
 
 Structured evidence; the model's `dave_task` has no `priority` parameter (the user sets it);

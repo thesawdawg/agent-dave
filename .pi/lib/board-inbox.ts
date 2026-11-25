@@ -12,12 +12,17 @@
  * request carries an HMAC made with the key in manager-dave's `signoff.key` (a `.key` file is a secret to the guard,
  * so the model cannot read it), over this request's id, the task, the board revision the person looked at and the
  * time. A stale revision, an old request, a wrong task or a missing key is refused.
+ *
+ * Another exception, `finish`, for tools that queue tasks here (dave-factory): a tool may finish a task it queued
+ * itself (its `origin.source` names the tool), never one a person made and never the focused one. The request must
+ * carry an HMAC made with the tool's own key (`factory.key` in the factory home, also a secret to the guard), over the
+ * request id, the task, the time and the evidence line.
  */
 import {existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {createHmac, randomUUID, timingSafeEqual} from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import type {ApplyContext} from './board.ts';
+import {readOrigin, type ApplyContext} from './board.ts';
 import type {BoardConfig} from './board-config.ts';
 
 export const INBOX_DIR = '.dave/inbox';
@@ -26,17 +31,20 @@ const RESULT_KEEP_MS = 24 * 3600 * 1000;
 const NAME = /^[A-Za-z0-9_-]{8,64}\.json$/;
 
 export type InboxRequest = {id: string; createdAt?: string; from?: string; op: string; taskId?: string; args?: Record<string, unknown>; expectRevision?: string};
-export type InboxResult = {id: string; status: 'applied' | 'rejected' | 'declined'; reason: string; revision: string; at: string};
+/** `taskId` is the new task's id, for a `queue` that was applied. */
+export type InboxResult = {id: string; status: 'applied' | 'rejected' | 'declined'; reason: string; revision: string; at: string; taskId?: string};
 
 /** What the processor needs from DAVE. The extension supplies the real ones; tests supply fakes. */
 export type InboxDeps = {
   config: BoardConfig;
-  /** Apply a board action as the user (force). Throws with the board's own message when it refuses. */
+  /** Apply a board action as the user (force). Throws with the board's own message when it refuses. Resolves with the board as JSON, when it can. */
   apply: (action: string, value: string, options: ApplyContext) => Promise<unknown>;
   /** The saved board file's revision (sha256 of its bytes), for `expectRevision`. */
   revision: () => string;
   /** The signing key manager-dave made for web sign-off, or undefined when there is none or the file is not private. */
   signoffKey?: () => string | undefined;
+  /** dave-factory's key for `finish`, or undefined when there is none or the file is not private. */
+  factoryKey?: () => string | undefined;
   /** The task `signoff` would finish: the active task's id, and whether it waits in review. */
   activeTask?: () => {id: string; review: boolean} | undefined;
   /** Ask the person about a move that changes what the agent is working on. Undefined when nobody is there. */
@@ -51,6 +59,17 @@ export function signoffKeyFile(env: NodeJS.ProcessEnv = process.env): string {
   const dir = env.MDAVE_CONFIG_DIR || path.join(env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'manager-dave');
   return path.join(dir, 'signoff.key');
 }
+
+/** dave-factory's key file: `$DAVE_FACTORY_HOME/factory.key`, else `~/.dave-factory/factory.key`. */
+export function factoryKeyFile(env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(env.DAVE_FACTORY_HOME || path.join(os.homedir(), '.dave-factory'), 'factory.key');
+}
+
+/** Read dave-factory's key, with the same rules as {@link readSignoffKey}. */
+export const readFactoryKey = (file = factoryKeyFile()): string | undefined => readSignoffKey(file);
+
+/** The text dave-factory signs to finish a task it queued: one line per field. */
+export const finishMessage = (req: InboxRequest): string => ['finish', req.id, req.taskId ?? '', req.createdAt ?? '', str((req.args ?? {}).evidence, 2000)].join('\n');
 
 /** Read the key file if it is a private regular file of this user holding at least 32 characters. */
 export function readSignoffKey(file = signoffKeyFile()): string | undefined {
@@ -97,8 +116,13 @@ function plan(req: InboxRequest): Plan | string {
   switch (req.op) {
     case 'queue': {
       const title = str(a.title);
-      return title ? {action: 'queue', value: title, options: {force: true, priority: str(a.priority, 24) || undefined, notes: str(a.notes, 8000) || undefined}, summary: `Add "${title}" to the queue`} : 'queue needs args.title.';
+      const origin = readOrigin(a.origin);
+      // A request naming a tool as its origin must come from that tool, so the origin can't be borrowed.
+      if (origin && origin.source !== str(req.from, 40)) return 'A task\'s origin must be the tool that sends the request.';
+      return title ? {action: 'queue', value: title, options: {force: true, priority: str(a.priority, 24) || undefined, notes: str(a.notes, 8000) || undefined,
+        project: str(a.project, 64) || undefined, origin: origin ?? undefined}, summary: `Add "${title}" to the queue`} : 'queue needs args.title.';
     }
+    case 'finish': return id ? {action: 'finish', value: str(a.evidence, 2000), options: {force: true, target: id, origin: {source: str(req.from, 40), ref: ''}}, summary: `Finish ${id} for ${str(req.from, 40)}`} : 'finish needs taskId.';
     case 'reprioritize': return id && str(a.priority, 24) ? {action: 'priority', value: `${id} ${str(a.priority, 24)}`, options: {force: true}, summary: `Set ${id} to ${str(a.priority, 24)}`} : 'reprioritize needs taskId and args.priority.';
     case 'note': return id ? {action: 'note', value: `${id} ${str(a.notes, 8000)}`, options: {force: true}, summary: `Update the notes on ${id}`} : 'note needs taskId.';
     case 'reorder': return id && Number.isInteger(a.position) ? {action: 'move', value: `${id} ${a.position}`, options: {force: true}, summary: `Move ${id} to position ${a.position}`} : 'reorder needs taskId and an integer args.position.';
@@ -109,6 +133,29 @@ function plan(req: InboxRequest): Plan | string {
     case 'signoff': return id ? {action: 'signoff', value: '', options: {force: true}, summary: `Sign off ${id}`} : 'signoff needs taskId.';
     default: return `"${req.op}" is not a request the board can make. Moves like drop and done are typed by the person.`;
   }
+}
+
+/** The id of the last task in the queue, from the board JSON an apply returned (undefined when it gave none). */
+function newestQueued(board: unknown): string | undefined {
+  try {
+    const queue = (JSON.parse(String(board)) as {queue?: {id?: unknown}[]}).queue ?? [];
+    const id = queue.at(-1)?.id;
+    return typeof id === 'string' && id ? id : undefined;
+  } catch { return undefined; }
+}
+
+/** Why a `finish` is refused, or undefined when it is signed by dave-factory's key and fresh. */
+function finishRefusal(req: InboxRequest, deps: InboxDeps, now: number): string | undefined {
+  if (str(req.from, 40) !== 'dave-factory') return 'Only dave-factory can finish its own tasks this way.';
+  const key = deps.factoryKey?.();
+  if (!key) return 'Finishing a factory task needs dave-factory\'s key, and there is none (or it is not private).';
+  if (!req.taskId || !req.createdAt) return 'A finish names the task and when it was sent.';
+  const age = now - Date.parse(req.createdAt);
+  if (!Number.isFinite(age) || age > SIGNOFF_MAX_AGE_MS || age < -60_000) return 'The finish request is too old. Send a new one.';
+  const given = str((req.args ?? {}).signature, 128);
+  const want = createHmac('sha256', key).update(finishMessage(req)).digest('hex');
+  if (given.length !== want.length || !timingSafeEqual(Buffer.from(given), Buffer.from(want))) return 'The finish is not signed with dave-factory\'s key.';
+  return undefined;
 }
 
 /** Read and validate one request file; the second item is a rejection reason when it is not usable. */
@@ -154,18 +201,22 @@ export async function processInbox(root: string, deps: InboxDeps, now = Date.now
   let answered = 0;
   for (const [i, name] of pending.entries()) {
     const {req, id, reason} = readRequest(dir, name);
-    const answer = async (): Promise<Pick<InboxResult, 'status' | 'reason'>> => {
+    const answer = async (): Promise<Pick<InboxResult, 'status' | 'reason' | 'taskId'>> => {
       if (!req) return {status: 'rejected', reason: reason ?? 'Unreadable request.'};
       if (i >= deps.config.inbox.maxPending) return {status: 'rejected', reason: 'Too many requests are waiting. Try again shortly.'};
       if (req.expectRevision && req.expectRevision !== deps.revision()) return {status: 'rejected', reason: 'The board changed since you looked. Refresh and try again.'};
       const wanted = plan(req);
       if (typeof wanted === 'string') return {status: 'rejected', reason: wanted};
       if (req.op === 'signoff') { const refusal = signoffRefusal(req, deps, now); if (refusal) return {status: 'rejected', reason: refusal}; }
+      if (req.op === 'finish') { const refusal = finishRefusal(req, deps, now); if (refusal) return {status: 'rejected', reason: refusal}; }
       if (PROPOSED.has(req.op)) {
         if (!deps.confirm) return {status: 'rejected', reason: 'This changes what the agent is working on, and nobody is at the terminal to agree.'};
         if (!await deps.confirm('manager-dave asks to move a task', `${wanted.summary}.\n\nThis changes what DAVE is working on right now.`)) return {status: 'declined', reason: 'The user said no.'};
       }
-      try { await deps.apply(wanted.action, wanted.value, wanted.options); return {status: 'applied', reason: wanted.summary}; }
+      try {
+        const board = await deps.apply(wanted.action, wanted.value, wanted.options);
+        return {status: 'applied', reason: wanted.summary, ...(req.op === 'queue' ? {taskId: newestQueued(board)} : {})};
+      }
       catch (error) { return {status: 'rejected', reason: error instanceof Error ? error.message : String(error)}; }
     };
     const outcome = await answer();

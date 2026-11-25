@@ -8,7 +8,7 @@ import {TaskBoard} from '../.pi/lib/board.ts';
 import {DEFAULT_BOARD_CONFIG, loadBoardConfig} from '../.pi/lib/board-config.ts';
 import {appendEvents, loadBoardFile, resolveBoardRoot, saveBoardFile} from '../.pi/lib/board-store.ts';
 import {createHmac} from 'node:crypto';
-import {processInbox, readSignoffKey, signoffMessage} from '../.pi/lib/board-inbox.ts';
+import {finishMessage, processInbox, readFactoryKey, readSignoffKey, signoffMessage} from '../.pi/lib/board-inbox.ts';
 
 const tmp = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'dave-v3-')));
 const git = (cwd, ...args) => execFileSync('git', args, {cwd, stdio: 'ignore'});
@@ -146,4 +146,52 @@ test('inbox: a task in review is signed off only by a request signed with manage
   await processInbox(root, deps, now);
   assert.equal(result('sign-good-001').status, 'applied');
   assert.equal(board.state.task, '');
+});
+
+test('inbox: a tool queues tasks with a project and origin, gets their ids back, and finishes only its own, signed', async () => {
+  const root = tmp();
+  const inbox = path.join(root, '.dave/inbox');
+  mkdirSync(inbox, {recursive: true});
+  const keyFile = path.join(root, 'factory.key');
+  const key = 'f'.repeat(64);
+  writeFileSync(keyFile, key + '\n', {mode: 0o600});
+  const board = new TaskBoard();
+  board.apply('queue', 'Mine, typed by a person');
+  const mine = board.state.queue[0].id;
+  const deps = {
+    config: DEFAULT_BOARD_CONFIG,
+    apply: async (action, value, options) => board.apply(action, value, options),
+    revision: () => 'r',
+    factoryKey: () => readFactoryKey(keyFile),
+  };
+  const now = Date.now();
+  const send = (id, body) => writeFileSync(path.join(inbox, `${id}.json`), JSON.stringify(body), {mode: 0o600});
+  const result = (id) => JSON.parse(readFileSync(path.join(inbox, `${id}.result.json`), 'utf8'));
+  const finish = (reqId, taskId, {secret = key, from = 'dave-factory'} = {}) => {
+    const req = {id: reqId, op: 'finish', from, taskId, createdAt: new Date(now).toISOString(), args: {evidence: 'accepted in abc123'}};
+    send(reqId, {...req, args: {...req.args, signature: createHmac('sha256', secret).update(finishMessage(req)).digest('hex')}});
+  };
+
+  send('queue-factory-1', {op: 'queue', from: 'dave-factory', args: {title: '[TB demo T01] Skeleton', priority: 'backlog', project: 'demo', origin: {source: 'dave-factory', ref: 'demo/P1/T01'}}});
+  send('queue-borrowed1', {op: 'queue', from: 'someone-else', args: {title: 'Borrowed origin', origin: {source: 'dave-factory', ref: 'x'}}});
+  await processInbox(root, deps, now);
+  const queued = result('queue-factory-1');
+  const task = board.state.queue.find(t => t.id === queued.taskId);
+  assert.deepEqual([task.project, task.origin], ['demo', {source: 'dave-factory', ref: 'demo/P1/T01'}]);
+  assert.match(result('queue-borrowed1').reason, /origin must be the tool/);
+
+  finish('finish-forged-1', queued.taskId, {secret: 'x'.repeat(64)});
+  finish('finish-notmine1', mine);
+  finish('finish-wrongsrc', queued.taskId, {from: 'manager-dave'});
+  await processInbox(root, deps, now);
+  assert.match(result('finish-forged-1').reason, /not signed with/);
+  assert.match(result('finish-notmine1').reason, /Only the tool that queued/);
+  assert.match(result('finish-wrongsrc').reason, /Only dave-factory/);
+  assert.equal(board.state.queue.length, 2);
+
+  finish('finish-good-001', queued.taskId);
+  await processInbox(root, deps, now);
+  assert.equal(result('finish-good-001').status, 'applied');
+  assert.deepEqual(board.state.queue.map(t => t.id), [mine]);
+  assert.deepEqual(board.events.map(e => [e.type, e.outcome]), [['finished', 'done']]);
 });
