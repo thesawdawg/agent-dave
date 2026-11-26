@@ -4,7 +4,7 @@
 #   ./setup.sh               install pi, Node.js and uv if missing, add DAVE to pi (it then loads in every project folder),
 #                            place a default safety policy and AGENTS.md in ~/.pi/agent (never overwriting yours),
 #                            connect a model endpoint, keep the model list accurate, install the recommended skills
-#                            and offer the GitHub/Redmine integrations. Each change to your files asks first.
+#                            and offer the GitHub/Redmine integrations and DAVE Factory. Each change to your files asks first.
 #   ./setup.sh --dev         the same, plus what you need to work on DAVE itself: commit-message checks and a DAVE profile in VS Code
 #
 # Later:
@@ -12,6 +12,8 @@
 #   ./setup.sh --uninstall   take DAVE out of pi again (your settings and notes stay)
 #   ./setup.sh --reconfigure ask for the model endpoint again (a saved connection is otherwise kept)
 #   ./setup.sh --integrations  configure GitHub, Redmine and worker limits
+#   ./setup.sh --factory     add DAVE Factory to pi (cloned to ~/.pi/agent/dave-factory; DAVE_FACTORY_DIR=<path> uses your copy,
+#                            DAVE_FACTORY_URL=<git url> another source). DAVE_FACTORY=1 or 0 answers the setup question unattended.
 #   ./setup.sh --forget-key  remove the saved model key (run it on shared machines afterward)
 #   ./setup.sh --judge       connect the guard's judge, a separate decision model (advanced); --forget-judge removes it
 #
@@ -103,6 +105,59 @@ ensure_redmine() {
   else warn "Couldn't install the Redmine connector's packages. Check the network, then run ./setup.sh --integrations again."; fi
 }
 
+# ---------- DAVE Factory (optional): a second pi package with multi-repo workflows and the tool-builder ----------
+# Cloned next to DAVE unless DAVE_FACTORY_DIR names a copy you already have (that copy is never updated by setup).
+FACTORY_URL="${DAVE_FACTORY_URL:-https://github.com/thesawdawg/dave-factory}"
+FACTORY_DEFAULT_DIR="$AGENT_DIR/dave-factory"
+FACTORY_DIR="${DAVE_FACTORY_DIR:-$FACTORY_DEFAULT_DIR}"
+
+# The dave-factory folder pi already loads, if any (pi list prints each package's full path on an indented line).
+# Always succeeds (prints nothing when absent), so set -e and pipefail never stop setup here.
+factory_installed() {
+  local list dir
+  list="$(pi list 2>/dev/null)" || true
+  while IFS= read -r dir; do
+    dir="${dir#"${dir%%[![:space:]]*}"}"
+    case "$dir" in /*) [ -f "$dir/bin/dave-factory-build.mjs" ] && { printf '%s' "$dir"; break; } ;; esac
+  done <<< "$list"
+  return 0
+}
+
+# y/N on the terminal; without one (or with DAVE_FACTORY=0/1 set) the answer is that variable, default no.
+ask_factory() {
+  case "${DAVE_FACTORY:-}" in 1) return 0 ;; 0) return 1 ;; esac
+  [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null || return 1
+  local answer
+  printf '  Add DAVE Factory (Dependabot review and merge, tool-builder projects, the 8-bit factory view)? [y/N] '
+  read -r answer </dev/tty || answer=n
+  case "$answer" in [yY]*) return 0 ;; *) return 1 ;; esac
+}
+
+# Get dave-factory (clone, or use DAVE_FACTORY_DIR) and add it to pi. Problems are warnings; returns 1 when it is not in pi.
+install_factory() {
+  local have; have="$(factory_installed)"
+  if [ -n "$have" ]; then ok "DAVE Factory is already in pi ($(tilde "$have"))"; return 0; fi
+  if [ ! -f "$FACTORY_DIR/bin/dave-factory-build.mjs" ]; then
+    if [ -e "$FACTORY_DIR" ]; then warn "$(tilde "$FACTORY_DIR") exists but isn't dave-factory; left it alone. Set DAVE_FACTORY_DIR to your copy."; return 1; fi
+    command -v git >/dev/null 2>&1 || { warn "git isn't installed, so DAVE Factory can't be downloaded. Set DAVE_FACTORY_DIR to a copy you have."; return 1; }
+    spin "Downloading DAVE Factory" git clone --quiet "$FACTORY_URL" "$FACTORY_DIR" ||
+      { warn "Couldn't download DAVE Factory from $FACTORY_URL. Set DAVE_FACTORY_DIR to a copy you have, then run ./setup.sh --factory."; return 1; }
+  fi
+  spin "Adding DAVE Factory to pi" pi install "$FACTORY_DIR" ||
+    { warn "pi couldn't add DAVE Factory. Try:  pi install $FACTORY_DIR"; return 1; }
+  ok "DAVE Factory added to pi (from $(tilde "$FACTORY_DIR")). In pi: /factory"
+  # Its foreman and world run the TypeScript with Node directly, which needs Node 24 or newer.
+  node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)' ||
+    warn "DAVE Factory's foreman and world need Node.js 24 or newer; this is $(node --version)."
+  command -v gh >/dev/null 2>&1 || note "The Dependabot workflows also need gh (GitHub CLI), signed in."
+}
+
+if [ "${1:-}" = "--factory" ]; then
+  node_ok && command -v pi >/dev/null 2>&1 || fail "Run ./setup.sh first; DAVE Factory needs pi."
+  install_factory && printf '  Restart pi, or type /reload in it.\n'
+  exit 0
+fi
+
 if [ "${1:-}" = "--forget-key" ]; then
   node_ok || fail "Node.js isn't installed, so there's no saved key to remove."
   exec node scripts/connect.mjs --forget-key
@@ -137,27 +192,38 @@ if [ "${1:-}" = "--update" ]; then
   else git checkout --quiet "$ref" || fail "Couldn't switch to $ref: this folder has changes of its own, or there is no such version."
     git symbolic-ref -q HEAD >/dev/null && { git pull --ff-only --quiet || fail "Couldn't update branch $ref."; }; fi
   if node_ok; then ensure_redmine; else warn "Node.js isn't available, so the Redmine connector's packages weren't refreshed."; fi
+  # Only the copy setup downloaded is updated; a DAVE_FACTORY_DIR copy is yours to manage.
+  if [ -d "$FACTORY_DEFAULT_DIR/.git" ]; then
+    if git -C "$FACTORY_DEFAULT_DIR" pull --ff-only --quiet; then ok "DAVE Factory is now at $(git -C "$FACTORY_DEFAULT_DIR" describe --tags --always)"
+    else warn "Couldn't update DAVE Factory in $(tilde "$FACTORY_DEFAULT_DIR"): it has changes of its own or has left its branch."; fi
+  fi
   ok "DAVE is now at $(git describe --tags --always). Restart pi, or type /reload in it."
   exit 0
 fi
 if [ "${1:-}" = "--uninstall" ]; then
   command -v pi >/dev/null 2>&1 || fail "pi isn't installed, so there's nothing to remove."
   pi remove "$HERE" >/dev/null 2>&1 && ok "DAVE removed from pi." || warn "pi didn't list DAVE from $HERE."
+  # DAVE Factory runs on DAVE, so it goes too.
+  factory="$(factory_installed)"
+  if [ -n "$factory" ]; then
+    pi remove "$factory" >/dev/null 2>&1 && ok "DAVE Factory removed from pi." || warn "Couldn't remove DAVE Factory: pi remove $factory"
+  fi
   printf '  Left in place (delete by hand if you want them gone):\n    %s/guard.jsonc  %s/AGENTS.md  %s/guard-models.json  %s/guard-audit.jsonl  %s/dave.json\n    this folder: %s\n' "$AGENT_DIR" "$AGENT_DIR" "$AGENT_DIR" "$AGENT_DIR" "$AGENT_DIR" "$HERE"
+  [ -n "$factory" ] && printf '    DAVE Factory: %s and its state in ~/.dave-factory\n' "$factory"
   exit 0
 fi
 DEV=0
 [ "${1:-}" = "--dev" ] && DEV=1
 case "${1:-}" in ""|--dev) ;; *) fail "Unknown option ${1}. See the top of this file for what setup.sh accepts." ;; esac
 
-TOTAL=9; [ "$DEV" = 1 ] && TOTAL=10
+TOTAL=10; [ "$DEV" = 1 ] && TOTAL=11
 printf '\n'
 banner
 printf '  %sDigital Assistant for Various Endeavors%s\n\n' "$DIM" "$RESET"
 printf '  %sHi, I am DAVE.%s Let us get me set up. It takes a few minutes, nothing needs sudo,\n' "$BOLD" "$RESET"
 printf '  and I will ask before I change any of your files.\n'
-if [ "$DEV" = 1 ]; then note "Plan: this machine → Node.js → pi → uv → DAVE in pi → your model → model upkeep → skills → integrations → VS Code"
-else note "Plan: this machine → Node.js → pi → uv → DAVE in pi → your model → model upkeep → skills → integrations"; fi
+if [ "$DEV" = 1 ]; then note "Plan: this machine → Node.js → pi → uv → DAVE in pi → your model → model upkeep → skills → integrations → DAVE Factory → VS Code"
+else note "Plan: this machine → Node.js → pi → uv → DAVE in pi → your model → model upkeep → skills → integrations → DAVE Factory"; fi
 
 # ---------- 1. What setup can't install without sudo ----------
 step "Checking this machine" "Making sure the basics are here. Nothing is installed in this step."
@@ -279,7 +345,12 @@ note "Change any of it later with: $HERE/setup.sh --integrations"
 node scripts/configure-dave.mjs
 ensure_redmine
 
-# ---------- 10. VS Code (--dev: where you edit DAVE and run pi) ----------
+# ---------- 10. DAVE Factory (optional extension) ----------
+step "DAVE Factory" "Optional: a second package of workflows on top of me: Dependabot review and merge, tool-builder projects and an 8-bit view of the work."
+if [ -n "$(factory_installed)" ] || ask_factory; then install_factory || true
+else note "Skipped. Add it later with: $HERE/setup.sh --factory"; fi
+
+# ---------- 11. VS Code (--dev: where you edit DAVE and run pi) ----------
 if [ "$DEV" = 1 ]; then
   step "VS Code" "Where you edit DAVE and run pi (only with --dev)."
   # On a Mac, VS Code's code command lives inside the app. Link it next to uv,

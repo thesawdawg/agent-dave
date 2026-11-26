@@ -245,9 +245,10 @@ The one-liner tells you what it will do and asks to continue (`DAVE_YES=1` skips
 5. asks whether DAVE may keep your model list accurate and tagged (default no);
 6. checks the skill folders pi reads for clashes, then offers the recommended skills, installed as plain folders in the shared `~/.agents/skills` ([details](docs/skills.md));
 7. offers the optional GitHub and Redmine integrations (the Redmine connector's packages are downloaded only if you turn Redmine on);
-8. ends with a report of what is set up, which you can print again with `node scripts/setup-report.mjs`.
+8. offers [DAVE Factory](https://github.com/thesawdawg/dave-factory) (default no), a second pi package with Dependabot review and merge, tool-builder projects and an 8-bit view of the work. It is cloned into `~/.pi/agent/dave-factory`, or `DAVE_FACTORY_DIR=<path>` uses a copy you already have. Add it later with `./setup.sh --factory`. `--update` updates the copy setup downloaded, and `--uninstall` removes it from pi too. Linux and macOS only; its foreman and world need Node.js 24 or newer;
+9. ends with a report of what is set up, which you can print again with `node scripts/setup-report.mjs`.
 
-Then `cd` into any project and run `pi`. A project's own `.pi/guard.jsonc` replaces the default policy entirely (they are never merged); copy `~/.pi/agent/guard.jsonc` into the project to start from it. Update with `~/.pi/agent/dave/setup.sh --update`, remove with `~/.pi/agent/dave/setup.sh --uninstall` (your policy, instructions, notes and model settings stay). GitHub, Redmine and the judge are optional: `~/.pi/agent/dave/setup.sh --integrations` and `--judge`.
+Then `cd` into any project and run `pi`. A project's own `.pi/guard.jsonc` replaces the default policy entirely (they are never merged); copy `~/.pi/agent/guard.jsonc` into the project to start from it. Update with `~/.pi/agent/dave/setup.sh --update`, remove with `~/.pi/agent/dave/setup.sh --uninstall` (your policy, instructions, notes and model settings stay). GitHub, Redmine, the judge and DAVE Factory are optional: `~/.pi/agent/dave/setup.sh --integrations`, `--judge` and `--factory`.
 
 ### Versions and updates
 
