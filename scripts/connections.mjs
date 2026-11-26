@@ -4,7 +4,8 @@
 //   node scripts/connections.mjs check [--probe]    read-only report, every provider (nothing is written)
 //   node scripts/connections.mjs update [--probe] [--dry-run] [--yes]
 //                                                   show the changes, ask, back up, then edit models.json and settings.json
-//   node scripts/connections.mjs setup              setup.sh's step: asks once whether DAVE may edit those files, then updates
+//   node scripts/connections.mjs setup [--ask]      setup.sh's step: applies the saved answer (default: not allowed) and updates;
+//                                                   --ask asks again (setup's E key), DAVE_ALLOW_CONFIG_EDITS=yes|no answers it
 //   node scripts/connections.mjs allow | revoke     give or take back that permission
 //
 // Models get a tag in their display name (the id is never touched, pi sends it to the API as written):
@@ -24,14 +25,15 @@ const command = args[0] ?? "check";
 const flag = name => args.includes(name);
 const dir = agentDir();
 const interactive = process.stdin.isTTY && process.stdout.isTTY;
-import {say, ok, warn, q} from './style.mjs';
+import {answered, fail, note, ok, prompt, say, warn} from './style.mjs';
 
 /** Asks a yes/no question; `def` is the answer for Enter and for no terminal. */
 async function confirm(question, def) {
   if (!interactive) return def;
   const rl = createInterface({input: process.stdin, output: process.stdout});
   try {
-    const answer = (await rl.question(q(`  ${question} [${def ? 'Y/n' : 'y/N'}]: `))).trim().toLowerCase();
+    const answer = (await rl.question(prompt(`  ${question} [${def ? 'Y/n' : 'y/N'}]: `))).trim().toLowerCase();
+    answered(answer ? (answer.startsWith('y') ? 'yes' : 'no') : def ? 'yes' : 'no');
     return answer ? answer.startsWith('y') : def;
   } finally { rl.close(); }
 }
@@ -70,15 +72,18 @@ async function update({setupStep = false, assumeYes = false} = {}) {
 async function setup() {
   const consent = readConsent(dir);
   const env = (process.env.DAVE_ALLOW_CONFIG_EDITS ?? '').toLowerCase();
-  if (!consent.asked) {
-    // Without a terminal and without DAVE_ALLOW_CONFIG_EDITS nobody was asked, so nothing is recorded.
+  // Nobody is asked unless --ask says so: an unset answer means the default, not allowed (nothing is recorded for it).
+  if (!flag('--ask') && !(env && !consent.asked)) {
+    if (!consent.asked) return note('Not set, so it stays off (the default): DAVE leaves your model files alone.');
+    if (!consent.mayModify) return note('Off, as you chose: DAVE leaves your model files alone.');
+  } else {
     if (!env && !interactive) return say('  Model connections: not changed. To let DAVE keep them accurate, run: node scripts/connections.mjs allow');
-    say("  I check that each model still exists, learn what it can do, tag it by purpose");
-    say("  ([agent] [chat] [vision] [reasoning] [decision] [decision-s1]) and fix a default model that is missing or can't chat.");
+    say("  DAVE checks that each model still exists, learns what it can do, tags it by purpose ([agent] [chat] [vision] [reasoning] [decision] [decision-s1]) and fixes a default model that is missing or can't chat.");
     say("  That means editing settings.json and models.json in " + dir.replace(os.homedir(), '~') + " (backed up first).");
-    const allow = env ? ['yes', 'y', '1', 'true'].includes(env) : await confirm('May I edit those two files?', false);
+    const allow = env ? ['yes', 'y', '1', 'true'].includes(env) : await confirm('May DAVE edit those two files?', Boolean(consent.mayModify));
     writeConsent({...consent, asked: true, mayModify: allow}, dir);
-    ok(allow ? 'Allowed. Change your mind any time: node scripts/connections.mjs revoke' : 'Not allowed. DAVE won\'t touch those files. Allow later: node scripts/connections.mjs allow');
+    if (!allow) return note("Not allowed. DAVE won't touch those files. Allow later: node scripts/connections.mjs allow");
+    ok('Allowed. Change your mind any time: node scripts/connections.mjs revoke');
   }
   await update({setupStep: true, assumeYes: ['yes', 'y', '1', 'true'].includes(env)});
 }
@@ -91,4 +96,4 @@ const commands = {
   revoke: async () => { writeConsent({...readConsent(dir), asked: true, mayModify: false}, dir); ok('DAVE will no longer edit settings.json or models.json.'); },
 };
 if (!commands[command]) { process.stderr.write('usage: connections.mjs check | update | setup | allow | revoke  [--probe] [--dry-run] [--yes]\n'); process.exit(1); }
-commands[command]().catch(error => { process.stderr.write(`${error.message}\n`); process.exit(1); });
+commands[command]().catch(error => { fail(error.message); process.exit(1); });

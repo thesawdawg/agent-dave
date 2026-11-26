@@ -37,7 +37,7 @@ const AGENT_DIR = path.resolve(process.env.PI_CODING_AGENT_DIR || path.join(os.h
 const MODELS_FILE = path.join(AGENT_DIR, "models.json");
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-import { say, ok, warn, q } from "./style.mjs";
+import { answered, fail, ok, panelOpen, prompt, say, warn } from "./style.mjs";
 
 // ---------- prompts ----------
 // One shared reader: separate readers on piped input can each swallow lines.
@@ -60,11 +60,12 @@ function reader() {
 }
 function ask(question, { hidden = false } = {}) {
   if (hidden && process.stdin.isTTY) return askHidden(question);
-  process.stdout.write(q(question));
+  process.stdout.write(prompt(question));
   reader();
-  if (lines.length) return Promise.resolve(lines.shift().trim());
-  if (ended) return Promise.resolve("");
-  return new Promise((resolve) => waiting.push((line) => resolve(line.trim())));
+  const settle = (line) => { const answer = line.trim(); answered(answer); return answer; };
+  if (lines.length) return Promise.resolve(settle(lines.shift()));
+  if (ended) return Promise.resolve(settle(""));
+  return new Promise((resolve) => waiting.push((line) => resolve(settle(line))));
 }
 
 // Read a secret from the terminal, showing a dot per character.
@@ -73,7 +74,7 @@ function askHidden(question) {
   const { stdin, stdout } = process;
   return new Promise((resolve) => {
     let value = "";
-    stdout.write(q(question));
+    stdout.write(prompt(question));
     stdin.setRawMode(true);
     stdin.resume();
     stdin.setEncoding("utf8");
@@ -82,6 +83,7 @@ function askHidden(question) {
       stdin.setRawMode(false);
       stdin.pause();
       stdout.write("\n");
+      answered(answer.trim(), { hidden: true });
       resolve(answer.trim());
     };
     const onData = (chunk) => {
@@ -424,14 +426,19 @@ async function connect() {
   let key = (process.env.DAVE_MODEL_API_KEY || "").trim();
   const interactive = !(url && key);
   let found = null;
+  // Asking again (--reconfigure): the saved address is the default, and Enter keeps its saved key.
+  const saved = (await readJson(MODELS_FILE)).providers?.[PROVIDER];
+  const urlDefault = saved?.baseUrl || DEFAULT_URL;
 
   for (let tries = 0; tries < 3 && !found; tries++) {
     if (!url) {
-      const typed = await ask(`  Model endpoint address [${DEFAULT_URL}]: `);
-      url = typed || DEFAULT_URL;
+      const typed = await ask(`  Model endpoint address [${urlDefault}]: `);
+      url = typed || urlDefault;
     }
     if (!key) {
-      key = await ask("  API key (it won't show as you type; Enter for a local endpoint): ", { hidden: true });
+      const keep = saved?.apiKey && url === saved.baseUrl;
+      key = await ask(keep ? "  API key (it won't show as you type; Enter keeps the saved one): " : "  API key (it won't show as you type; Enter for a local endpoint): ", { hidden: true });
+      if (!key && keep) key = saved.apiKey;
       // Ollama and other local endpoints don't check the key, but pi needs one.
       if (!key && LOCAL.test(url)) key = "ollama";
       if (!key) { warn("The key is needed to connect."); continue; }
@@ -459,7 +466,8 @@ async function connect() {
   await saveModels(config);
   markManaged(PROVIDER);
   ok(`Connected to ${found.base}`);
-  ok(`${models.length} model${models.length === 1 ? "" : "s"} saved to ${MODELS_FILE}: ${models.map((m) => m.id).join(", ")}`);
+  // Inside setup's panel the list would push the panel off a laptop screen; CONFIG shows the count and the default.
+  ok(`${models.length} model${models.length === 1 ? "" : "s"} saved to ${MODELS_FILE.replace(os.homedir(), "~")}${panelOpen() ? "" : `: ${models.map((m) => m.id).join(", ")}`}`);
 
   return setUserDefault(models, chat);
   const want = await defaultModel();
@@ -492,6 +500,6 @@ try {
   else await connect();
 } catch (err) {
   rl?.close();
-  say(`  \x1b[31m✗\x1b[0m ${err.message}`);
+  fail(err.message);
   process.exit(1);
 }

@@ -26,8 +26,21 @@ REPO="${DAVE_REPO:-git@github.com:thesawdawg/agent-dave}"
 REF="${DAVE_REF:-}"
 DEST="${DAVE_DIR:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/dave}"
 
-say()  { printf '%s\n' "$*"; }
-die()  { printf '\033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
+# Everything it prints sits in one box, like setup.sh's panels.
+W=68
+OPEN=0
+rule() { i=0; r=''; while [ "$i" -lt "$1" ]; do r="$r─"; i=$((i + 1)); done; printf '%s' "$r"; }
+row()  { printf '  │ %-*.*s │\n' "$W" "$W" "$*"; }
+# wrap INDENT TEXT: TEXT folded to fit, continuation lines indented by INDENT spaces.
+wrap() { n=$1; shift; printf '%s\n' "$*" | fold -s -w $((W - n)) | { IFS= read -r l; row "$l"; while IFS= read -r l; do row "$(printf '%*s' "$n" '')$l"; done; }; }
+say()  { wrap 0 "$*"; }
+open() { printf '\n  ┌─ %s %s┐\n' "$1" "$(rule $((W - ${#1} - 1)))"; OPEN=1; }
+close() { [ "$OPEN" = 1 ] && printf '  └%s┘\n' "$(rule $((W + 2)))"; OPEN=0; }
+die()  { wrap 9 "[ FAIL ] $*" >&2; close >&2; exit 1; }
+# quiet COMMAND…: runs git without letting its own messages out of the box; they are kept in $OUT for the error.
+quiet() { OUT="$("$@" 2>&1)" && return 0; OUT="$(printf '%s' "$OUT" | tail -n 1)"; return 1; }
+
+open "INSTALL DAVE"
 
 command -v git  >/dev/null 2>&1 || die "git isn't installed. It needs an administrator to install (Ubuntu: sudo apt install git; macOS: xcode-select --install). Then run this again."
 command -v curl >/dev/null 2>&1 || die "curl isn't installed (Ubuntu: sudo apt install curl)."
@@ -40,34 +53,39 @@ if [ -z "$REF" ]; then
 fi
 
 say "DAVE will be installed for your user account:"
-say "  - download $REPO ($REF) into $DEST"
-say "  - install pi, Node.js and uv into your home folder if they are missing (no sudo)"
-say "  - add DAVE to pi, and place a default safety policy and AGENTS.md in ~/.pi/agent if you have none"
-say "  - ask which model endpoint to use"
+wrap 4 "  - download $REPO ($REF) into $DEST"
+wrap 4 "  - then run its setup.sh, which boots DAVE module by module: pi, Node.js and uv into your home folder if missing (no sudo), a safety policy, a model endpoint. Each module asks before it changes a file of yours."
 
 # When this script is piped from curl, its standard input is the script itself, so questions go to the terminal.
 if [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null; then TTY=/dev/tty; else TTY=; fi
 if [ "${DAVE_YES:-}" != 1 ]; then
   [ -n "$TTY" ] || die "No terminal to ask on. Run it from a terminal, or set DAVE_YES=1 to go ahead without asking."
-  printf 'Continue? [Y/n] '
+  row "? Continue? [Y/n]"
+  printf '  │ › '
   read -r answer <"$TTY" || answer=n
-  case "$answer" in ''|y|Y|yes|YES|Yes) ;; *) say "Stopped. Nothing was changed."; exit 0 ;; esac
+  case "$answer" in ''|y|Y|yes|YES|Yes) shown=yes ;; *) shown=no ;; esac
+  # The terminal echoed the answer: redraw that line inside the box.
+  [ -t 1 ] && printf '\033[1A\r\033[2K'
+  row "› $shown"
+  [ "$shown" = yes ] || { say "Stopped. Nothing was changed."; close; exit 0; }
 fi
 
 if [ -d "$DEST/.git" ]; then
-  say "Updating the copy in $DEST"
-  git -C "$DEST" fetch --tags --quiet || die "Couldn't reach $REPO."
-  git -C "$DEST" checkout --quiet "$REF" || die "No version called $REF in $DEST."
+  say "[  ..  ] Updating the copy in $DEST"
+  quiet git -C "$DEST" fetch --tags --quiet || die "Couldn't reach $REPO: $OUT"
+  quiet git -C "$DEST" checkout --quiet "$REF" || die "No version called $REF in $DEST: $OUT"
   # On a branch, also move to its newest commit; a tag stays where it is.
-  git -C "$DEST" symbolic-ref -q HEAD >/dev/null && { git -C "$DEST" pull --ff-only --quiet || die "$DEST has changes of its own. Fix that, or set DAVE_DIR to another folder."; }
+  git -C "$DEST" symbolic-ref -q HEAD >/dev/null && { quiet git -C "$DEST" pull --ff-only --quiet || die "$DEST has changes of its own. Fix that, or set DAVE_DIR to another folder."; }
 elif [ -e "$DEST" ]; then
   die "$DEST already exists and isn't a copy of DAVE. Move it, or set DAVE_DIR to another folder."
 else
-  say "Downloading DAVE"
+  say "[  ..  ] Downloading DAVE"
   mkdir -p "$(dirname "$DEST")"
-  git clone --quiet --branch "$REF" "$REPO" "$DEST" || die "Couldn't download $REPO ($REF)."
+  quiet git clone --quiet --branch "$REF" "$REPO" "$DEST" || die "Couldn't download $REPO ($REF): $OUT"
 fi
 
+say "[  OK  ] DAVE is at $REF. Booting it now."
+close
 # The setup's own questions (model address, key) read from the terminal too.
 if [ -n "$TTY" ]; then exec "$DEST/setup.sh" <"$TTY"; fi
 exec "$DEST/setup.sh" </dev/null

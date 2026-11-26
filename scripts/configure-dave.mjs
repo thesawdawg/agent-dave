@@ -6,7 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {note, ok, paint, q} from './style.mjs';
+import {answered, fail, heading, note, ok, prompt, say} from './style.mjs';
 import {isReusableMcpServer, reusableMcpServerNames} from './integration-reuse.mjs';
 
 /** Validate a service URL without allowing embedded credentials. */
@@ -41,8 +41,7 @@ const READ_HELP = [
   'GitHub, part 1: looking things up (optional; the default is No)',
   '  What it is for: lets me read issues, code and Actions runs on GitHub while I work. Read-only, across all your repositories.',
   '  Which repositories I can see is decided by your token, not by anything you type here.',
-  '  Your token is never asked for or saved. Later, create a fine-grained personal access token limited to the repositories you want me',
-  '    to see (read access to contents, issues and Actions) and export it as DAVE_GITHUB_TOKEN before you start pi.',
+  '  Your token is never asked for or saved. Later, create a fine-grained personal access token limited to the repositories you want me to see (read access to contents, issues and Actions) and export it as DAVE_GITHUB_TOKEN before you start pi.',
 ].join('\n');
 
 /** The "owner/repo" of this folder's git remote, to show as a hint (never used as an answer). */
@@ -54,8 +53,7 @@ function remoteHint() {
 }
 const maintainHelp = () => [
   'GitHub, part 2: your own copy of DAVE (optional; most people leave this blank)',
-  "  What it is for: if you keep your own copy of DAVE on GitHub, I can open a DRAFT pull request there with a reviewed update to DAVE's",
-  '  own package list. I never merge or push, and I ask first. It has nothing to do with the projects you work on.',
+  "  What it is for: if you keep your own copy of DAVE on GitHub, I can open a DRAFT pull request there with a reviewed update to DAVE's own package list. I never merge or push, and I ask first. It has nothing to do with the projects you work on.",
   `  What to enter: owner/repository of your copy of DAVE${remoteHint() ? `, for example ${remoteHint()} (this folder's git remote)` : ''}. Blank skips it.`,
   '  It uses the same DAVE_GITHUB_TOKEN, which then also needs write access to contents and pull requests on that repository.',
 ].join('\n');
@@ -75,13 +73,17 @@ export async function configure(env = process.env) {
   const old = await readJson(configFile);
   const mcp = await readJson(mcpFile);
   let reader;
+  // DAVE_KEEP=1 (setup.sh's own run): no questions; saved choices are kept and unset ones take their defaults. Its E key asks.
+  const interactive = Boolean(process.stdin.isTTY) && env.DAVE_KEEP !== '1';
   /** Asks one question. `help` is printed first, once, only to a person at a terminal (not when an env var answers it, nor in scripts). */
   const ask = async (key, label, fallback = '', help = '') => {
     if (env[key] !== undefined) return env[key].trim();
-    if (!process.stdin.isTTY) return String(fallback);
-    if (help) { const [first, ...rest] = help.split('\n'); console.log(`\n  ${paint('1;36', first)}${rest.length ? `\n${rest.join('\n')}` : ''}\n`); }
+    if (!interactive) return String(fallback);
+    if (help) { const [first, ...rest] = help.split('\n'); heading(first); rest.forEach(line => say(line)); }
     reader ??= createInterface({input: process.stdin, output: process.stdout});
-    return (await reader.question(q(`  ${label}${fallback ? ` [${fallback}]` : ''}: `))).trim() || String(fallback);
+    const answer = (await reader.question(prompt(`  ${label}${fallback ? ` [${fallback}]` : ''}: `))).trim();
+    answered(answer);
+    return answer || String(fallback);
   };
   try {
     // Part 1: read-only GitHub across repositories. Off unless you say yes (a re-run keeps what you chose before).
@@ -98,7 +100,7 @@ export async function configure(env = process.env) {
     let mode = env.DAVE_REDMINE_MODE?.trim() || (env.DAVE_REDMINE_EXISTING_MCP !== undefined ? 'existing' : '');
     if (mode && !REDMINE_MODES.includes(mode)) throw new Error('DAVE_REDMINE_MODE must be existing, configure or skip.');
     if (!mode) {
-      if (process.stdin.isTTY) {
+      if (interactive) {
         mode = (await ask('DAVE_REDMINE_MODE', "Redmine: reuse an existing MCP (existing), set up DAVE's connector (configure), or leave off (skip)", priorMode)).toLowerCase();
         if (!REDMINE_MODES.includes(mode)) throw new Error('Answer existing, configure or skip.');
       } else if (env.DAVE_REDMINE_URL !== undefined || env.DAVE_REDMINE_MCP_URL !== undefined) mode = 'configure';
@@ -110,8 +112,8 @@ export async function configure(env = process.env) {
       // picked from names only. Detection never selects a server on its own.
       const candidates = reusableMcpServerNames(servers).filter(n => !DAVE_MCP_BUILT_INS.includes(n));
       let pick = env.DAVE_REDMINE_EXISTING_MCP?.trim() || '';
-      if (!pick && process.stdin.isTTY) {
-        if (candidates.length) console.log(`\n  Existing MCP servers: ${candidates.join(', ')}`);
+      if (!pick && interactive) {
+        if (candidates.length) say(`  Existing MCP servers: ${candidates.join(', ')}`);
         pick = await ask('DAVE_REDMINE_EXISTING_MCP', 'MCP server to reuse for Redmine (name only)', old.redmine?.existingServer || '', REUSE_HELP);
       } else if (!pick) pick = String(old.redmine?.existingServer || '');
       if (!pick) throw new Error('Reusing a Redmine MCP needs its exact server ID: set DAVE_REDMINE_EXISTING_MCP or answer the prompt.');
@@ -149,8 +151,13 @@ export async function configure(env = process.env) {
     const mcpChanged = JSON.stringify(servers) !== JSON.stringify(mcp.mcpServers ?? {});
     if (mcpChanged) await saveJson(mcpFile, {...mcp, mcpServers: servers});
     await saveJson(configFile, config);
-    ok(`Saved your choices to ${configFile.replace(homedir(), '~')}${mcpChanged ? ` and ${mcpFile.replace(homedir(), '~')}` : ''}`);
     const tokens = [githubUrl ? 'DAVE_GITHUB_TOKEN' : '', redmineMcp ? 'DAVE_REDMINE_MCP_TOKEN' : '', redmineUrl && !redmineMcp ? 'DAVE_REDMINE_API_KEY' : ''].filter(Boolean);
+    if (!interactive && env.DAVE_KEEP === '1') {
+      // setup.sh's own run: one line, since CONFIG shows the values.
+      ok(`${old.version ? 'Kept your saved choices' : 'Saved the defaults'} (${configFile.replace(homedir(), '~')})${tokens.length ? `. Export ${tokens.join(' / ')} before you start pi.` : ''}`);
+      return;
+    }
+    ok(`Saved your choices to ${configFile.replace(homedir(), '~')}${mcpChanged ? ` and ${mcpFile.replace(homedir(), '~')}` : ''}`);
     note(tokens.length ? `No tokens were saved. For a service you turned on, export ${tokens.join(' / ')} before you start pi.` : 'No tokens were saved.');
     if (mode === 'existing')
       note(isReusableMcpServer(servers, existingServer) ? `Redmine: existing MCP selected (check /mcp in Pi)` : 'Redmine: selected MCP entry missing or disabled');
@@ -160,5 +167,5 @@ export async function configure(env = process.env) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  configure().catch(error => { console.error(`DAVE setup: ${error.message}`); process.exitCode = 1; });
+  configure().catch(error => { fail(`DAVE setup: ${error.message}`); process.exitCode = 1; });
 }

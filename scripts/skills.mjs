@@ -7,11 +7,11 @@
 //   node scripts/skills.mjs check                  what is installed where, and what would clash (reads only)
 //   node scripts/skills.mjs install [GROUP ...]    install the missing ones (default group: recommended) and tidy clashes
 //   node scripts/skills.mjs update                 replace the installed ones with the newest copies
-//   node scripts/skills.mjs setup                  setup.sh's step: asks once
+//   node scripts/skills.mjs setup                  setup.sh's step: asks once, and remembers a no (in dave.json, "setup")
 // Env: DAVE_INSTALL_SKILLS=yes|no and DAVE_CONSOLIDATE_SKILLS=yes|no answer without a terminal. DAVE_SKILLS_SOURCE overrides the git URL.
 import {spawnSync} from "node:child_process";
 import {createHash} from "node:crypto";
-import {cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync} from "node:fs";
+import {cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import {homedir, tmpdir} from "node:os";
 import path from "node:path";
 import {createInterface} from "node:readline/promises";
@@ -25,7 +25,7 @@ const PI_DIR = path.join(agent, "skills");
 const SHARED_DIR = path.join(homedir(), ".agents/skills");
 const source = process.env.DAVE_SKILLS_SOURCE || `https://github.com/${manifest.source}`;
 const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-import {say, q} from "./style.mjs";
+import {answered, note, ok, prompt, say, warn} from "./style.mjs";
 const YES = ["yes", "y", "1", "true"];
 const tilde = (p) => p.replace(homedir(), "~");
 
@@ -79,11 +79,11 @@ function report(plan) {
 
 async function confirm(question) {
   const rl = createInterface({input: process.stdin, output: process.stdout});
-  try { return !/^n/i.test((await rl.question(q(`  ${question} [Y/n]: `))).trim()); } finally { rl.close(); }
+  try { const yes = !/^n/i.test((await rl.question(prompt(`  ${question} [Y/n]: `))).trim()); answered(yes ? "yes" : "no"); return yes; } finally { rl.close(); }
 }
 async function confirmNo(question) {
   const rl = createInterface({input: process.stdin, output: process.stdout});
-  try { return /^y/i.test((await rl.question(q(`  ${question} [y/N]: `))).trim()); } finally { rl.close(); }
+  try { const yes = /^y/i.test((await rl.question(prompt(`  ${question} [y/N]: `))).trim()); answered(yes ? "yes" : "no"); return yes; } finally { rl.close(); }
 }
 /** An answer from the env var when there is one, else from the terminal, else the default. */
 async function decide(envName, question, {defaultYes}) {
@@ -96,8 +96,9 @@ async function decide(envName, question, {defaultYes}) {
 /** A fresh shallow copy of the source repo; the caller removes it. */
 function fetchSource() {
   const dir = mkdtempSync(path.join(tmpdir(), "dave-skills-"));
-  const result = spawnSync("git", ["clone", "--depth", "1", "--quiet", source, dir], {stdio: "inherit"});
-  if (result.status !== 0) { rmSync(dir, {recursive: true, force: true}); return ""; }
+  // git's own output stays out of setup's panels; its last lines are shown only when the clone fails.
+  const result = spawnSync("git", ["clone", "--depth", "1", "--quiet", source, dir], {encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: {...process.env, GIT_TERMINAL_PROMPT: "0"}});
+  if (result.status !== 0) { `${result.stdout ?? ""}${result.stderr ?? ""}`.trim().split("\n").slice(-4).filter(Boolean).forEach(l => note(l)); rmSync(dir, {recursive: true, force: true}); return ""; }
   return dir;
 }
 
@@ -110,21 +111,34 @@ function place(from, to) {
   renameSync(temp, to);
 }
 
+/** Remembers the answer to setup's install question, so a re-run doesn't ask again after a no. A dave.json that doesn't parse is left alone. */
+function remember(choice) {
+  const file = path.join(agent, "dave.json");
+  let config = {};
+  if (existsSync(file)) { try { config = JSON.parse(readFileSync(file, "utf8")); } catch { return; } }
+  config.setup = {...config.setup, skills: choice};
+  mkdirSync(agent, {recursive: true});
+  writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`, {mode: 0o600});
+}
+const declined = () => { try { return JSON.parse(readFileSync(path.join(agent, "dave.json"), "utf8")).setup?.skills === "declined"; } catch { return false; } };
+
 async function run(groups, {assumeYes = false} = {}) {
   for (const g of groups) if (!manifest.groups[g]) { say(`Unknown group "${g}". Groups: ${Object.keys(manifest.groups).join(", ")}`); process.exit(1); }
   const plan = inspect(groups);
   say("  Checking the skill folders pi reads (~/.agents/skills and ~/.pi/agent/skills):");
   report(plan);
 
-  if (plan.install.length && (assumeYes || await decide("DAVE_INSTALL_SKILLS", `Install ${plan.install.length} skills into ~/.agents/skills?`, {defaultYes: true}))) {
+  const yes = plan.install.length && (assumeYes || await decide("DAVE_INSTALL_SKILLS", `Install ${plan.install.length} skills into ~/.agents/skills?`, {defaultYes: true}));
+  if (plan.install.length && interactive && !process.env.DAVE_INSTALL_SKILLS) remember(yes ? "installed" : "declined");
+  if (yes) {
     const dir = fetchSource();
     if (!dir) { say(`  Couldn't download ${source}. Check the network, then: node scripts/skills.mjs install ${groups.join(" ")}`); process.exitCode = 1; }
     else {
       mkdirSync(SHARED_DIR, {recursive: true});
       for (const name of plan.install) {
-        if (!existsSync(path.join(dir, name, "SKILL.md"))) { say(`  ! ${name} is not in ${source}; skipped.`); continue; }
+        if (!existsSync(path.join(dir, name, "SKILL.md"))) { warn(`${name} is not in ${source}; skipped.`); continue; }
         place(path.join(dir, name), path.join(SHARED_DIR, name));
-        say(`  ✓ installed ${name}`);
+        ok(`installed ${name}`);
       }
       rmSync(dir, {recursive: true, force: true});
     }
@@ -132,8 +146,8 @@ async function run(groups, {assumeYes = false} = {}) {
 
   const tidy = plan.same.length + plan.bundledDuplicates.length;
   if (tidy && await decide("DAVE_CONSOLIDATE_SKILLS", "Remove the extra copies listed above? (A copy of DAVE's own skill in ~/.agents/skills would also disappear for other agents.)", {defaultYes: false})) {
-    for (const s of plan.same) { rmSync(path.join(PI_DIR, s.name), {recursive: true, force: true}); say(`  ✓ removed the extra ${tilde(path.join(PI_DIR, s.name))}`); }
-    for (const d of plan.bundledDuplicates) { rmSync(d.path, {recursive: true, force: true}); say(`  ✓ removed ${tilde(d.path)} (DAVE bundles ${d.name})`); }
+    for (const s of plan.same) { rmSync(path.join(PI_DIR, s.name), {recursive: true, force: true}); ok(`removed the extra ${tilde(path.join(PI_DIR, s.name))}`); }
+    for (const d of plan.bundledDuplicates) { rmSync(d.path, {recursive: true, force: true}); ok(`removed ${tilde(d.path)} (DAVE bundles ${d.name})`); }
   } else if (tidy) say("  Left as they are. Later: node scripts/skills.mjs install");
 }
 
@@ -144,7 +158,7 @@ async function update() {
   if (!(await decide("DAVE_INSTALL_SKILLS", "Update them?", {defaultYes: false}))) return say("  Not updated.");
   const dir = fetchSource();
   if (!dir) { process.exitCode = 1; return; }
-  for (const [n, p] of homes) if (existsSync(path.join(dir, n, "SKILL.md"))) { place(path.join(dir, n), p); say(`  ✓ updated ${n}`); }
+  for (const [n, p] of homes) if (existsSync(path.join(dir, n, "SKILL.md"))) { place(path.join(dir, n), p); ok(`updated ${n}`); }
   rmSync(dir, {recursive: true, force: true});
 }
 
@@ -163,5 +177,6 @@ else if (command === "setup") {
   const plan = inspect(["recommended"]);
   if (!plan.install.length && !plan.same.length && !plan.bundledDuplicates.length) say("  Skills: the recommended set is installed; nothing to tidy.");
   else if (!env && !interactive) { say("  Skills: not changed (no terminal to ask). The precheck found:"); report(plan); say("  Later: node scripts/skills.mjs install"); }
+  else if (!env && declined() && !plan.same.length && !plan.bundledDuplicates.length) say(`  Skills: you chose not to install the ${plan.install.length} missing ones. Later: node scripts/skills.mjs install`);
   else await run(["recommended"]);
 } else { process.stderr.write("usage: skills.mjs check | install [GROUP ...] [--yes] | update | setup\n"); process.exit(1); }

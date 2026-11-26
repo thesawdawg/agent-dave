@@ -1,73 +1,68 @@
 #!/usr/bin/env node
-// The last thing setup.sh prints: DAVE's banner and a report of what is set up on this machine. It only reads; run it any time.
+// The last thing setup.sh prints: DAVE's status screen. One row per module: its state, what it lets DAVE do, and how it is
+// set up on this machine (or how to load it). It only reads; run it any time.
 //   node scripts/setup-report.mjs
-import {spawnSync} from "node:child_process";
-import {existsSync, readFileSync} from "node:fs";
+//   node scripts/setup-report.mjs --setup [--profile FILE] [--log FILE]   as setup.sh ends: no banner, plus its hints
+//   --long   two rows per module: what it does, then how it is set up (the default is one row, to fit a laptop screen)
+import {readFileSync} from "node:fs";
 import {homedir} from "node:os";
 import path from "node:path";
-import {fileURLToPath} from "node:url";
-import {banner} from "./style.mjs";
-import {isReusableMcpServer} from "./integration-reuse.mjs";
+import {Box, paint} from "./style.mjs";
+import {ROOT, TAG, readAbilities} from "./abilities.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const agent = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), ".pi/agent");
-const color = Boolean(process.stdout.isTTY || process.env.FORCE_COLOR) && !process.env.NO_COLOR;
-const paint = (code, text) => (color ? `\x1b[${code}m${text}\x1b[0m` : text);
-const json = (file) => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return {}; } };
-const text = (file) => { try { return readFileSync(file, "utf8"); } catch { return ""; } };
-const out = (cmd, args) => { const r = spawnSync(cmd, args, {encoding: "utf8", cwd: root}); return r.status === 0 ? r.stdout.trim() : ""; };
+/** The value after a flag, or "". */
+const arg = (flag) => { const i = process.argv.indexOf(flag); return i > 0 ? process.argv[i + 1] ?? "" : ""; };
+const fromSetup = process.argv.includes("--setup");
+const tilde = (p) => p.replace(homedir(), "~");
 
-const settings = json(path.join(agent, "settings.json")), models = json(path.join(agent, "models.json")), dave = json(path.join(agent, "dave.json"));
-const mcp = json(path.join(agent, "mcp.json"));
-const consent = json(path.join(agent, "dave-connections.json")), manifest = json(path.join(root, "skills.json"));
-const version = out("git", ["describe", "--tags", "--always"]) || json(path.join(root, "package.json")).version || "";
-const piVersion = out("pi", ["--version"]).split("\n")[0];
-const inPi = out("pi", ["list"]).includes(root);
-const providers = Object.values(models.providers ?? {});
-const modelCount = providers.reduce((n, p) => n + (p.models?.length ?? 0), 0);
-const recommended = manifest.groups?.recommended?.skills ?? [];
-const haveSkills = recommended.filter(n => [path.join(homedir(), ".agents/skills"), path.join(agent, "skills")].some(d => existsSync(path.join(d, n, "SKILL.md"))));
-const hidden = dave.skills?.hide ?? [];
-const connectorReady = existsSync(path.join(root, "mcp/redmine/node_modules/@modelcontextprotocol/sdk"));
-const sameAgents = text(path.join(root, "AGENTS.md")) === text(path.join(agent, "AGENTS.md"));
-// Reports configuration only — nothing is connected, started or probed.
-const redmineRow = (() => {
-  const r = dave.redmine ?? {};
-  if (r.existingServer) {
-    return isReusableMcpServer(mcp.mcpServers, r.existingServer)
-      ? ["ok", "Redmine", `${r.existingServer} — existing MCP selected (check /mcp in Pi; live access not verified)`]
-      : ["warn", "Redmine", "selected MCP entry missing, disabled, or invalid — rerun ./setup.sh --integrations (not verified live)"];
-  }
-  if (r.url) return [r.mcpUrl || connectorReady ? "ok" : "warn", "Redmine", `${r.project || "project?"}${r.mcpUrl || connectorReady ? "" : ", connector not installed: ./setup.sh --integrations"}`];
-  return ["off", "Redmine", "off (connector not downloaded)"];
-})();
+const abilities = readAbilities({live: true});
+const modules = abilities.filter(a => !a.core);
+const on = modules.filter(a => a.state === "ok").length;
+const problems = abilities.filter(a => a.state === "warn").length;
 
-// [state, label, detail]: ok = set up, off = left out on purpose, warn = needs a look
-const rows = [
-  [piVersion ? "ok" : "warn", "pi", piVersion || "not found: open a new terminal, or run: source ~/.bashrc"],
-  [inPi ? "ok" : "warn", "DAVE", `${version}${inPi ? ", loads in every project folder" : ", NOT in pi yet: pi install " + root}`],
-  [existsSync(path.join(agent, "guard.jsonc")) ? "ok" : "warn", "Safety guard", existsSync(path.join(agent, "guard.jsonc")) ? "default policy in place (a project's own policy replaces it)" : "no policy found"],
-  [existsSync(path.join(agent, "AGENTS.md")) ? "ok" : "warn", "Instructions", sameAgents ? "DAVE's AGENTS.md" : existsSync(path.join(agent, "AGENTS.dave.md")) ? "yours kept; DAVE's saved as AGENTS.dave.md" : "yours"],
-  [settings.defaultModel ? "ok" : "warn", "Model", settings.defaultModel ? `${settings.defaultProvider}/${settings.defaultModel} (${modelCount} model${modelCount === 1 ? "" : "s"} known)` : "no default yet: run /model in pi"],
-  [consent.mayModify ? "ok" : "off", "Model upkeep", consent.mayModify ? "DAVE may tag and check your models (backed up first)" : "off (node scripts/connections.mjs allow)"],
-  [haveSkills.length === recommended.length ? "ok" : "off", "Skills", `${haveSkills.length} of ${recommended.length} recommended installed${hidden.length ? `; ${hidden.length} hidden from the model` : ""}`],
-  [dave.github?.mcpUrl || dave.github?.repository ? "ok" : "off", "GitHub", dave.github?.mcpUrl || dave.github?.repository ? [dave.github?.mcpUrl ? "read-only lookups" : "", dave.github?.repository ? `update PRs to ${dave.github.repository}` : ""].filter(Boolean).join("; ") : "off (./setup.sh --integrations)"],
-  redmineRow,
-  [dave.workers?.max > 0 ? "ok" : "off", "Helpers", dave.workers?.max > 0 ? `up to ${dave.workers.max} reviewers or writers, ${dave.workers.minutes} min each` : "off"],
-];
+const box = new Box({style: "double", width: Math.min(72, (process.stdout.columns || 80) - 6)});
+const lines = [];
 
-const mark = {ok: paint("32", "✓"), off: paint("2", "·"), warn: paint("33", "!")};
-const maxDetail = Math.max(...rows.map(([, , d]) => d.length));
-const bar = "─".repeat(18 + maxDetail);
-process.stdout.write("\n");
-banner(readFileSync(path.join(root, "scripts/banner.txt"), "utf8").split("\n").filter(Boolean)).forEach(line => process.stdout.write(`${line}\n`));
-process.stdout.write(`  ${paint("2", "Digital Assistant for Various Endeavors")}\n\n`);
-process.stdout.write(`  ╭${bar}╮\n`);
-for (const [state, label, detail] of rows) {
-  process.stdout.write(`  │ ${mark[state]} ${paint("1", label.padEnd(14))}${state === "off" ? paint("2", detail) : detail}${" ".repeat(maxDetail - detail.length)} │\n`);
+if (!fromSetup) {
+  const tint = ["1;36", "1;36", "1;96", "1;96", "1;94"];
+  lines.push(box.top("DAVE"));
+  readFileSync(path.join(ROOT, "scripts/banner.txt"), "utf8").split("\n").filter(Boolean)
+    .forEach((line, i) => lines.push(box.row(paint(tint[i], line))));
+  lines.push(box.row(paint("2", "Digital Assistant for Various Endeavors")));
+  lines.push(box.rule());
 }
-process.stdout.write(`  ╰${bar}╯\n`);
-const problems = rows.filter(([s]) => s === "warn").length;
-process.stdout.write(`\n  ${problems ? paint("33", `${problems} thing${problems === 1 ? "" : "s"} to look at (marked !).`) : paint("32", "All set.")}  ${paint("2", "· = left out on purpose")}\n`);
-process.stdout.write(`\n  ${paint("1", "Start:")}  cd <your project> && pi\n`);
-process.stdout.write(`  ${paint("1", "Inside pi:")}  /dave  ·  /guard  ·  /dave skills  ·  /dave models check  ·  /dave version\n\n`);
+
+// Each module takes two rows: what it lets DAVE do, then how it is set up (or how to load it).
+const right = problems ? paint("1;33", `${on}/${modules.length} ONLINE · ${problems} NEED${problems === 1 ? "S" : ""} A LOOK`) : paint("1;96", `${on}/${modules.length} MODULES ONLINE`);
+const status = fromSetup ? "SYSTEM READY" : "SYSTEM STATUS";
+if (fromSetup) lines.push(box.top(status, right));
+else lines.push(box.row(`${paint("1", status)}${" ".repeat(Math.max(1, box.width - status.length - right.replace(/\x1b\[[0-9;]*m/g, "").length))}${right}`), box.rule());
+const MOD = 13, LEAD = MOD + 9, long = process.argv.includes("--long");
+lines.push(box.row(paint("2", `${"MODULE".padEnd(MOD)}${"STATE".padEnd(9)}${long ? "WHAT IT DOES" : "SET UP AS"}`)));
+for (const a of abilities) {
+  const first = `${paint(a.state === "off" ? "2" : "1", a.mod.padEnd(MOD))}${TAG[a.state]()} `;
+  const setUp = a.state === "off" ? `load: ${a.enable ?? "./setup.sh"}` : a.detail;
+  if (!long) { lines.push(...box.rows(setUp, first, a.state === "warn" ? "33" : "2")); continue; }
+  lines.push(...box.rows(a.gives, first, a.state === "off" ? "2" : ""));
+  lines.push(...box.rows(setUp, " ".repeat(LEAD), a.state === "warn" ? "33" : "2"));
+}
+
+// What to do next.
+const row = (label, text) => lines.push(...box.rows(text, paint("1", label.padEnd(9))));
+lines.push(box.rule());
+row("RUN", "cd <your project> && pi");
+row("IN PI", "/dave · /guard · /dave skills · /dave models check");
+if (abilities.find(a => a.id === "factory")?.state === "ok") row("FACTORY", "/factory · /factory build new NAME FOLDER GOAL…");
+if (abilities.find(a => a.id === "control")?.state === "ok") row("CONTROL", "mdave · mdave web setup (the phone workspace)");
+// A short screen (a laptop) gets the essentials only, so the whole status fits.
+const tight = (process.stdout.rows || 40) < 32;
+if (fromSetup && !tight) {
+  row("FIRST", "Say yes when pi asks to trust a folder. The first change DAVE wants to make shows you an approval card.");
+}
+if (fromSetup) {
+  row("MORE", `${tilde(ROOT)}/setup.sh --integrations · --factory · --manager · --judge · --update · --uninstall`);
+  if (arg("--profile")) row("SHELL", `This terminal can't find pi yet: source ${tilde(arg("--profile"))}`);
+  if (arg("--log")) row("LOG", tilde(arg("--log")));
+}
+lines.push(box.bottom());
+process.stdout.write(`\n${lines.join("\n")}\n\n`);

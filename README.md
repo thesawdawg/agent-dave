@@ -236,19 +236,35 @@ curl -fsSL https://raw.githubusercontent.com/thesawdawg/agent-dave/main/install.
 less install.sh && sh install.sh
 ```
 
-The one-liner tells you what it will do and asks to continue (`DAVE_YES=1` skips the question). It downloads DAVE into `~/.pi/agent/dave` (`DAVE_REF=<tag>` picks a version, `DAVE_DIR` another folder; it needs `git` and `curl`) and runs `setup.sh` there. `setup.sh` then:
+The one-liner tells you what it will do and asks to continue (`DAVE_YES=1` skips the question). It downloads DAVE into `~/.pi/agent/dave` (`DAVE_REF=<tag>` picks a version, `DAVE_DIR` another folder; it needs `git` and `curl`) and runs `setup.sh` there.
 
-1. checks the machine, and installs Node.js, pi and uv into your home folder if they're missing (no sudo);
-2. adds that folder to pi as a package, which loads DAVE's extensions and its `dave`, `coding-task` and `android-files` skills in every project;
-3. puts a default safety policy in `~/.pi/agent/guard.jsonc` and DAVE's instructions in `~/.pi/agent/AGENTS.md`, **only if you don't already have them** (if you have an `AGENTS.md`, DAVE's is saved beside it as `AGENTS.dave.md`);
-4. asks for your model endpoint and sets a default model;
-5. asks whether DAVE may keep your model list accurate and tagged (default no);
-6. checks the skill folders pi reads for clashes, then offers the recommended skills, installed as plain folders in the shared `~/.agents/skills` ([details](docs/skills.md));
-7. offers the optional GitHub and Redmine integrations (the Redmine connector's packages are downloaded only if you turn Redmine on);
-8. offers [DAVE Factory](https://github.com/thesawdawg/dave-factory) (default no), a second pi package with Dependabot review and merge, tool-builder projects and an 8-bit view of the work. It is cloned into `~/.pi/agent/dave-factory`, or `DAVE_FACTORY_DIR=<path>` uses a copy you already have. Add it later with `./setup.sh --factory`. `--update` updates the copy setup downloaded, and `--uninstall` removes it from pi too. Linux and macOS only; its foreman and world need Node.js 24 or newer;
-9. ends with a report of what is set up, which you can print again with `node scripts/setup-report.mjs`.
+`setup.sh` runs like DAVE booting, and everything it prints sits in a box. A **BIOS** screen comes first: the machine, a power-on self test of the tools setup needs, and where the log goes. Then each **module** loads in its own panel. The panel says what the module lets DAVE do (**ENABLES**), what it changes on your machine (**WRITES**) and what else it needs (**NEEDS**), and its questions are asked inside it. Then a **CONFIG** table shows what the module has set on this machine next to its default (cyan where they differ), and a line says what came online, or what was left out and how to load it later.
 
-Then `cd` into any project and run `pi`. A project's own `.pi/guard.jsonc` replaces the default policy entirely (they are never merged); copy `~/.pi/agent/guard.jsonc` into the project to start from it. Update with `~/.pi/agent/dave/setup.sh --update`, remove with `~/.pi/agent/dave/setup.sh --uninstall` (your policy, instructions, notes and model settings stay). GitHub, Redmine, the judge and DAVE Factory are optional: `~/.pi/agent/dave/setup.sh --integrations`, `--judge` and `--factory`.
+Setup asks only for what has no saved value and no safe default (the model endpoint on a first install, whether to install the skills); everything else keeps what you saved, or takes the default. Panels are compact, so each fits a laptop screen: the header names and counts the module, the CONFIG divider names its file, and the countdown runs in the bottom edge (under 32 rows, descriptions are cut to one line). On a terminal, each module stays on screen for 3.5 seconds, counted from when it has finished, with keys to take control:
+
+| Key | What it does |
+|---|---|
+| **E** | edit the module: its own questions, with the current values as defaults (the endpoint, a judge, model upkeep, skills, the GitHub/Redmine questions, loading the factory or Mission control, manager-dave's hooks) |
+| **F** | open its settings file in `$VISUAL` / `$EDITOR` (nano or vi otherwise). It is backed up first, and a change that no longer parses is pointed out with the command to put the old copy back |
+| **P** | pause, until P or Enter |
+| **Enter** | go on now |
+
+After an edit the CONFIG table is shown again and the countdown starts over. `DAVE_SETUP_DWELL=<seconds>` changes the time (`0` turns it off), and without a terminal setup never waits. The header counts the modules and shows a bar that lights up cyan as they come online (yellow when one needs a look, grey when one was left out). Slow commands run behind a spinner, and their full output goes to `~/.local/state/dave/setup.log`, which setup shows from when one fails.
+
+1. **runtime.mod, kernel.mod, webeyes.mod:** install Node.js, pi and uv into your home folder if they're missing (no sudo).
+2. **core.mod:** adds this folder to pi as a package, which loads DAVE's extensions and its `dave`, `coding-task` and `android-files` skills in every project.
+3. **guard.mod:** puts a default safety policy in `~/.pi/agent/guard.jsonc` and DAVE's instructions in `~/.pi/agent/AGENTS.md`, **only if you don't already have them** (if you have an `AGENTS.md`, DAVE's is saved beside it as `AGENTS.dave.md`).
+4. **brain.mod:** asks for your model endpoint and sets a default model.
+5. **repair.mod:** whether DAVE may keep your model list accurate and tagged (default no; **E** asks).
+6. **skills.mod:** checks the skill folders pi reads for clashes, then offers the recommended skills once (a no is remembered), installed as plain folders in the shared `~/.agents/skills` ([details](docs/skills.md)).
+7. **links.mod:** the optional GitHub and Redmine integrations and helper limits, kept as saved or off by default (**E** asks the questions) (the Redmine connector's packages are downloaded only if you turn Redmine on).
+8. **factory.mod** (off by default; **E** loads it): [DAVE Factory](https://github.com/thesawdawg/dave-factory), a second pi package with Dependabot review and merge, tool-builder projects and an 8-bit view of the work. It is cloned into `~/.pi/agent/dave-factory`, or `DAVE_FACTORY_DIR=<path>` uses a copy you already have. Its foreman and world need Node.js 24 or newer.
+9. **control.mod** (off by default, **E** loads it; Linux only, needs tmux): [manager-dave](https://github.com/thesawdawg/manager-dave), one dashboard and phone workspace for every agent session on the machine. It installs from PyPI once manager-dave 1.0 is released there; until then it is cloned over SSH into `~/.pi/agent/manager-dave` (`MDAVE_DIR=<path>` uses your copy) and installed with `uv tool install`. It then shows which agent files its hooks would go in (`mdave hooks status`) and asks before adding them; once it is installed, **E** offers the hooks again.
+10. ends on the **SYSTEM READY** status screen: every module, its state, what it does, and how it is set up or how to load it. Print it again any time with `node scripts/setup-report.mjs` (`--long` adds what each module does).
+
+Load a module later with `./setup.sh --integrations`, `--factory` or `--manager`. Unattended, `DAVE_FACTORY=1`, `DAVE_MANAGER=1` and `DAVE_MANAGER_HOOKS=1` (or `0`) answer the questions. `--update` also updates the copies setup downloaded, and `--uninstall` removes DAVE Factory from pi too (manager-dave stays, since it watches every agent; it says how to remove it).
+
+Then `cd` into any project and run `pi`. A project's own `.pi/guard.jsonc` replaces the default policy entirely (they are never merged); copy `~/.pi/agent/guard.jsonc` into the project to start from it. Update with `~/.pi/agent/dave/setup.sh --update`, remove with `~/.pi/agent/dave/setup.sh --uninstall` (your policy, instructions, notes and model settings stay). GitHub, Redmine, the judge, DAVE Factory and manager-dave are optional: `~/.pi/agent/dave/setup.sh --integrations`, `--judge`, `--factory` and `--manager`.
 
 ### Versions and updates
 
