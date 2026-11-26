@@ -49,7 +49,7 @@ without the board, and read the brief again every few steps instead.
 
 ## 3. Open the playbook for the TYPE
 
-Read exactly one of these files, in the `playbooks` folder beside this file, and follow it:
+If the caller supplied this skill and the matching playbook inline, follow that playbook without opening any skill files. Otherwise read exactly one of these files in the `playbooks` folder beside this file. If the guard denies a read, report it rather than retrying or widening access:
 
 | TYPE | File | The job |
 |---|---|---|
