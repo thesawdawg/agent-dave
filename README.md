@@ -222,7 +222,7 @@ Setup installs everything else in your home folder, with no sudo or administrato
 
 `setup.sh` is the one installer. It puts DAVE in your user-level pi, so it works in **every** project folder. Two ways to start it, same result:
 
-- **Already cloned?** `git clone https://github.com/thesawdawg/agent-dave && cd agent-dave && ./setup.sh`
+- **Already cloned?** `git clone git@github.com:thesawdawg/agent-dave && cd agent-dave && ./setup.sh`
 - **Nothing yet?** One command downloads DAVE and runs that same `setup.sh` (`install.sh` only does the download):
 
 ```bash
@@ -265,7 +265,7 @@ Linux or macOS: `./setup.sh --dev` does everything above, plus commit-message ch
 Windows (PowerShell) has its own script, which still works inside this folder only and does not yet have the account-wide steps above:
 
 ```powershell
-git clone https://github.com/thesawdawg/agent-dave
+git clone git@github.com:thesawdawg/agent-dave
 cd agent-dave
 powershell -ExecutionPolicy Bypass -File setup.ps1
 ```

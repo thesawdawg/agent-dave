@@ -18,11 +18,11 @@
 # Settings (environment variables):
 #   DAVE_REF=v0.2.0   which tag or branch to install (default: the newest release tag)
 #   DAVE_DIR=...      where to put DAVE (default: ~/.pi/agent/dave)
-#   DAVE_REPO=...     where to download it from (default: the thesawdawg/agent-dave GitHub repo)
+#   DAVE_REPO=...     where to download it from (default: the thesawdawg/agent-dave GitHub repo, over SSH)
 #   DAVE_YES=1        don't ask "Continue?" (for scripts)
 set -eu
 
-REPO="${DAVE_REPO:-https://github.com/thesawdawg/agent-dave}"
+REPO="${DAVE_REPO:-git@github.com:thesawdawg/agent-dave}"
 REF="${DAVE_REF:-}"
 DEST="${DAVE_DIR:-${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/dave}"
 
@@ -34,7 +34,7 @@ command -v curl >/dev/null 2>&1 || die "curl isn't installed (Ubuntu: sudo apt i
 
 # Unless DAVE_REF says otherwise, install the newest release tag (vX.Y.Z). git never prompts for a password here.
 if [ -z "$REF" ]; then
-  tags="$(GIT_TERMINAL_PROMPT=0 git ls-remote --tags --refs "$REPO" 2>&1)" || die "Couldn't read $REPO: $(printf '%s' "$tags" | head -n 1). Is it public, and are you online? (Set DAVE_REF=main to try the main branch.)"
+  tags="$(GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git ls-remote --tags --refs "$REPO" 2>&1)" || die "Couldn't read $REPO: $(printf '%s' "$tags" | head -n 1). Does your GitHub SSH key have access (ssh -T git@github.com), and are you online? (Set DAVE_REF=main to try the main branch.)"
   REF="$(printf '%s\n' "$tags" | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -n 1)"
   [ -n "$REF" ] || REF=main
 fi

@@ -7,13 +7,13 @@ DAVE runs on your own computer. You need two things: this repo, and a model for 
 Linux or macOS:
 
 ```bash
-git clone https://github.com/thesawdawg/agent-dave && cd agent-dave && ./setup.sh
+git clone git@github.com:thesawdawg/agent-dave && cd agent-dave && ./setup.sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-git clone https://github.com/thesawdawg/agent-dave
+git clone git@github.com:thesawdawg/agent-dave
 cd agent-dave
 powershell -ExecutionPolicy Bypass -File setup.ps1
 ```

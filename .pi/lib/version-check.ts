@@ -12,7 +12,7 @@ import path from "node:path";
 import { entriesBetween, formatSemver, latestVersion, parseSemver, type ChangelogEntry, type Semver } from "./version.ts";
 
 /** Where DAVE comes from when the copy has no remote of its own to ask. */
-export const DEFAULT_REMOTE = "https://github.com/thesawdawg/agent-dave";
+export const DEFAULT_REMOTE = "git@github.com:thesawdawg/agent-dave";
 const GIT_TIMEOUT_MS = 15_000;
 
 /** Runs a command and returns its output, or rejects with the command's own error text. Replaceable in tests. */
@@ -20,7 +20,7 @@ export type Run = (command: string, args: string[], cwd: string) => Promise<stri
 
 export const runCommand: Run = (command, args, cwd) =>
   new Promise((resolve, reject) => {
-    execFile(command, args, { cwd, encoding: "utf8", timeout: GIT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" } }, (error, stdout, stderr) => {
+    execFile(command, args, { cwd, encoding: "utf8", timeout: GIT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes", LC_ALL: "C" } }, (error, stdout, stderr) => {
       if (error) reject(new Error((stderr || error.message).trim()));
       else resolve(stdout);
     });

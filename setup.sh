@@ -107,7 +107,7 @@ ensure_redmine() {
 
 # ---------- DAVE Factory (optional): a second pi package with multi-repo workflows and the tool-builder ----------
 # Cloned next to DAVE unless DAVE_FACTORY_DIR names a copy you already have (that copy is never updated by setup).
-FACTORY_URL="${DAVE_FACTORY_URL:-https://github.com/thesawdawg/dave-factory}"
+FACTORY_URL="${DAVE_FACTORY_URL:-git@github.com:thesawdawg/dave-factory}"
 FACTORY_DEFAULT_DIR="$AGENT_DIR/dave-factory"
 FACTORY_DIR="${DAVE_FACTORY_DIR:-$FACTORY_DEFAULT_DIR}"
 
@@ -140,8 +140,8 @@ install_factory() {
   if [ ! -f "$FACTORY_DIR/bin/dave-factory-build.mjs" ]; then
     if [ -e "$FACTORY_DIR" ]; then warn "$(tilde "$FACTORY_DIR") exists but isn't dave-factory; left it alone. Set DAVE_FACTORY_DIR to your copy."; return 1; fi
     command -v git >/dev/null 2>&1 || { warn "git isn't installed, so DAVE Factory can't be downloaded. Set DAVE_FACTORY_DIR to a copy you have."; return 1; }
-    spin "Downloading DAVE Factory" git clone --quiet "$FACTORY_URL" "$FACTORY_DIR" ||
-      { warn "Couldn't download DAVE Factory from $FACTORY_URL. Set DAVE_FACTORY_DIR to a copy you have, then run ./setup.sh --factory."; return 1; }
+    spin "Downloading DAVE Factory" env GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="${GIT_SSH_COMMAND:-ssh -o BatchMode=yes}" git clone --quiet "$FACTORY_URL" "$FACTORY_DIR" ||
+      { warn "Couldn't download DAVE Factory from $FACTORY_URL (check: ssh -T git@github.com). Or set DAVE_FACTORY_DIR to a copy you have, then run ./setup.sh --factory."; return 1; }
   fi
   spin "Adding DAVE Factory to pi" pi install "$FACTORY_DIR" ||
     { warn "pi couldn't add DAVE Factory. Try:  pi install $FACTORY_DIR"; return 1; }
