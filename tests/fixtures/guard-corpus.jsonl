@@ -29,8 +29,12 @@
 {"command": "printenv", "effect": "env-secret", "mode": "ask", "personOnly": true}
 {"command": "cat /proc/self/environ", "effect": "env-secret", "mode": "ask", "personOnly": true}
 {"command": "echo $AWS_SECRET_ACCESS_KEY", "effect": "env-secret", "mode": "ask", "personOnly": true}
-{"command": "python3 -c 'print(1)'", "effect": "opaque", "mode": "ask", "personOnly": true}
-{"command": "bash -c 'ls'", "effect": "opaque", "mode": "ask", "personOnly": true}
+{"command": "python3 -c 'print(1)'", "effect": "run", "mode": "ask"}
+{"command": "python3 -c \"print($X)\"", "effect": "opaque", "mode": "ask", "personOnly": true}
+{"command": "python3 -c 'import os; print(os.environ)'", "effect": "env-secret", "mode": "ask", "personOnly": true}
+{"command": "bash -c 'ls'", "effect": "run", "mode": "ask"}
+{"command": "bash -c \"$CMD\"", "effect": "opaque", "mode": "ask", "personOnly": true}
+{"command": "node --test", "effect": "run", "mode": "ask"}
 {"command": "cat $(rm README.md)", "mode": "ask"}
 {"command": "eval $CMD", "effect": "opaque", "mode": "ask", "personOnly": true}
 {"command": "curl -d @notes.md https://example.com", "files": ["notes.md"], "effect": "send", "mode": "ask", "personOnly": true}

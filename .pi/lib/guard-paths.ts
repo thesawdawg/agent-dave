@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { ASSIGNERS, ASSIGNMENT, CHANGES_ALL, CHANGES_LAST, READS_CODE, gitInvocation, gitReadsDirectory, jqInlineFilter, readOnlyStep, shellSteps, writeTargets, type Span, type Step } from "./guard-command.ts";
+import { ASSIGNERS, ASSIGNMENT, CHANGES_ALL, CHANGES_LAST, READS_CODE, gitInvocation, gitReadsDirectory, inlineCode, jqInlineFilter, readOnlyStep, shellSteps, writeTargets, type Span, type Step } from "./guard-command.ts";
 import { realish } from "./guard-protect.ts";
 
 /** A path a call names, where it sits in the command (for highlighting), and what the call does to it. */
@@ -22,7 +22,12 @@ export type TouchedPath = Span & {
   changes: boolean;
   /** The path is what the step runs: its program, or the script given to an interpreter (bash x.sh, python3 x.py). */
   runs: boolean;
+  /** The step only lists or describes what it names (ls, stat, find, tree…): it shows names and sizes, never contents. */
+  lists?: boolean;
 };
+
+/** Programs that show names, sizes and kinds of files, never what is in them. A glob they're given isn't a read of a secret. */
+const LIST_ONLY = new Set(["ls", "stat", "find", "du", "tree", "realpath", "readlink", "basename", "dirname", "file"]);
 
 
 
@@ -122,12 +127,33 @@ export function shellPaths(line: string, cwd: string, heredocs = false): Touched
       gitBases.set(dir.start, gitBase);
       gitBase = gitBase === undefined && !path.isAbsolute(expandHome(dir.text)) ? undefined : realish(path.resolve(gitBase ?? cwd, expandHome(dir.text)));
     }
-    const gitReads = gitReadsDirectory(git?.sub) && !git?.opaque;
+    const gitReads = gitReadsDirectory(git?.sub, step.variants.at(-1)!.slice((git?.subIndex ?? 0) + 1)) && !git?.opaque;
     // A jq filter is code given to jq, not a file it names.
     const jqFilter = step.program === "jq" ? jqInlineFilter(step.variants.at(-1)!) : undefined;
+    // Literal inline code (a code heredoc's body, the code after -c or -e) is read in full, but its words are
+    // only what the script mentions: a path there counts as read (so a secret it names still blocks), and
+    // code that merely looks like a glob ([{a:1}], *args) is not one. A shell's own commands in it are steps.
+    const inline = step.dynamic ? undefined : inlineCode(step.variants.at(-1)!);
+    const codeSpans: Span[] = [
+      ...(step.heredoc?.kind === "code" && step.heredoc.literal ? [{ start: step.heredoc.bodyStart, end: step.heredoc.bodyEnd }] : []),
+      ...(inline?.literal ? [{ start: inline.word.start, end: inline.word.end }] : []),
+    ];
+    const mentioned = (w: Span) => codeSpans.some(s => w.start >= s.start && w.start < s.end);
+    const lists = readOnly && LIST_ONLY.has(step.program);
     for (const w of [...step.readings.flat(), ...writeTargets(step)]) {
       // Skip assignments and the jq filter word itself plus any word parsed out of its quoted text.
       if (assigned.has(w.start) || (jqFilter && w.start >= jqFilter.start && w.end <= jqFilter.end)) continue;
+      if (mentioned(w)) {
+        for (const piece of w.text.split(/[<>=]/)) {
+          const text = piece.replace(/^@/, "");
+          const expanded = expandHome(text);
+          const key = `${w.start}:${text}`;
+          if (!text || text.startsWith("-") || isGlob(expanded) || seen.has(key)) continue;
+          seen.add(key);
+          out.push({ text, start: w.start, end: w.end, abs: path.isAbsolute(expanded) ? expanded : path.resolve(base ?? cwd, expanded), access: "read", glob: false, nameOnly: !base && !path.isAbsolute(expanded), readsAll: false, changes: false, runs: false });
+        }
+        continue;
+      }
       if (gitBases.has(w.start)) {
         // A -C directory names exactly one place, not every piece of the word.
         const key = `${w.start}:${w.text}`;
@@ -156,7 +182,7 @@ export function shellPaths(line: string, cwd: string, heredocs = false): Touched
         const abs = path.isAbsolute(expanded) ? expanded : path.resolve(wordBase ?? cwd, expanded);
         const changes = writes.has(`${w.start}:${w.text}`) || changed.has(w.start) || tarWrite.has(w.start) || gitOutput;
         const access = tarRead.has(w.start) ? "read" : changes || (!readOnly && !sources.has(w.start)) ? "write" : "read";
-        out.push({ text, start, end, abs, access, glob: isGlob(expanded), nameOnly: !wordBase && !path.isAbsolute(expanded), readsAll, changes, runs: runWords.has(w.start) && text === w.text });
+        out.push({ text, start, end, abs, access, glob: isGlob(expanded), nameOnly: !wordBase && !path.isAbsolute(expanded), readsAll, changes, runs: runWords.has(w.start) && text === w.text, lists: lists && !changes });
       }
     }
     if (!step.nested && step.program === "cd") dir = cdTarget(step, dir);

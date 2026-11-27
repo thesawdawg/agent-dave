@@ -152,6 +152,8 @@ export function runFingerprint(file: string, scriptName?: string): string | unde
  */
 export function covers(a: Approval, step: Step | undefined, toolName: string, touched: TouchedPath[], facts: EffectFacts, cwd: string): boolean {
   if (a.effect !== facts.effect) return false;
+  // Inline code is a new script every time: a saved answer never covers it (projectCode decides it, or a person does).
+  if (facts.inline !== undefined) return false;
   if (a.tool !== toolName) return false;
   if (a.runs && runFingerprint(a.runs.file) !== a.runs.sha) return false;
   if (a.host && !facts.hosts.includes(a.host)) return false;

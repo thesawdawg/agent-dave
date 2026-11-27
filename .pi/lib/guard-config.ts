@@ -36,6 +36,8 @@ export type Config = {
   otherCommands?: Mode;
   outsideThisFolder: Mode;
   readOutsideThisFolder: Mode;
+  /** Running the project's own code (tests, builds, scripts, literal inline code); unset keeps the dial's answer. */
+  projectCode?: Mode;
   installedSkills: "allow" | "ask";
   readOnlyCommands: "allow" | "ask";
   destructiveTools: Mode;
@@ -249,6 +251,7 @@ export function validate(raw: Record<string, unknown>, problems: string[]): Omit
     judgeRules,
     outsideThisFolder: mode(raw.outsideThisFolder, "outsideThisFolder", "ask"),
     readOutsideThisFolder: mode(raw.readOutsideThisFolder, "readOutsideThisFolder", "ask"),
+    projectCode: raw.projectCode === undefined ? undefined : mode(raw.projectCode, "projectCode", "ask"),
     installedSkills: raw.installedSkills === "ask" ? "ask" : "allow",
     readOnlyCommands: raw.readOnlyCommands === "ask" ? "ask" : "allow",
     destructiveTools: mode(raw.destructiveTools, "destructiveTools", "ask"),

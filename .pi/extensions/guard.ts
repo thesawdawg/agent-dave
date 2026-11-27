@@ -732,7 +732,8 @@ export default function (pi: ExtensionAPI) {
     // its 'guard' hits are set aside here. Secrets, read-only code and sensitive files still win.
     const scopedWrite = WRITES.has(toolName) && agentFileAccess(toolName, touched);
     return touched.flatMap((t) => {
-      const p = t.glob ? (globMayHitSecret(t.abs, cwd) ? { level: "secret" as const, what: "files a pattern could match, including secrets" } : t.access === "write" && globMayHitAgentExtensions(t.abs, cwd) ? AGENT_EXTENSIONS_READONLY : undefined)
+      // A glob given to ls, stat or find only lists names, so a secret it could match isn't read.
+      const p = t.glob ? (!t.lists && globMayHitSecret(t.abs, cwd) ? { level: "secret" as const, what: "files a pattern could match, including secrets" } : t.access === "write" && globMayHitAgentExtensions(t.abs, cwd) ? AGENT_EXTENSIONS_READONLY : undefined)
         : protection(t.abs, cwd) ?? insideProtection(t.abs, cwd, { write: t.access === "write", readsAll: t.readsAll });
       return p && !(scopedWrite && p.level === "guard") ? [{ ...t, ...p }] : [];
     });
@@ -906,7 +907,8 @@ export default function (pi: ExtensionAPI) {
   /** The scope ladder for one pending part. The floor, a flagged call and a sensitive file get none:
    *  a saved answer can never stand in for a person there. */
   function rungsOf(p: Pending, locked: boolean, cwd: string, toolName: string): { rungs: Rung[]; defaultIndex: number } {
-    if (locked || personOnly(p.facts)) return { rungs: [], defaultIndex: -1 };
+    // Inline code is a new script each time, so "don't ask again" would cover code nobody has read: nothing to save.
+    if (locked || personOnly(p.facts) || p.facts.inline !== undefined) return { rungs: [], defaultIndex: -1 };
     if (p.step) return ladder(p.step, p.facts, cwd);
     // A non-shell call: "the tool under this folder (or the outside folder it reached)" is the only scope.
     const project = realish(cwd);
@@ -1521,6 +1523,7 @@ export default function (pi: ExtensionAPI) {
         })),
         settings: [
           ["other commands", config.otherCommands ?? "decided by the dial"], ["changes outside this folder", config.outsideThisFolder], ["reads outside this folder", config.readOutsideThisFolder],
+          ["the project's own code (tests, builds, scripts)", config.projectCode ?? "decided by the dial"],
           ["installed skills (read, run)", config.installedSkills], ["read-only commands here", config.readOnlyCommands], ["destructive MCP tools", config.destructiveTools], ["when nobody can answer", config.noOneToAsk],
         ],
         builtin: PROTECTION_SUMMARY,

@@ -9,11 +9,11 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { allowable, baseWord, commandRuleHits, globRe, readOnlyStep, shellSteps, stepRuleHits, type Span, type Step } from "./guard-command.ts";
-import { shellPaths, toolPaths, type TouchedPath } from "./guard-paths.ts";
+import { cdTarget, shellPaths, toolPaths, type TouchedPath } from "./guard-paths.ts";
 import { skillUse } from "./guard-skills.ts";
 import { agentFileAccess, inAgentSkills, inSkillRoot, realish } from "./guard-protect.ts";
 import { patternMatches } from "./guard-pattern.ts";
-import { effectsOf, personOnly, sendsOffMachine, tempRoots, type EffectFacts } from "./guard-effects.ts";
+import { effectsOf, personOnly, projectRun, sendsOffMachine, tempRoots, type EffectFacts } from "./guard-effects.ts";
 import { covers, type Approval } from "./guard-approvals.ts";
 import { fileMatches, toolMatches, STRICTNESS, type Config, type Decision, type Mode, type Rule, type StepDecision } from "./guard-config.ts";
 
@@ -170,6 +170,13 @@ export function decide(config: Config, toolName: string, input: Record<string, u
     approvals.find((a) => (except === undefined || a.except === except) && covers(a, step, toolName, touched.filter((t) => !step || (t.start >= step.start && t.end <= step.end)), facts, cwd));
   const allowBy = (a: Approval): Decision => ({ mode: "allow", why: `${a.line ?? a.words.join(" ")} (you approved it)`, source: `approval ${a.id}`, key: `approval:${a.id}` });
 
+  // The folder each step runs in, following a literal cd the way shellPaths does (undefined after one it can't follow).
+  // A nested step (bash -c '…', a shell heredoc's body) runs where its shell does, which a cd anywhere in the line makes unclear.
+  const dirs = new Map<Step, string | undefined>();
+  const anyCd = steps.some((s) => s.program === "cd");
+  let dir: string | undefined = cwd;
+  for (const s of steps) { dirs.set(s, s.nested ? (anyCd ? undefined : cwd) : dir); if (!s.nested && s.program === "cd") dir = cdTarget(s, dir); }
+
   if (command !== undefined && steps.length) {
     // A shell line is decided step by step ("a && b; if c; then d; fi"): never rules (above), then
     // ask/check rules, approvals, allow rules, and last the step's effect. The strictest step decides
@@ -207,6 +214,10 @@ export function decide(config: Config, toolName: string, input: Record<string, u
       const use = config.installedSkills === "allow" && config.dial !== "ask-before-everything" && !step.dynamic && allowable(step)
         ? skillUse(mine, readOnlyStep(step), cwd) : undefined;
       if (use) return { ...at, mode: "allow" as const, why: use === "run" ? "run an installed skill's script" : "read an installed skill's files", source: "installedSkills in " + config.source, hits: [{ start: step.start, end: step.end }], effect: facts };
+      // The project's own code at work: its tests, builds, scripts and literal inline code (projectCode in guard.jsonc).
+      // Rules above still win (an "ask" rule for git commit or npm install holds), and the careful dials keep asking.
+      if (config.projectCode && (config.dial === "ask-before-anything-leaves" || config.dial === "trust-the-model") && projectRun(facts, cwd, dirs.get(step)))
+        return { ...at, mode: config.projectCode, why: facts.why, source: `projectCode in ${config.source}`, hits: [{ start: step.start, end: step.end }], effect: facts };
       // A command that only looks inside the project (or writes a scratch file) is harmless and runs:
       // as before, that fast answer stands ahead of otherCommands. A read outside is governed by the
       // explicit readOutsideThisFolder setting, which also stands ahead of otherCommands. Anything

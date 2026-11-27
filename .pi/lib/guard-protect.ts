@@ -21,6 +21,21 @@ const SECRET_PLACES: ReadonlyArray<readonly [string, string]> = [
   [".netrc", "saved logins"], [".git-credentials", "saved git logins"], [".docker/config.json", "Docker logins"],
   [".kube/config", "Kubernetes credentials"], [".npmrc", "npm tokens"], [".pypirc", "PyPI tokens"],
   [".pi/agent/auth.json", "pi's provider keys"], [".pi/agent/models.json", "pi's provider keys"], [".pi/agent/guard-judge.json", "the judge's key"],
+  // Cloud and tool logins.
+  [".config/gcloud", "Google Cloud credentials"], [".azure", "Azure credentials"], [".config/op", "1Password CLI sessions"], [".op", "1Password CLI sessions"],
+  [".terraform.d/credentials.tfrc.json", "Terraform Cloud tokens"], [".cargo/credentials", "crates.io tokens"], [".cargo/credentials.toml", "crates.io tokens"],
+  [".local/share/keyrings", "the login keyring"], [".password-store", "the pass password store"], [".vault-token", "a Vault token"],
+  [".config/hub", "the hub GitHub login"], [".config/glab-cli", "the GitLab CLI login"], [".config/doctl", "DigitalOcean credentials"],
+  // Shell and REPL history, which often holds pasted tokens.
+  [".bash_history", "shell history"], [".zsh_history", "shell history"], [".histfile", "shell history"], [".local/share/fish/fish_history", "shell history"],
+  [".python_history", "REPL history"], [".node_repl_history", "REPL history"], [".psql_history", "database history"], [".mysql_history", "database history"],
+  [".sqlite_history", "database history"], [".rediscli_history", "database history"],
+  // Browser profiles: cookies and saved logins.
+  [".mozilla", "a browser profile"], [".config/google-chrome", "a browser profile"], [".config/chromium", "a browser profile"],
+  [".config/BraveSoftware", "a browser profile"], [".config/microsoft-edge", "a browser profile"], [".config/vivaldi", "a browser profile"],
+  ["snap/firefox/common/.mozilla", "a browser profile"], ["snap/chromium/common/chromium", "a browser profile"],
+  ["Library/Application Support/Google/Chrome", "a browser profile"], ["Library/Application Support/Firefox", "a browser profile"],
+  ["Library/Application Support/BraveSoftware", "a browser profile"], ["Library/Cookies", "browser cookies"],
 ];
 /** Secrets by file name, wherever they are. */
 const SECRET_NAMES: ReadonlyArray<readonly [RegExp, string]> = [

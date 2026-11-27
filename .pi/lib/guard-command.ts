@@ -6,7 +6,7 @@
 // It is a careful reader, not a shell: when a command is built at run time ($G push, eval, piping
 // text into sh), the step is marked dynamic so the guard never allows it without asking.
 
-import { leadingHeredoc, type StepHeredoc } from "./guard-heredoc.ts";
+import { SHELL_LANGUAGE, leadingHeredoc, type StepHeredoc } from "./guard-heredoc.ts";
 
 /** A character range in the original command line (end is exclusive). */
 export type Span = { start: number; end: number };
@@ -86,8 +86,25 @@ export const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 const GIT_INSPECT = new Set(["status", "diff", "log", "show", "ls-files", "blame", "grep", "rev-parse", "describe"]);
 // git commands that don't change the files they name (add and commit change git's records, not the files).
 const GIT_READ_ONLY = new Set([...GIT_INSPECT, "branch", "remote", "add", "commit"]);
-/** Whether a subcommand is proved to only inspect the directory -C points at. */
-export const gitReadsDirectory = (sub?: string): boolean => sub !== undefined && GIT_INSPECT.has(sub);
+/** Short and long flags that make git branch or git tag change refs instead of listing them. */
+const GIT_REF_CHANGE = /^(-[A-Za-z]*[dDmMcCfu][A-Za-z]*|--(delete|move|copy|force|set-upstream-to|unset-upstream|edit-description|track|no-track|create-reflog|annotate|sign|message|file)\b.*)$/;
+
+/**
+ * Whether a subcommand is proved to only inspect the directory -C points at: the inspecting ones,
+ * and the listing forms of the ones that can also change things (git branch --show-current, git tag,
+ * git stash list, git remote -v, git config --get). `rest` is the words after the subcommand.
+ */
+export function gitReadsDirectory(sub?: string, rest: readonly Word[] = []): boolean {
+  if (sub === undefined) return false;
+  if (GIT_INSPECT.has(sub)) return true;
+  const args = rest.map(w => w.text);
+  const operands = args.filter(a => !a.startsWith("-"));
+  if (sub === "branch" || sub === "tag") return !operands.length && !args.some(a => GIT_REF_CHANGE.test(a));
+  if (sub === "stash") return operands[0] === "list" || operands[0] === "show";
+  if (sub === "remote") return !operands.length || operands[0] === "get-url";
+  if (sub === "config") return args.some(a => /^(--get|--get-all|--get-regexp|--list|-l)$/.test(a));
+  return false;
+}
 
 /** Find Git's subcommand and literal working-directory operands. Unmodeled global flags may change its behavior. */
 export function gitInvocation(words: Word[]): { sub?: string; subIndex?: number; directories: Word[]; opaque: boolean } {
@@ -285,13 +302,15 @@ export function commandWords(line: string, base = 0, heredocs = false): { parts:
   };
   let view = bare;
   let pieces = piecesOf(bare);
-  // A supported leading heredoc at the very start of a bash line is one unit: header, body and
-  // terminator are split off once, the suffix is scanned on its own so a body's fake quotes can't
-  // hide it, and quote spans that started inside the body are dropped, not trusted.
+  // A supported heredoc on the first line of a bash line is one unit: header, body and terminator
+  // are split off once, the suffix is scanned on its own so a body's fake quotes can't hide it, and
+  // quote spans that started inside the body are dropped, not trusted. A plain prefix before a code
+  // heredoc (cd dir &&) is read as ordinary steps first.
   const hd = heredocs && base === 0 ? leadingHeredoc(line) : undefined;
   if (hd) {
-    const bodyStart = hd.header.length + 1;
-    emit({ start: 0, end: hd.header.length, after: "", afterOutput: false,
+    const bodyStart = hd.at + hd.header.length + 1;
+    if (hd.at) for (const piece of piecesOf(bare.slice(0, hd.at))) emit(piece, view);
+    emit({ start: hd.at, end: hd.at + hd.header.length, after: hd.after, afterOutput: false,
       heredoc: { ...hd, end: base + hd.end, bodyStart: base + bodyStart, bodyEnd: base + bodyStart + hd.body.length } }, view);
     quoted = quoted.filter(q => q.start < base + bodyStart);
     const rest = line.slice(hd.end);
@@ -307,8 +326,28 @@ export function commandWords(line: string, base = 0, heredocs = false): { parts:
   return { parts, quoted };
 }
 
+/** Code given to an interpreter on its command line (python3 -c CODE, node -e CODE, bash -c CODE), and whether it is literal. */
+export type InlineCode = { code: string; word: Word; literal: boolean; shell: boolean };
+
+/**
+ * The code an interpreter is given on its command line, if it is: the word after -c, -e, --eval….
+ * It is literal when the shell passes it exactly as written: single-quoted, double-quoted without
+ * $ ` or \, or a plain word. Anything else is only known when it runs.
+ */
+export function inlineCode(words: Word[]): InlineCode | undefined {
+  const program = baseWord(words[0]?.text ?? "");
+  const shell = SHELLS.has(program) && program !== "su" && program !== "script";
+  const flag = shell ? /^-\w*c\w*$/ : program === "awk" ? undefined : INLINE_CODE[program];
+  if (!flag) return undefined;
+  const at = words.findIndex((w, i) => i > 0 && flag.test(w.text));
+  const word = at > 0 ? words[at + 1] : undefined;
+  if (!word) return undefined;
+  const literal = /^'[^']*'$/.test(word.raw) || /^"[^"$`\\]*"$/.test(word.raw) || (word.raw === word.text && !/[$`*?[{~\\]/.test(word.raw));
+  return { code: word.text, word, literal, shell };
+}
+
 /** Why a command is only decided at run time, if it is: see Step.dynamic. */
-function dynamicReason(variants: Word[][], piece: Piece, first: boolean): string | undefined {
+function dynamicReason(variants: Word[][], piece: Piece, first: boolean, heredoc?: StepHeredoc): string | undefined {
   const words = variants.at(-1)!;
   const name = words[0].text;
   const programs = variants.map(v => baseWord(v[0].text));
@@ -320,7 +359,8 @@ function dynamicReason(variants: Word[][], piece: Piece, first: boolean): string
   const args = words.slice(1);
   if (READS_CODE.has(program)) {
     // "… | sh", "bash < x", "sh <<< text", "bash <(…)": the code comes from input, not from a script it names.
-    const fromRedirect = args.some(w => w.bare.startsWith("<"));
+    // A recognized code heredoc is that input, read in full by the guard: its body is the script.
+    const fromRedirect = heredoc?.kind !== "code" && args.some(w => w.bare.startsWith("<"));
     const script = args.some(w => !w.text.startsWith("-") && !/^[<>]/.test(w.bare));
     const given = args.some(w => /^-\w*c\w*$/.test(w.text));
     if (fromRedirect || (piece.after === "|" && !script && !given)) return `${program} runs code it reads from its input`;
@@ -332,8 +372,9 @@ function dynamicReason(variants: Word[][], piece: Piece, first: boolean): string
   const files = args.filter(w => !w.text.startsWith("-") && w !== jqFilter);
   const redirected = args.some((w, i) => /^\d*(>>?|>\||&>>?)/.test(w.bare) && UNKNOWN_VAR.test(/^\d*(>>?|>\||&>>?)$/.test(w.bare) ? args[i + 1]?.text ?? "" : w.text));
   if ((takesFiles && files.some(w => UNKNOWN_VAR.test(w.text))) || redirected) return `a file it names is held in a variable, so it's only known when it runs`;
+  // Literal code on the command line is as readable as a script file; code built from $VARS isn't.
   const inline = INLINE_CODE[program];
-  if (inline && args.some(w => inline.test(w.text))) return `${program} runs code written on the command line`;
+  if (inline && args.some(w => inline.test(w.text)) && !inlineCode(words)?.literal) return `${program} runs code written on the command line`;
   return undefined;
 }
 
@@ -370,7 +411,7 @@ export function shellSteps(line: string, base = 0, depth = 0, heredocs = false):
     const program = baseWord(words[0].text);
     // A literal write's body is inert data: its quotes aren't commands. Executable or expanding
     // bodies keep their quotes checked, like before.
-    const inside = quoted.filter(q => q.start > start && q.start < end && (!hd || q.start < hd.bodyStart || hd.kind === "python" || !hd.literal));
+    const inside = quoted.filter(q => q.start > start && q.start < end && (!hd || q.start < hd.bodyStart || hd.kind === "code" || !hd.literal));
     // "sudo env -u X git push": every later word could be the program, so ask/never rules try each.
     const suffixes = variants.length > 1 ? first.slice(1).map((_, i) => first.slice(i + 1)) : [];
     // Quoted text is checked as a command too (bash -c "rm x"), except after echo and printf, which only
@@ -380,15 +421,17 @@ export function shellSteps(line: string, base = 0, depth = 0, heredocs = false):
     const step: Step = {
       start, end, text: line.slice(start - base, end - base), variants, quoted: inside, program,
       readings: [...variants, ...suffixes, ...quotedCommands],
-      dynamic: dynamicReason(variants, piece, piece !== lastPiece) ?? (hd && !hd.literal ? "its heredoc expands $VARS and $(…) when it runs" : undefined),
+      dynamic: dynamicReason(variants, piece, piece !== lastPiece, hd) ?? (hd && !hd.literal ? "its heredoc expands $VARS and $(…) when it runs" : undefined),
       nested: depth > 0 || undefined,
       heredoc: hd,
     };
     // An executable or expanding body isn't a step, but it stays visible to the rules and the
     // path checks, and an unquoted body's $(…) and `…` are real steps: the shell runs them.
-    if (hd && (hd.kind === "python" || !hd.literal) && depth < 3) {
+    // A literal shell body is more shell: its commands are steps, decided one by one.
+    if (hd && (hd.kind === "code" || !hd.literal) && depth < 3) {
       step.readings.push(...commandsIn(hd.body, depth + 1, hd.bodyStart));
       if (!hd.literal) for (const sub of substitutions(hd.body)) nested.push(...shellSteps(sub.text, hd.bodyStart + sub.start, depth + 1));
+      else if (hd.lang === SHELL_LANGUAGE) nested.push(...shellSteps(hd.body, hd.bodyStart, depth + 1));
     }
     // "printf 'git push' | sh": what echo or printf prints into a shell is a command, read on the shell's step.
     if (previous && piece.after === "|" && READS_CODE.has(program) && PRINTERS.has(previous.program) && depth < 3) {

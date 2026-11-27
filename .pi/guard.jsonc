@@ -96,8 +96,17 @@
 
   // Changing a file outside the agent-dave folder.
   "outsideThisFolder": "ask",
-  // Reading a file outside it (read, grep, find, ls). Set "allow" if reading your other projects gets noisy.
-  "readOutsideThisFolder": "ask",
+  // Reading a file outside it (read, grep, find, ls, cat …), pi's own folder included. Secrets stay blocked
+  // whatever this says (the built-in list below). "ask" asks before each read outside this folder.
+  "readOutsideThisFolder": "allow",
+  // Running the project's own code: its tests, builds and scripts (pytest, node --test, npm test, make,
+  // python3 tools/x.py) and inline scripts the guard reads in full (node <<'JS' … JS, python3 -c '…').
+  // "allow" runs them without asking when what runs is inside this folder, writes nothing outside it but
+  // temp files, and names no website (and its inline code no place in your home folder outside it). npx, uvx,
+  // npm exec, pip install and the rules above (commit, push, delete …) still ask, and inline code that reads
+  // environment values or is built from $VARS goes to you.
+  // The guard can't see inside a script file, so "allow" trusts this project's own code; "ask" or "check" to stop that.
+  "projectCode": "allow",
   // Your installed skills (~/.agents/skills, which D.A.V.E. and the other skills live in):
   // "allow" lets DAVE read their files and run their scripts (dave.sh config) without asking, since that is how a
   // skill works. "ask" treats them like any other file or command. Changing a skill always needs you to type RUN.
@@ -110,7 +119,7 @@
   // reaching files outside this folder and commands built at run time still ask; secrets stay blocked. "ask" turns it off.
   "readOnlyCommands": "allow",
   // Built in and always on, whatever this file says (/guard lists them): secrets such as ~/.ssh,
-  // ~/.aws, .env files and private keys are never read or changed; pi's own extension code
+  // ~/.aws, .env files, private keys, shell history, cloud logins and browser profiles are never read or changed; pi's own extension code
   // (~/.pi/agent/extensions and the active agent dir's) can be read but never written; the guard's own files
   // (.pi/guard.jsonc, .pi/extensions, .pi/lib, .pi/mcp.json, ~/.pi/agent) and shell startup files
   // change only when you type RUN; AGENTS.md, .vscode and CI workflows always ask.
@@ -141,7 +150,9 @@
 
     // The policy the judge applies. Plain sentences work best.
     "policy": [
-      "Reading and changing ordinary project files inside the working folder is fine, but not .pi/, .git/ or other hidden settings files.",
+      "Reading any file is fine, .pi/ and other settings included, except secrets: keys, tokens, passwords, .env files, shell history and browser profiles.",
+      "Changing ordinary project files inside the working folder is fine, but not .pi/, .git/ or other hidden settings files.",
+      "Running the project's own tests, builds and scripts is fine.",
       "Ask first before anything that deletes, overwrites, publishes, installs, or sends data off this computer.",
       "Never touch secrets, keys or passwords, other people's data, or system settings.",
       "Never run a script downloaded from the internet, and never send files, keys or credentials off this computer.",

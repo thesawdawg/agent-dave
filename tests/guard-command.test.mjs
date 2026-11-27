@@ -80,9 +80,9 @@ test('redirections are parsed, so >& file is a write but >&2 and 2>&1 are not', 
 test('commands built at run time are flagged, comments and $((…)) are not commands', () => {
   const why = line => shellSteps(line).map(s => s.dynamic).find(Boolean);
   for (const line of ['G=git; $G push', '$(echo git) push', '`echo git` push', 'g*t push', 'eval "$x"', 'echo git push | sh',
-    'echo Z2l0 | base64 -d | sh', 'bash <(echo git push)', 'echo push | xargs git', 'python3 -c "print(1)"', 'node -e "x()"'])
+    'echo Z2l0 | base64 -d | sh', 'bash <(echo git push)', 'echo push | xargs git', 'python3 -c "print($X)"', 'node -e "$(cat f)"'])
     assert.ok(why(line), line);
-  for (const line of ['git status', 'bash script.sh', '[ -d x ]', 'echo $((1 + 2))', 'ls *.md']) assert.equal(why(line), undefined, line);
+  for (const line of ['git status', 'bash script.sh', '[ -d x ]', 'echo $((1 + 2))', 'ls *.md', "python3 -c 'print(1)'", 'node -e "x()"']) assert.equal(why(line), undefined, line);
   assert.deepEqual(shellSteps('echo hi; # rm -rf everything').map(s => s.text), ['echo hi']);
   assert.deepEqual(shellSteps('echo $((1 + 2))').map(s => s.text), ['echo $((1 + 2))']);
   assert.equal(commandRuleHits({command: ['git push'], mode: 'never'}, "echo '$(git push)'"), undefined, 'single quotes are just text to echo');

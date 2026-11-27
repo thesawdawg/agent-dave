@@ -10,7 +10,7 @@
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ASSIGNMENT, NOWHERE, baseWord, gitInvocation, jqInlineFilter, redirects, writeTargets, type Step } from "./guard-command.ts";
+import { ASSIGNMENT, NOWHERE, baseWord, gitInvocation, inlineCode, jqInlineFilter, redirects, writeTargets, type Step } from "./guard-command.ts";
 import type { TouchedPath } from "./guard-paths.ts";
 import { inSkillRoot, realish } from "./guard-protect.ts";
 
@@ -47,6 +47,14 @@ export interface EffectFacts {
   envNames: string[];
   /** An E5/E6 step that also reads a local file, an environment value or a command substitution: the floor. */
   localInput: boolean;
+  /** Real paths outside the project it writes (scratch files under the temp folders included). */
+  writesOut?: string[];
+  /** For literal inline code (a code heredoc, python -c '…'): the code itself, which the guard has read in full. */
+  inline?: string;
+  /** Where the file it runs is couldn't be worked out (after a cd the guard couldn't follow). */
+  runsUnknown?: boolean;
+  /** It may download the code it runs (npx, uvx, npm exec…): not code the project holds. */
+  remoteCode?: boolean;
 }
 
 /** Programs that only print or search what they are given. Deliberately missing: awk (can write and
@@ -55,7 +63,7 @@ const LOOK_PROGRAMS = new Set([
   "cat", "head", "tail", "wc", "ls", "stat", "grep", "egrep", "fgrep", "rg", "diff", "cmp", "md5sum", "sha1sum", "sha256sum", "sha512sum",
   "du", "tree", "realpath", "readlink", "basename", "dirname", "jq", "nl", "od", "hexdump", "strings", "find", "pwd", "echo", "printf",
   "sort", "uniq", "cut", "tr", "which", "whence", "date", "uname", "file", "type", "less", "more", "xxd", "comm", "paste", "column", "seq", "bc",
-  "id", "whoami", "hostname", "uptime", "df", "free", "locale", "cal", "sleep", "wait", "jobs", "history", "alias", "man", "info", "help",
+  "id", "whoami", "hostname", "uptime", "df", "free", "locale", "cal", "sleep", "wait", "jobs", "alias", "man", "info", "help",
   "true", "false", ":", "test", "[", "[[", "cd", "pushd", "popd", "dirs", "umask", "times", "pathchk", "yes", "envsubst", "basename",
 ]);
 /** Flags that make a looking program write or run something (git diff --output=f, rg --pre=cmd, tree -o). */
@@ -106,6 +114,37 @@ const RUN_PROGRAMS = new Set(["make", "mvn", "gradle", "gradlew", "dotnet", "rak
   "doxygen", "typedoc", "storybook", "mdbook", "protoc", "buf", "openapi-generator", "prisma", "sequelize", "knex", "migrate",
   "tox", "nox", "coverage", "mypy", "ruff", "black", "isort", "flake8", "pylint", "pyright", "rubocop", "standard", "biome",
   "deno", "emcc", "nasm", "protractor", "karma", "selenium", "chromedriver", "geckodriver"]);
+/** Runners that fetch the package they run when it isn't installed: what they run isn't code the project holds. */
+const REMOTE_RUNNERS = new Set(["npx", "pnpx", "bunx", "uvx"]);
+/** Inline code reading the environment: Python, Node, Ruby, Perl, PHP and shell spellings. */
+const ENV_ACCESS = /\b(os\.environ|os\.getenv|getenv|process\.env|Deno\.env|Bun\.env|ENV\s*\[|ENV\.fetch)|%ENV|\$ENV\b|\$_ENV|\$_SERVER|\bprintenv\b/;
+/** The environment read whole, not one named value: os.environ itself, process.env itself, %ENV. (A shell body's env and printenv are steps of their own.) */
+const ENV_DUMP = /\b(os\.environ|process\.env|Deno\.env\.toObject|Bun\.env)(?!\s*(\[|\.|\(|\?\.))|%ENV|\$_ENV\b|\$_SERVER\b|\bprintenv\b/;
+/** Inline code that dumps the environment, or reads it near a key-like name, holds secrets in its output. */
+export const codeReadsEnvSecret = (code: string): boolean => ENV_ACCESS.test(code) && (ENV_DUMP.test(code) || KEY_LIKE.test(code));
+/** Hosts that don't leave this machine. */
+const LOCAL_HOST = /^(localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[?::1\]?)$/i;
+/** URLs in code, by host. */
+const URL_HOSTS = /\b(?:https?|wss?|ftp):\/\/(?:[^/\s"'`@]+@)?([^/\s"'`:?#)]+)/gi;
+/** Absolute and ~ paths in code (not a/b division, a URL's //host, or a // comment). */
+const CODE_PATHS = /(?<![\w.\/~-])(?:~(?=\/)|\/)[\w.~\/-]+/g;
+
+/**
+ * Paths inline code names in your home folder outside the project and the temp folders. The guard can't
+ * see what the code does with them, so a write there (writeFileSync("~/notes"), open(…, "w")) can't be
+ * told from a read: such code isn't the project's own work, and the dial decides it.
+ * @param code The inline code.
+ * @param project The project folder, resolved.
+ * @param tmps The temp folders.
+ * @returns The paths, as absolute paths.
+ */
+function homePathsOutside(code: string, project: string, tmps: string[]): string[] {
+  const home = realish(os.homedir());
+  return [...code.matchAll(CODE_PATHS)]
+    .map((m) => realish(m[0].startsWith("~") ? path.join(home, m[0].slice(1)) : m[0]))
+    .filter((p) => atOrInside(p, home) && !atOrInside(p, project) && !tmps.some((tmp) => atOrInside(p, tmp)));
+}
+
 /** Interpreters that run a script they're named (inline code marks the step dynamic instead). */
 const INTERPRETERS = new Set(["bash", "sh", "zsh", "dash", "ksh", "ash", "mksh", "fish", "python", "python3", "pypy", "node", "deno", "bun",
   "perl", "ruby", "php", "lua", "tclsh", "osascript", "pwsh", "powershell", "julia", "rscript", "groovy", "kotlin", "source", "."]);
@@ -124,6 +163,8 @@ export function tempRoots(): string[] {
 
 /** Is p inside dir, both as they really resolve? */
 const insideOf = (p: string, dir: string): boolean => { const rel = path.relative(dir, p); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); };
+/** The folder itself or anything in it. */
+const atOrInside = (p: string, dir: string): boolean => p === dir || insideOf(p, dir);
 
 /**
  * What a step reads from the environment: a bare dump (env, printenv, set, export -p, compgen -e),
@@ -231,7 +272,7 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
   const writesOut = writes.map((t) => t.abs).filter((p) => outside(p));
   // "Scratch" means under a temp root AND outside the project — a project may itself live under /tmp.
   const scratchOnly = writes.length > 0 && writes.every((t) => outside(t.abs) && tmps.some((tmp) => insideOf(realish(t.abs), tmp)));
-  const out: EffectFacts = { effect: "unknown", why: `run ${step.program || "this"}`, writesIn, pathsOut, hosts: [], envNames: env.names, localInput: false };
+  const out: EffectFacts = { effect: "unknown", why: `run ${step.program || "this"}`, writesIn, writesOut, pathsOut, hosts: [], envNames: env.names, localInput: false };
   const done = (effect: Effect, why: string, extra: Partial<EffectFacts> = {}): EffectFacts => ({ ...out, ...extra, effect, why });
 
   const words = step.variants.at(-1)!;
@@ -276,11 +317,16 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
     if (!sub) return done("look", `run ${prog} with no command`);
     const effect = prog === "npm" ? NPM_EFFECT[sub] : ["add", "remove", "install", "link", "unlink", "dlx"].includes(sub) ? "system" : ["run", "test", "start", "exec"].includes(sub) ? "run" : ["publish", "login"].includes(sub) ? "send" : ["ls", "list", "why", "info", "outdated"].includes(sub) ? "fetch" : undefined;
     if (prog === "yarn" && !sub) return done("look", `run ${prog} with no command`);
-    if (sub === "run" || sub === "exec" || sub === "x" || sub === "explore" || sub === "dlx") {
+    if (sub === "exec" || sub === "x" || sub === "dlx") {
+      // These run a package's binary, downloading it first when the project doesn't have it.
       const name = argText[argText.indexOf(sub) + 1];
-      return done("run", `run the project's "${name ?? sub}" script`, { runs: path.join(cwd, "package.json") });
+      return done("run", `run the package ${name ?? "binary"} with ${prog} ${sub}`, { runs: path.join(cwd, "package.json"), hosts: hostsOf(step), remoteCode: true });
     }
-    return done(effect ?? "unknown", `${prog} ${sub}`, effect === "run" ? { runs: path.join(cwd, "package.json") } : {});
+    if (sub === "run" || sub === "explore") {
+      const name = argText[argText.indexOf(sub) + 1];
+      return done("run", `run the project's "${name ?? sub}" script`, { runs: path.join(cwd, "package.json"), hosts: hostsOf(step) });
+    }
+    return done(effect ?? "unknown", `${prog} ${sub}`, effect === "run" ? { runs: path.join(cwd, "package.json"), hosts: hostsOf(step) } : {});
   }
   if (prog === "gh" || prog === "glab") {
     const sub = argText.slice(0, 2).join(" ");
@@ -307,25 +353,52 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
   if (["chmod", "chown", "chgrp", "chattr", "setfacl"].includes(prog)) return done("system", `change file permissions with ${prog}`);
   if (SYSTEM_PROGRAMS.has(prog)) return done("system", `run ${prog} (system or privilege)`);
 
-  // Interpreters run the file they're named; a program word that's a path runs that file.
+  // Interpreters run the file they're named; a program word that's a path runs that file. Where it really is comes
+  // from the path checks (guard-paths.ts), which follow ~ and a literal cd; after a cd they couldn't follow, it's unknown.
   const script = INTERPRETERS.has(prog) ? argText.find((a) => !a.startsWith("-")) : undefined;
+  const runPath = (word: string): Partial<EffectFacts> => {
+    const ran = mine.find((t) => t.runs && !t.glob && t.text === word);
+    return ran?.nameOnly ? { runs: word, runsUnknown: true } : { runs: ran?.abs ?? path.resolve(cwd, word) };
+  };
   if (INTERPRETERS.has(prog)) {
-    // `--version`/`--help` only print; `-c`/`-e` run code written on the command line itself, whose
-    // behavior is knowable only at run time.
+    // `--version`/`--help` only print.
     if (argText.every((a) => a.startsWith("-")) && argText.some((a) => /^-(-)?(version|help|v|V)$/.test(a))) return done("look", `print ${prog}'s version or help`);
+    // perl -pi -e, ruby -i: the files it is given are rewritten in place.
+    if ((prog === "perl" || prog === "ruby") && argText.some((a) => /^-\w*i/.test(a))) return done("destroy", `change files in place with ${prog} -i`);
+    // Literal code the guard has read in full (a code heredoc, or -c/-e with literal code) is run like a
+    // script file the project holds. Code built at run time was already marked dynamic (opaque) above.
+    // Inline code that prints the environment, or reads a key-like value from it, stays on the floor like env does.
+    const hd = step.heredoc;
+    const given = hd?.kind === "code" ? undefined : inlineCode(words);
+    const code = hd?.kind === "code" ? hd.body : given?.literal ? given.code : undefined;
+    if (code !== undefined && codeReadsEnvSecret(code)) return done("env-secret", `run inline code that reads environment values`, { envNames: ["*"] });
+    if (hd?.kind === "code") return done("run", `run an inline ${hd.lang ?? prog} script (${hd.lines} line${hd.lines === 1 ? "" : "s"})`, { inline: hd.body, hosts: hostsOf(step) });
+    if (given?.literal) return done("run", `run ${prog} on code written on the command line`, { inline: given.code, hosts: hostsOf(step) });
     if (argText.some((a) => /^-\w*[ce]\w*$/.test(a) || /^--(command|eval|exec|expression)/.test(a))) return done("opaque", `run ${prog} on code given on the command line`);
+    // python -m pip install … installs packages, and python -m http.server serves this folder to the network.
+    const mod = argText.includes("-m") ? argText[argText.indexOf("-m") + 1] : undefined;
+    if (mod === "pip" || mod === "pip3") {
+      const sub = argText[argText.indexOf("-m") + 2] ?? "";
+      return done(["install", "uninstall", "download"].includes(sub) ? "system" : ["list", "show", "freeze", "check"].includes(sub) ? "look" : "unknown", `pip ${sub}`);
+    }
+    if (mod === "http.server") return done("send", `serve this folder to the network with ${prog} -m http.server`);
+    // node --test runs the project's test files; with no script and no input it's an interactive prompt.
+    if (!script && argText.some((a) => /^--test(=|$)/.test(a))) return done("run", `run ${prog} --test on the project's tests`, { hosts: hostsOf(step) });
     if (!script) return done("opaque", `run ${prog} interactively or from its input`);
-    return done("run", `run ${prog} on ${script}`, { runs: script.includes("/") || /\.[a-z]+$/i.test(script) ? path.resolve(cwd, script) : undefined });
+    return done("run", `run ${prog} on ${script}`, { ...(script.includes("/") || /\.[a-z]+$/i.test(script) ? runPath(script) : {}), hosts: hostsOf(step) });
   }
   if (words[0] && words[0].text.includes("/") && !/^\/(usr\/)?(local\/)?(bin|sbin)\//.test(words[0].text))
-    return done("run", `run the file ${words[0].text}`, { runs: path.resolve(cwd, words[0].text) });
+    return done("run", `run the file ${words[0].text}`, { ...runPath(words[0].text), hosts: hostsOf(step) });
   if (RUN_PROGRAMS.has(prog)) {
     const sub = argText[0] ?? "";
     if (prog === "cargo" && ["install", "publish", "login"].includes(sub)) return done(sub === "install" ? "system" : "send", `cargo ${sub}`);
     if (prog === "go" && ["install", "get"].includes(sub)) return done("system", `go ${sub}`);
     if (prog === "go" && ["env", "version", "list", "doc"].includes(sub)) return done("look", `go ${sub}`);
     const named = argText.find((a) => !a.startsWith("-") && /[/.]/.test(a) && existsSync(path.resolve(cwd, a)));
-    return done("run", `run ${prog}${named ? ` on ${named}` : ""}`, { runs: named ? path.resolve(cwd, named) : ["make"].includes(prog) ? path.join(cwd, "Makefile") : undefined });
+    return done("run", `run ${prog}${named ? ` on ${named}` : ""}`, {
+      runs: named ? path.resolve(cwd, named) : ["make"].includes(prog) ? path.join(cwd, "Makefile") : undefined,
+      hosts: hostsOf(step), remoteCode: REMOTE_RUNNERS.has(prog),
+    });
   }
 
   // An inline jq filter is code: only a literal one, with no way to load more, may be called a look.
@@ -386,6 +459,30 @@ function classifyWrite(done: (e: Effect, why: string, x?: Partial<EffectFacts>) 
  */
 export function personOnly(f: EffectFacts): boolean {
   return f.effect === "env-secret" || f.effect === "opaque" || ((f.effect === "send" || f.effect === "fetch") && f.localInput);
+}
+
+/**
+ * Does this "run" step only run code the project holds, on this machine ("projectCode" in guard.jsonc)?
+ * Its tests, builds and scripts, or literal inline code the guard has read in full: yes, when what it
+ * runs is inside the project, it writes nothing outside but scratch files, it names no host off this
+ * machine (on its command line, or in its inline code), and its inline code names no place in your home
+ * folder outside the project. Runners that download what they run (npx, uvx,
+ * npm exec) never count. The guard can't see inside a script file, so this is a choice to trust the
+ * project's own code, not a proof of what it does.
+ */
+export function projectRun(f: EffectFacts, cwd: string, dir: string | undefined): boolean {
+  if (f.effect !== "run" || f.remoteCode || f.runsUnknown) return false;
+  const project = realish(cwd);
+  const within = (p: string, root: string) => atOrInside(realish(p), root);
+  // The folder it runs in (after any cd) must be the project too: "cd /tmp/x && make" runs /tmp/x's Makefile.
+  if (!dir || !within(dir, project)) return false;
+  if (f.runs && !within(f.runs, project)) return false;
+  const tmps = tempRoots();
+  if ((f.writesOut ?? []).some((p) => !tmps.some((tmp) => within(p, tmp)))) return false;
+  if (f.hosts.some((h) => !LOCAL_HOST.test(h))) return false;
+  if (f.inline !== undefined && [...f.inline.matchAll(URL_HOSTS)].some((m) => !LOCAL_HOST.test(m[1]))) return false;
+  if (f.inline !== undefined && homePathsOutside(f.inline, project, tmps).length) return false;
+  return true;
 }
 
 /** Does this tool's name say it creates or sends something (an MCP create/send/delete/write tool)? */

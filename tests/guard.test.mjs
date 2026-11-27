@@ -324,8 +324,8 @@ test('the judge can never allow a command built at run time; one that spells out
     assert.equal(seen.at(-1).command, 'npm run build', 'the judge never sees comments');
   } finally { globalThis.fetch = real; }
   const open = scripted({rules: [], otherCommands: 'allow'}, ['No']);
-  await open.call('bash', {command: 'python3 -c "print(1)"'});
-  assert.equal(open.asked.length, 1, 'inline code asks even when other commands are allowed');
+  await open.call('bash', {command: 'python3 -c "print($CODE)"'});
+  assert.equal(open.asked.length, 1, 'inline code built at run time asks even when other commands are allowed');
 });
 test('steps that are not allowed come first in full, and hidden characters are called out', async () => {
   const h = scripted({rules: [{command: 'echo', mode: 'allow'}, {command: 'curl -d', mode: 'ask'}], otherCommands: 'ask'}, ['No']);
@@ -789,12 +789,33 @@ test('a heredoc write to a protected destination is still blocked outright', asy
 });
 
 test('headers outside the supported forms are not grouped and stay conservative', async () => {
-  for (const command of ["python3 -u <<'PY'\nprint(1)\nPY", "python3 x.py <<'PY'\nprint(1)\nPY", "cat <<'EOF' extra > out.txt\nx\nEOF",
+  for (const command of ["python3 x.py <<'PY'\nprint(1)\nPY", "cat <<'EOF' extra > out.txt\nx\nEOF",
     "ls && cat > out.txt <<'EOF'\nx\nEOF", "cd docs && cat > out.txt <<'EOF'\nx\nEOF", "cat >~nobody/out <<'E'\nx\nE"]) {
     const h = scripted(heredocCfg, ['No']);
     await h.call('bash', {command});
     assert.doesNotMatch(h.asked.map(a => a.prompt).join('\n'), /Run inline Python|Write (to |or appends to )?out/, command);
   }
+});
+
+test('projectCode: tests, builds and literal inline scripts run unasked; secrets, the network and other folders still stop them', async () => {
+  const cfg = {rules: [{command: ['git commit', 'npm install'], mode: 'ask'}], otherCommands: 'check', projectCode: 'allow', readOutsideThisFolder: 'allow'};
+  const h = scripted(cfg, Array(9).fill('No'));
+  for (const command of [
+    "cd docs && node --input-type=module <<'JS'\nconst rows = [{name: 'prefers-reduced-motion', value: 'reduce'}];\nconsole.log(rows.map(r => `${r.name}:${r.value}`).join('\\n'));\nJS",
+    "python3 - <<'PY'\nimport json\nprint(json.dumps({'a': [1, 2]}))\nPY",
+    'node --test 2>&1; echo "exit=$?"', 'git diff --check && node --check a.js && .venv/bin/pytest -q', "python3 -c 'print(1)'",
+    'ls ~/.pi/agent/*.json', 'cat .pi/guard.jsonc', 'git -C . branch --show-current'])
+    assert.equal(await h.call('bash', {command}), undefined, command);
+  assert.equal(h.asked.length, 0, 'none of those asked');
+
+  assert.equal((await h.call('bash', {command: "python3 - <<'PY'\nprint(open('" + homedir() + "/.ssh/id_rsa').read())\nPY"}))?.block, true, 'a secret inline code names is still blocked');
+  assert.equal((await h.call('bash', {command: 'cat ~/.bash_history'}))?.block, true, 'shell history is a secret now');
+  assert.equal(h.asked.length, 0, 'blocked outright');
+  for (const command of ["python3 -c 'import os; print(os.environ)'", "node -e 'fetch(\"https://example.com/x\")'", 'cd /tmp && make', 'npx some-tool', 'git commit -m x', "python3 - <<PY\nprint('$HOME')\nPY",
+    `node -e 'require("fs").writeFileSync("${homedir()}/other-project/notes.md", "x")'`])
+    assert.equal((await h.call('bash', {command}))?.block, true, command);
+  assert.equal(h.asked.length, 7, 'each of those asked');
+  assert.ok(!h.asked.slice(0, 2).some(a => a.labels.some(l => l.startsWith('Yes, and'))), 'inline code offers nothing to save');
 });
 
 test('a compact redirect groups only when the redirections are their own words', async () => {

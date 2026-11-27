@@ -157,6 +157,10 @@
       "$ref": "#/definitions/mode",
       "description": "Reading a file outside this folder with the read, grep, find or ls tools. Secrets (~/.ssh, ~/.aws, .env files, private keys) are never readable, whatever this says."
     },
+    "projectCode": {
+      "$ref": "#/definitions/mode",
+      "description": "Running the project's own code: its tests, builds and scripts (pytest, node --test, npm test, make, python x.py) and literal inline code the guard has read in full (node <<'JS' … JS, python3 -c '…'). Applies only when what runs is inside this folder, it writes nothing outside but scratch files and names no host off this machine, and its inline code names no place in your home folder outside the project; npx, uvx and npm exec never count. Rules still win, and the ask-before-changes and ask-before-everything dials keep asking. Leave it out to let the dial decide."
+    },
     "installedSkills": {
       "type": "string",
       "enum": [
