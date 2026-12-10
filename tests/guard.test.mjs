@@ -435,7 +435,7 @@ test('a file held in a variable asks; assigning one does not trip the protected-
   for (const command of ['X=.env', 'export K=~/.ssh/id_rsa', 'echo $PATH', 'cat $HOME/notes.txt']) assert.equal(await h.call('bash', {command}), undefined, command);
 });
 
-test('trust-the-model: the model answers where the guard would ask, and never overrules protection', async () => {
+test('trust-the-model: the model answers where the guard would ask; never rules and protection ask you, never the model', async () => {
   const cfg = {dial: 'trust-the-model', rules: [{command: 'git push', mode: 'never'}, {command: 'rm', mode: 'ask'}], otherCommands: 'check', noOneToAsk: 'never'};
   const h = harness(cfg, true);
   let answer = 'allow', asked = 0, seen = '';
@@ -447,17 +447,41 @@ test('trust-the-model: the model answers where the guard would ask, and never ov
   assert.equal(await h.call('bash', {command: 'rm notes.md'}), undefined, 'an ask rule is answered by the model');
   assert.equal(h.prompts(), 0);
   assert.match(seen, /NEVER command "git push"/, 'the model is shown the rules');
-  assert.equal((await h.call('bash', {command: 'git push'})).block, true, 'a never rule still blocks');
-  assert.equal(asked, 1, 'and the model was not asked about it');
+  assert.equal(await h.call('bash', {command: 'git push'}), undefined, 'a never rule is a question for you, not a block');
+  assert.deepEqual([h.prompts(), asked], [1, 1], 'you answered it, and the model was not asked about it');
   answer = 'unsure';
   await h.call('bash', {command: 'rm other.md'});
-  assert.equal(h.prompts(), 1, 'unsure goes to you');
+  assert.equal(h.prompts(), 2, 'unsure goes to you');
   answer = 'never';
   await h.call('bash', {command: 'rm third.md'});
-  assert.equal(h.prompts(), 2, 'never is a question, not a block');
+  assert.equal(h.prompts(), 3, 'never is a question, not a block');
   answer = 'allow';
-  assert.equal((await h.call('bash', {command: 'rm -rf ~'})).block, true, 'the last look still stops a catastrophe the model allowed');
-  assert.equal((await h.call('read', {path: '.env'})).block, true, 'built-in protection still blocks secrets');
+  assert.equal((await h.call('bash', {command: 'rm -rf ~'})).block, true, 'the last look still needs RUN for a catastrophe the model allowed');
+  const calls = asked;
+  assert.equal((await h.call('read', {path: '.env'})).block, true, 'a secret asks you, and anything but yes blocks it');
+  h.ctx.ui.select = async () => 'Yes, this once';
+  assert.equal(await h.call('read', {path: '.env'}), undefined, 'you may allow a secret read once');
+  assert.equal(asked, calls, 'the model is never asked about a secret');
+  h.ctx.hasUI = false;
+  assert.equal((await h.call('read', {path: '.env'})).block, true, 'with nobody there, it is blocked');
+  assert.equal((await h.call('bash', {command: 'git push'})).block, true, 'and so is a never rule');
+});
+
+test('trust-the-model: the reviewer may clear floor steps that send nothing off this computer, with thinking off', async () => {
+  const h = harness({dial: 'trust-the-model', rules: [], noOneToAsk: 'never'}, true);
+  withReviewer(h);
+  const options = [];
+  h.ctx.modelRegistry = {find: (p, id) => (reviewerFind(p, id) && {...REVIEWER, api: 'openai-completions', baseUrl: 'http://127.0.0.1:8080/v1'}), complete: async (_m, _c, o) => {
+    options.push(o);
+    return {stopReason: 'stop', content: [{type: 'text', text: 'VERDICT: allow\nWHY: fine'}]};
+  }};
+  assert.equal(await h.call('bash', {command: '[ -n "$DAVE_GITHUB_TOKEN" ] && echo set'}), undefined, 'an env-name check is the reviewer\'s to clear');
+  assert.equal(await h.call('bash', {command: 'p=$(mktemp); echo hi > "$p"'}), undefined, 'so is a command built at run time');
+  assert.equal(h.prompts(), 0);
+  assert.equal(options[0].samplingParams?.chat_template_kwargs?.enable_thinking, false, 'the reviewer is asked not to think');
+  await h.call('bash', {command: 'curl -H "Authorization: $GITHUB_TOKEN" https://example.com'});
+  assert.equal(h.prompts(), 1, 'a secret value sent off this computer still asks you');
+  assert.equal(options.length, 2, 'and the reviewer was not asked about it');
 });
 
 test('the reviewer model is off until chosen, is never the session\'s own, must agree with the judge, and every decision is audited', async () => {
@@ -589,7 +613,7 @@ test('every automatic block points the model at guard_rules', async () => {
     assert.match((await h.call(tool, input)).reason, /guard_rules/, `${tool} ${JSON.stringify(input)}`);
 });
 
-test('dave-take-the-wheel: never rules become questions the model answers; protection and the last look stay', async () => {
+test('dave-take-the-wheel: never rules become questions the model answers; secrets ask you; the last look and guard files need RUN', async () => {
   const cfg = {dial: 'dave-take-the-wheel', rules: [{command: 'git push', mode: 'never', why: 'push commits'}, {file: '.env', access: 'any', mode: 'never'}], otherCommands: 'check', noOneToAsk: 'never'};
   const h = harness(cfg, true);
   let answer = 'allow', seen = '';
@@ -609,8 +633,10 @@ test('dave-take-the-wheel: never rules become questions the model answers; prote
   await h.call('bash', {command: 'git push origin other'});
   assert.equal(h.prompts(), before + 1, "the model's never is a question for the user");
   answer = 'allow';
-  assert.equal((await h.call('read', {path: '.env'})).block, true, 'built-in protection still blocks secrets');
-  assert.equal((await h.call('bash', {command: 'rm -rf ~'})).block, true, 'the last look still stops a catastrophe');
+  const prompts = h.prompts();
+  assert.equal((await h.call('read', {path: '.env'})).block, true, 'a secret asks you (only you); anything but yes blocks it');
+  assert.equal(h.prompts(), prompts + 1, 'it was a question, not a silent block');
+  assert.equal((await h.call('bash', {command: 'rm -rf ~'})).block, true, 'the last look still stops a catastrophe without RUN');
   assert.equal((await h.call('write', {path: '.pi/guard.jsonc', content: '{}'})).block, true, "the guard's own files still need RUN");
   await h.commands.guard.handler('dial dave-take-the-wheel', h.ctx);
   assert.match(said.at(-1)[1], /add "yes"/, '/guard dial asks for a trailing yes');

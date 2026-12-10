@@ -18,10 +18,11 @@
   //   "ask-before-anything-leaves"  only the rules below (recommended)
   //   "trust-the-model"             where a call would ask, the reviewer model you chose (/guard models;
   //                                 none by default) checks it in a clean session and can allow it. Never
-  //                                 the model DAVE itself is using. Unsure or no reviewer: you are asked
+  //                                 the model DAVE itself is using. Unsure or no reviewer: you are asked.
+  //                                 Nothing is blocked outright: "never" rules and secrets ask you (only you)
   //   "dave-take-the-wheel"         MORE AUTONOMOUS, MORE RISK: also turns every "never" into a question
-  //                                 that model answers, so it can do what you blocked. Secrets, the guard's
-  //                                 own files and catastrophic commands still stop it. Supervised work only.
+  //                                 that model answers, so it can do what you blocked. Secrets ask you; the
+  //                                 guard's own files and catastrophic commands need RUN. Supervised work only.
   "dial": "ask-before-anything-leaves",
 
   // A "never" rule always wins. Otherwise rules are checked top to bottom and the FIRST match decides.
