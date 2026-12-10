@@ -5,7 +5,8 @@
 // Order of evaluation: "never" rules, then "ask"/"check" rules (an approval may beat an ask rule
 // only when it records that rule's id), then approvals, then "allow" rules, then the effect.
 // The effect's own floor — environment values, opaque commands, sends and network steps fed by
-// local input — asks a person and can't be cleared by a checker or a saved answer.
+// local input — asks a person and can't be cleared by a saved answer. Under the trusting dials the
+// reviewer may answer the floor steps that send nothing off this computer (reviewerMayClear).
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { allowable, baseWord, commandRuleHits, globRe, readOnlyStep, shellSteps, stepRuleHits, type Span, type Step } from "./guard-command.ts";
@@ -13,9 +14,9 @@ import { cdTarget, shellPaths, toolPaths, type TouchedPath } from "./guard-paths
 import { skillUse } from "./guard-skills.ts";
 import { agentFileAccess, inAgentSkills, inSkillRoot, realish } from "./guard-protect.ts";
 import { patternMatches } from "./guard-pattern.ts";
-import { effectsOf, personOnly, projectRun, sendsOffMachine, tempRoots, type EffectFacts } from "./guard-effects.ts";
+import { effectsOf, personOnly, projectRun, reviewerMayClear, sendsOffMachine, tempRoots, type EffectFacts } from "./guard-effects.ts";
 import { covers, type Approval } from "./guard-approvals.ts";
-import { fileMatches, toolMatches, STRICTNESS, type Config, type Decision, type Mode, type Rule, type StepDecision } from "./guard-config.ts";
+import { fileMatches, isTrusting, toolMatches, STRICTNESS, type Config, type Decision, type Mode, type Rule, type StepDecision } from "./guard-config.ts";
 
 export const SHELLS = new Set(["bash", "powershell"]);
 export const WRITES = new Set(["write", "edit"]);
@@ -58,8 +59,12 @@ export function toolEffect(toolName: string, touched: TouchedPath[], cwd: string
 
 /** What a classified effect means under this config's dial and settings (spec D2's effect-by-dial table). */
 function outcome(fx: EffectFacts, config: Config): { mode: Mode; why: string; source: string; personOnly?: boolean } {
-  // The floor first: only a person may clear these, whatever the dial, a checker or a saved answer says.
-  if (personOnly(fx)) return { mode: "ask", personOnly: true, why: fx.why, source: `the floor: ${fx.why}, so only you can say yes` };
+  // The floor first: a saved answer never clears it. Under the trusting dials the reviewer may answer the part
+  // that sends nothing off this computer (reviewerMayClear); everything else needs a person.
+  if (personOnly(fx)) {
+    if (isTrusting(config.dial) && reviewerMayClear(fx)) return { mode: "check", why: fx.why, source: `the floor, which dial "${config.dial}" lets the reviewer answer` };
+    return { mode: "ask", personOnly: true, why: fx.why, source: `the floor: ${fx.why}, so only you can say yes` };
+  }
   // dave-take-the-wheel skips the classifier outright; the built-in protection and the last look still run.
   if (config.dial === "dave-take-the-wheel") return { mode: "allow", why: fx.why, source: `dial "${config.dial}"` };
   if (config.dial === "ask-before-everything") return { mode: "ask", why: fx.why, source: `dial "ask-before-everything"` };
@@ -197,9 +202,12 @@ export function decide(config: Config, toolName: string, input: Record<string, u
       }
       // The floor: a person only. It stands ahead of approvals, allow rules, otherCommands and every
       // checker — a "check" rule or a saved answer can never clear an opaque or secret-bearing step.
+      // Under the trusting dials the reviewer may answer floor steps that send nothing off this computer.
       if (personOnly(facts)) {
-        if (askRule) return { ...at, ...rule(askRule.r, askRule.hits), personOnly: true, hits: askRule.hits, effect: facts };
-        return { ...at, mode: "ask" as const, personOnly: true, why: facts.why, source: `the floor: ${facts.why}, so only you can say yes`, hits: [{ start: step.start, end: step.end }], effect: facts };
+        const reviewable = isTrusting(config.dial) && reviewerMayClear(facts);
+        if (askRule) return { ...at, ...rule(askRule.r, askRule.hits), personOnly: !reviewable || undefined, hits: askRule.hits, effect: facts };
+        const o = outcome(facts, config);
+        return { ...at, mode: o.mode, personOnly: o.personOnly, why: o.why, source: o.source, hits: [{ start: step.start, end: step.end }], effect: facts };
       }
       if (askRule) {
         const free = approved(step, facts, askRule.r.id);

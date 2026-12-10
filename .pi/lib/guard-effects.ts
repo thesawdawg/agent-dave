@@ -55,6 +55,8 @@ export interface EffectFacts {
   runsUnknown?: boolean;
   /** It may download the code it runs (npx, uvx, npm exec…): not code the project holds. */
   remoteCode?: boolean;
+  /** A floor step (env-secret, opaque) whose program or words could reach the network. */
+  network?: boolean;
 }
 
 /** Programs that only print or search what they are given. Deliberately missing: awk (can write and
@@ -281,9 +283,11 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
   const args = words.slice(1);
   const argText = args.map((w) => w.text);
 
-  // The floor first: environment values and commands only decided at run time always reach a person.
-  if (env.dump || env.keyLike.length) return done("env-secret", env.dump ? "print all environment values" : `print ${env.keyLike.map((n) => "$" + n).join(", ")}`, { envNames: env.dump ? ["*"] : env.names });
-  if (step.dynamic) return done("opaque", `run a command that's only decided when it runs (${step.dynamic})`);
+  // The floor first: environment values and commands only decided at run time. Whether the step could
+  // also reach the network decides who may answer it under the trusting dials (see reviewerMayClear).
+  const net = SEND_PROGRAMS.has(prog) || FETCH_PROGRAMS.has(prog) || hostsOf(step).length > 0;
+  if (env.dump || env.keyLike.length) return done("env-secret", env.dump ? "print all environment values" : `print ${env.keyLike.map((n) => "$" + n).join(", ")}`, { envNames: env.dump ? ["*"] : env.names, network: net });
+  if (step.dynamic) return done("opaque", `run a command that's only decided when it runs (${step.dynamic})`, { network: net });
   if (mine.some((t) => /^\/proc\/[^/]+\/environ$/.test(t.abs))) return done("env-secret", "read a process's environment (/proc/*/environ)", { envNames: ["*"] });
   if (PRIVILEGE_WRAPPERS.has(wrapperProg)) return done("system", `run ${prog} with administrator rights`);
   if (prog === "find" && argText.some((a) => /^-(exec|execdir|ok|okdir)$/.test(a))) return done("opaque", "run a command find was given");
@@ -459,6 +463,15 @@ function classifyWrite(done: (e: Effect, why: string, x?: Partial<EffectFacts>) 
  */
 export function personOnly(f: EffectFacts): boolean {
   return f.effect === "env-secret" || f.effect === "opaque" || ((f.effect === "send" || f.effect === "fetch") && f.localInput);
+}
+
+/**
+ * The floor steps a reviewer model may answer under the trusting dials (trust-the-model, dave-take-the-wheel):
+ * environment names and commands built at run time that send nothing off this computer. Moving local data
+ * or a secret value to the network stays a person's. A saved answer still never covers any floor step.
+ */
+export function reviewerMayClear(f: EffectFacts): boolean {
+  return (f.effect === "env-secret" || f.effect === "opaque") && !f.network;
 }
 
 /**
