@@ -21,16 +21,13 @@
   //   "ask-before-everything"       ask before every tool call, even reading a file
   //   "ask-before-changes"          ask before commands, file edits and MCP tools that aren't read-only
   //   "ask-before-anything-leaves"  only the rules below (recommended)
-  //   "trust-the-model"             where a call would ask, the reviewer model you chose (/guard models;
-  //                                 none by default) checks it in a clean session and can allow it. Never
-  //                                 the model DAVE itself is using. Unsure or no reviewer: you are asked.
-  //                                 Nothing is blocked outright: "never" rules and secrets ask you (only you)
-  //   "dave-take-the-wheel"         MORE AUTONOMOUS, MORE RISK: also turns every "never" into a question
-  //                                 that model answers, so it can do what you blocked. Secrets ask you; the
-  //                                 guard's own files and catastrophic commands need RUN. Supervised work only.
+  //   "trust-the-model"             a reviewer may answer eligible checks
+  //   "dave-take-the-wheel"         unmatched calls may run automatically
+  // Explicit asks, prohibitions and built-in protections still apply on every dial.
+  // Per-model read grants are off by default. Use /guard models trust in Pi.
   "dial": "ask-before-anything-leaves",
 
-  // A "never" rule always wins. Otherwise rules are checked top to bottom and the FIRST match decides.
+  // Strongest matching rule wins: never, ask, check, allow. The first of equal strength wins.
   //   "mode": "allow"  run it        "ask"  ask you first        "never"  block it
   //           "check"  let the judge model decide (see "judge" at the bottom)
   //   "why":           finishes the sentence "DAVE wants to ..." in the question
@@ -88,11 +85,7 @@
     // { "command": ["npm install", "pip install", "uv add"], "mode": "ask", "why": "install packages" },
     // { "tool": "create_issue", "mode": "ask", "why": "open a ticket" },
     // { "file": "*.pem", "access": "any", "mode": "never", "why": "touch a private key" },
-    // An "allow" rule only works ABOVE the rule it makes an exception to, because the first match wins,
-    // and it covers a command line only if every command in it is allowed. "Always allow" in the
-    // guard's question adds rules like this at the top for you.
-    // To let DAVE clear node_modules without asking, move this line above the "delete files" rule:
-    // { "command": "rm -rf node_modules", "mode": "allow" },
+    // A broad allow cannot override an explicit ask, check or never rule.
   ],
 
   // Shell commands no rule above matched. Leave it out to let the dial decide, or set
@@ -130,8 +123,7 @@
   // (.pi/guard.jsonc, .pi/extensions, .pi/lib, .pi/mcp.json, ~/.pi/agent) and shell startup files
   // change only when you type RUN; AGENTS.md, .vscode and CI workflows always ask.
   // Native read/edit/write tools may still touch the agent dir's skills/ and top-level AGENTS.md-style notes.
-  // Reads of files outside this folder always use "readOutsideThisFolder" above, whichever rule or
-  // dial would have answered.
+  // Trusted model reads may skip ordinary prompts. Explicit rules still apply.
   // MCP tools whose server says they destroy or overwrite something.
   "destructiveTools": "ask",
   // A command with several steps (a && b, a | b, a; b) that need an answer: "whole" asks one question for the

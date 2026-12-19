@@ -54,12 +54,12 @@
         "Ask before every tool call, even reading a file.",
         "Ask before shell commands, file edits and MCP tools that aren't read-only.",
         "Only the rules decide. Recommended.",
-        "Where a call would ask, a model in a clean session checks it against the rules first and can allow it. Unsure goes to the judge, then to you. \"never\" rules, built-in protection and the last look still apply.",
-        "MORE AUTONOMOUS, MORE RISK. Like trust-the-model, but \"never\" rules become questions the model answers too, so it can do things you blocked. Built-in protection (secrets, the guard's own files) and the last look still apply. Use it for supervised work you can undo."
+        "A reviewer may answer eligible checks. Explicit asks and prohibitions still apply.",
+        "Unmatched calls may run automatically. Explicit asks and prohibitions still apply."
       ]
     },
     "rules": {
-      "description": "A \"never\" rule always wins. Otherwise rules are checked top to bottom and the first match decides.",
+      "description": "Rule priority is never, ask, check, allow. The first of equal strength wins.",
       "type": "array",
       "items": {
         "type": "object",

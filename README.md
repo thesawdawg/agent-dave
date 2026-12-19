@@ -61,7 +61,7 @@ Skills are folders in `.pi/skills/`, each with a `SKILL.md` DAVE opens only when
 ### Safety interlock
 `AGENTS.md` *asks* DAVE to check with you before deleting, sending or publishing. [guard.ts](.pi/extensions/guard.ts) *enforces* it, whatever the model decides. Its rules live in [.pi/guard.jsonc](.pi/guard.jsonc), a short file you edit in VS Code. It's read before every tool call, so a change works as soon as you save.
 
-Each rule picks a **mode**: `allow` runs it, `ask` asks you first, `never` blocks it. A `never` rule always wins; otherwise rules are checked top to bottom and the first match decides. An `allow` command rule covers a command line only if every command in it is allowed, so `pip install x && rm -rf ~` isn't waved through by a rule for `pip install`. Out of the box:
+Each rule picks a **mode**: `allow` runs it, `ask` asks you first, `never` blocks it. For overlapping rules the order is `never`, `ask`, `check`, then `allow`. The first match within a mode wins. An `allow` command rule covers a command line only if every command in it is allowed, so `pip install x && rm -rf ~` isn't waved through by a rule for `pip install`. Out of the box:
 
 - **Never:** reading or changing `.env` (and the other built-in secrets below).
 - **Ask first:** `git push`, `sudo` and friends, `chmod 777`, changes to `.git/`, dependency installs, commits, deleting files, sending data to a website, `scp`/`ssh`/mail, changing files outside this folder, and MCP tools their server marks as destructive.
@@ -76,28 +76,21 @@ The `"dial"` at the top of the file decides everything no rule matches, using on
 
 When the guard asks about a shell command, you can answer **Yes, once**, **Yes, for the rest of this session**, **No**, or save your answer: **Always allow** or **Always block** adds a rule at the top of `.pi/guard.jsonc`, for that exact command or for any command starting the same way (such as `pip install`). Each saved rule gets a dated comment, so you can find and delete it in VS Code. Too many questions? **Turn the dial…** switches the dial for this session (or saves it in `.pi/guard.jsonc`) and decides the waiting call again. It says when a rule or setting asked, because then only `trust-the-model` and `dave-take-the-wheel` change it. Under those two dials nothing is blocked outright: your `never` rules and the built-in protection become questions (see below), and the last look still needs `RUN`. `/guard dial` lists the settings, `/guard dial <setting>` sets one for the session, and `/guard dial <setting> save` keeps it.
 
-A command with several steps (`a && b`, or `if …; then …; fi`) is decided step by step: each step by the first rule that matches it, and the strictest step decides. The card lists the steps. **Always allow** and patterns save a rule for the risky step, such as `rm -r -- tests`, so the rule works the next time that step turns up in another command. Allow rules never cover a step that writes a file through `>`, or that runs `$(…)` inside double quotes. In the follow-up cards, **Back** returns to the question.
+A command with several steps (`a && b`, or `if …; then …; fi`) is decided step by step: each step by its strongest matching rule, and the strictest step decides. The card lists the steps. **Always allow** and patterns save a rule for the risky step, such as `rm -r -- tests`, so the rule works the next time that step turns up in another command. Allow rules never cover a step that writes a file through `>`, or that runs `$(…)` inside double quotes. In the follow-up cards, **Back** returns to the question.
 
 Each question is a card. Nothing on it is cut off: long commands, paths and labels wrap in full, and a card taller than your terminal scrolls (**PgUp**/**PgDn**) with the choices always pinned at the bottom; it opens on the highlighted line that triggered the rule. It shows the command with the words that triggered the rule highlighted, and the rule itself as written in `.pi/guard.jsonc`, with its line number. For a command no rule covers, it highlights the parts no allow rule covers. **Explain command** asks a model what the command will actually do, in a clean session that sees only the command, not DAVE's chat. Its answer opens in a reading view — ↑↓ scroll it a line at a time, **PgUp**/**PgDn** a page, **Esc** or Enter goes back to the card — and it never answers the question; after it, the button reads *Read explanation* and reopens the same answer without asking the model again. It uses DAVE's current model, or the one named in `"explainer": "provider/model"` in `.pi/guard.jsonc`. When the guard blocks something on its own (a `never` rule, the judge, or nobody there to ask), a read-only red card in the chat says what was blocked and why. `/guard explain` explains the last blocked call, and `/guard explain <command>` explains any command. While the guard waits on the judge or the explainer, a spinner above the editor shows how long it has taken so far.
 
-#### The `trust-the-model` dial
-With `"dial": "trust-the-model"`, the model decides for itself where the guard would otherwise ask you: calls no rule matches, calls an `ask` rule matches, and `"mode": "check"` rules. For each one, the guard asks the **reviewer model** you chose (see [Reviewer model, judge and audit](#reviewer-model-judge-and-audit-per-user)) in a clean session whether the call complies with your rules and policy. Until you choose one, nothing is asked of a model and the call asks you. That session sees only the call, the folder, your rules and your `judge.policy` lines, not DAVE's chat, so DAVE can't talk it into a yes.
+#### Trust a model for reads
 
-- **allow** runs the call, and a one-line note says what the model said.
-- **ask, unsure, or no answer** asks you; with nobody to ask, it's blocked. If the judge is also switched on for these calls, both must allow: the stricter answer wins.
-- **never** becomes a question for you, marked as flagged, without an *Always allow* option.
-- A command built at run time (`$VAR`, `eval`, `p=$(mktemp); … "$p"`) or one that only checks or prints environment values goes to the model too, as long as it reaches no network. One that could send a file, a secret value or other local data off this computer always asks you. None of these can be saved as *Always allow*.
+Read trust starts **off**, including for localhost and LAN addresses. Run `/guard models trust` in interactive Pi, select a model, check the provider, ID and endpoint, and confirm. Run the same command to revoke. Esc cancels. `/guard models` shows the active model’s status. You do not need a second model.
 
-Nothing is blocked outright under this dial: the strictest answer is a question. Your `never` rules, reads of secrets (`.env`, keys) and writes to Pi's read-only extensions ask **you**, never the model, and your answer covers that one call. The guard's own files and the catastrophic-command last look still need you to type `RUN`. With nobody there to ask, all of these are blocked.
+A grant lets verified native reads and plain Bash file reads skip ordinary read prompts across projects. Explicit rules, built-in protections and outside-read prohibitions still apply. Writes, redirects, execution and network calls keep their normal policy. Untrusted models follow the existing policy, which already permits many reads. To see the difference safely, compare the decision source in `/guard test-read ../notes.md` before and after granting trust.
 
-The reviewer is asked with thinking turned off (on llama.cpp, vLLM and other OpenAI-compatible servers), is loaded when the session starts or the dial turns to a trusting setting, and gets up to 2 minutes when it may be cold (30 seconds when it answered in the last 9 minutes). Esc stops the wait. A model can still be wrong or manipulated, so this setting suits work you'd otherwise approve in bulk, not unattended runs on a machine you care about.
+Pi saves the per-user `modelTrust` list in `~/.pi/agent/guard-models.json`. Only an exact provider, model ID and normalized HTTP(S) base URL with `trustedModel: true` qualifies. Endpoints with credentials, query strings or fragments are ineligible. Revocation affects subsequent calls. Previously read data remains in the conversation. **Start a fresh session before switching providers.** The guard checks the configured endpoint and cannot detect forwarding inside the server.
 
-#### The `dave-take-the-wheel` dial (more autonomous, more risk)
-`"dial": "dave-take-the-wheel"` works like `trust-the-model`, plus it turns every `never` rule and `never` setting into a question the model answers too. A model that says yes lets DAVE do what you blocked, such as `git push`, `sudo` or `chmod 777`. That model can be wrong, or misled by text DAVE has read, so use it for supervised work you can undo, with git as your undo button.
+#### Legacy reviewer dials
 
-- **Still enforced, as questions:** nothing is blocked outright. Secrets and Pi's read-only extensions ask you (only you); the guard's own files and the catastrophic-command last look need you to type `RUN`; AGENTS.md and CI files always ask. Nobody there to ask still means blocked.
-- **You're told:** a warning at session start, a footer reminder while it's on, and a confirmation when you pick it from **Turn the dial…** (`/guard dial dave-take-the-wheel` needs a trailing `yes`).
-- **The model's `never` verdict** still becomes a question for you, not a block.
+`trust-the-model` can route eligible checks to a configured reviewer. `dave-take-the-wheel` can allow unmatched operations without a review, so use it only for supervised work. Neither dial lets a model answer an explicit `ask` or override `never`. The guard blocks unanswered questions when nobody is available.
 
 Some protection is built in and can't be switched off from `.pi/guard.jsonc`. It keeps working if the file is broken or rewritten, and even with the guard off:
 - **Secrets** are never read or changed, by any tool or command: `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh`, `~/.netrc`, pi's key files in `~/.pi/agent`, `.env` files (not `.env.example`) and private keys (`*.pem`, `*.key`, `id_rsa`). A path is judged by where it really leads, so a symlink can't hide one, and a glob such as `cat .e*` counts when it would match one.
@@ -137,8 +130,9 @@ Which models look at your calls is your choice, kept in `~/.pi/agent/guard-model
 
 | Setting | Values | Default |
 |---|---|---|
+| `modelTrust` | `/guard models trust` to edit per-model read grants | none |
 | `modelCheck` | `off`, or `provider/model` | `off` |
-| `judge` | `off`, `check-rules-only` (only where a rule says `"check"`), `on` (also a second opinion on what the reviewer model checks) | `check-rules-only` |
+| `judge` | `off`, `check-rules-only` (only where a rule says `"check"`), `on` (legacy alias for check-rules-only) | `check-rules-only` |
 | `first` | `model` or `judge`: who is asked first | `model` |
 | `audit` | `on` or `off` | `on` |
 | `explainer` | `provider/model`, for the Explain button and *Suggest one for me (AI)* | this session's model |

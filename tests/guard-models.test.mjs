@@ -46,11 +46,11 @@ test('warnings climb with the risk, and the top level needs RUN', () => {
     > level({dial: 'dave-take-the-wheel', independence: 'different-endpoint', judgeActive: true}).level);
 });
 
-test('who is asked: the judge only where a rule says check unless turned on, and the stricter answer wins', () => {
+test('who is asked: only check decisions are eligible, and the stricter answer wins', () => {
   const ask = (settings, extra) => checkersFor({settings: {...MODEL_DEFAULTS, ...settings}, dial: 'trust-the-model', viaCheckRule: false, modelUsable: true, judgeConnected: true, ...extra});
-  assert.deepEqual(ask({}), ['model']);
-  assert.deepEqual(ask({judge: 'on'}), ['model', 'judge']);
-  assert.deepEqual(ask({judge: 'on', first: 'judge'}), ['judge', 'model']);
+  assert.deepEqual(ask({}), []);
+  assert.deepEqual(ask({judge: 'on'}), []);
+  assert.deepEqual(ask({judge: 'on', first: 'judge'}, {viaCheckRule:true}), ['judge', 'model']);
   assert.deepEqual(ask({}, {viaCheckRule: true}), ['model', 'judge']);
   assert.deepEqual(ask({judge: 'off'}, {viaCheckRule: true}), ['model']);
   assert.deepEqual(ask({}, {dial: 'ask-before-anything-leaves'}), []);

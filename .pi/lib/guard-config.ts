@@ -71,15 +71,11 @@ export const DIAL_HELP: Record<Dial, string> = {
   "ask-before-everything": "ask before every tool call, even reading a file",
   "ask-before-changes": "ask before commands, file edits and MCP tools that aren't read-only",
   "ask-before-anything-leaves": "only the rules below (recommended)",
-  "trust-the-model": "a model checks each call that would ask, and can allow it; nothing is blocked outright, never rules and secrets ask you",
-  "dave-take-the-wheel": "AUTONOMOUS: a model decides never rules too; nothing is blocked outright, secrets and the last look ask you",
+  "trust-the-model": "eligible checks may go to a model. Explicit asks and prohibitions still apply",
+  "dave-take-the-wheel": "AUTONOMOUS: unmatched calls may run automatically. Explicit asks and prohibitions still apply",
 };
 
-/**
- * The trusting dials. Under them nothing is blocked outright: the strictest answer is a question. Never
- * rules, built-in protection (secrets, read-only code) and checker refusals ask a person instead of
- * blocking; with nobody there to answer, a question is still blocked.
- */
+/** Legacy dials that support the reviewer for eligible checks. */
 export const isTrusting = (dial: Dial): boolean => dial === "trust-the-model" || dial === "dave-take-the-wheel";
 
 export const list = (v: unknown) => (v === undefined ? undefined : (Array.isArray(v) ? v : [v]).map(String).filter(Boolean));

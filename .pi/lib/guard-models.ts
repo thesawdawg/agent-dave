@@ -7,14 +7,16 @@
  */
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { parseGrants, type ReadGrant } from "./guard-model-trust.ts";
 
 export type Mode = "allow" | "ask" | "never";
-/** off: never. check-rules-only: only where a rule says "check". on: also a second opinion on what the model reviews. */
+/** off: never. check-rules-only: only where a rule says "check". on: legacy alias for check-rules-only. */
 export type JudgeUse = "off" | "check-rules-only" | "on";
 export type Checker = "model" | "judge";
 export type ModelSettings = {
   /** "off", or "provider/model": the model that reviews calls under trust-the-model and dave-take-the-wheel. */
   modelCheck: string;
+  modelTrust?: ReadGrant[];
   judge: JudgeUse;
   /** Which checker is asked first; the second is skipped once the first refuses. */
   first: Checker;
@@ -39,6 +41,11 @@ export function parseModelSettings(text: string | undefined): { settings: ModelS
     raw = parsed as Record<string, unknown>;
   } catch (error) {
     return { settings, problems: [`guard-models.json has a mistake (${(error as Error).message}); using the defaults (no reviewer model)`] };
+  }
+  if (raw.modelTrust !== undefined) {
+    const grants = parseGrants(raw.modelTrust);
+    if (grants) settings.modelTrust = grants;
+    else problems.push("Invalid or duplicate modelTrust entries. All trusted reads are disabled.");
   }
   if (raw.modelCheck !== undefined) {
     const v = String(raw.modelCheck).trim();
@@ -71,6 +78,7 @@ export function readModelSettings(file: string): { settings: ModelSettings; prob
 export function saveModelSettings(file: string, settings: ModelSettings): void {
   mkdirSync(path.dirname(file), { recursive: true });
   const body: Record<string, unknown> = { modelCheck: settings.modelCheck, judge: settings.judge, first: settings.first, audit: settings.audit };
+  if (settings.modelTrust) body.modelTrust = settings.modelTrust;
   if (settings.explainer) body.explainer = settings.explainer;
   writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
   if (process.platform !== "win32") chmodSync(file, 0o600);
@@ -143,7 +151,7 @@ export function riskOf(o: { dial: string; independence?: Independence; judgeActi
   if (o.independence && !o.judgeActive) { level += 1; notes.push("The judge is not part of the check, so one model is the only gate for these calls."); }
   if (o.dial === WHEEL) {
     level += 1;
-    notes.push(o.independence ? "dave-take-the-wheel lets that model answer your never rules too." : "dave-take-the-wheel is on, but no reviewer model is set, so those calls still ask you.");
+    notes.push("Unmatched commands may run automatically. Explicit asks and prohibitions still apply.");
     level = Math.max(level, 2);
   }
   const capped = Math.min(level, 4) as Risk["level"];
@@ -153,8 +161,9 @@ export function riskOf(o: { dial: string; independence?: Independence; judgeActi
 // ---------- who is asked, and how the answers combine ----------
 /** Which checkers look at a call, in the order they are asked. */
 export function checkersFor(o: { settings: ModelSettings; dial: string; viaCheckRule: boolean; modelUsable: boolean; judgeConnected: boolean }): Checker[] {
+  if (!o.viaCheckRule) return [];
   const model = o.modelUsable && (o.dial === "trust-the-model" || o.dial === WHEEL);
-  const judge = o.judgeConnected && (o.viaCheckRule ? o.settings.judge !== "off" : o.settings.judge === "on");
+  const judge = o.judgeConnected && o.settings.judge !== "off";
   const all: Checker[] = [...(model ? ["model" as const] : []), ...(judge ? ["judge" as const] : [])];
   return o.settings.first === "judge" ? all.reverse() : all;
 }
