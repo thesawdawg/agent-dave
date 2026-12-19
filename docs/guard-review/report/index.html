@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DAVE Guard · Security &amp; UX review</title>
+<style>
+:root{color-scheme:dark;--bg:#0a0d13;--panel:#10151f;--ink:#f2f5fc;--soft:#a7b3c8;--edge:#263041;--blue:#95aeff;--mint:#62e2c2;--red:#ff998c;--mono:ui-monospace,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+main,nav,footer{width:min(1120px,91%);margin:auto}
+header{position:sticky;top:0;background:#0a0d13f7;border-bottom:1px solid var(--edge);z-index:2}
+nav,.row,nav div,footer{display:flex;align-items:center;justify-content:space-between;gap:20px}
+nav{height:68px}nav div{gap:28px}a{color:var(--soft);text-decoration:none;font-size:14px}a:hover,a.active{color:var(--ink)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:750;letter-spacing:.1em;font-size:17px;color:white}
+.brand svg{width:28px;fill:var(--blue)}
+.hero{display:grid;grid-template-columns:1.45fr 1fr;align-items:center;padding:54px 0 45px;gap:16px}
+.eyebrow,small,code,.tag{font:13px/1.55 var(--mono)}
+.eyebrow{display:flex;align-items:center;gap:12px;color:var(--blue);font-weight:bold;letter-spacing:.12em;text-transform:uppercase}
+.eyebrow:before{content:"";width:26px;height:2px;background:currentColor}
+h1,h2,h3,p{margin:0}h1,h2,h3{line-height:1.15;letter-spacing:-.035em}
+h1{font-size:clamp(50px,6.8vw,88px);margin:16px 0 20px;letter-spacing:-.06em}
+h2{font-size:clamp(29px,3.6vw,42px);margin:11px 0 16px}
+h3{font-size:21px;margin:24px 0 10px}
+p,li,small,footer{color:var(--soft)}p+p{margin-top:14px}
+.hero p{font-size:clamp(17px,1.6vw,20px);max-width:590px}
+strong,b{color:var(--ink)}
+.meta{margin-top:25px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.meta small+small{border-left:1px solid #48546b;padding-left:12px}
+.art{width:100%;max-height:345px;overflow:visible}
+.spin{transform-origin:220px 170px;animation:orbit 70s linear infinite}
+@keyframes orbit{to{transform:rotate(360deg)}}
+section{border-top:1px solid var(--edge);padding:52px 0}
+.panel{background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:clamp(17px,3vw,32px);margin:26px 0 16px}
+.legend{font-size:14px;color:var(--soft);display:flex;gap:18px}
+.legend span:before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--blue);margin-right:7px}
+.legend span+span:before{background:var(--mint)}
+.chart{display:grid;grid-template-columns:185px 1fr;align-items:center;gap:10px 22px}
+.chart button{font:inherit;font-size:15px;cursor:pointer;color:var(--soft);text-align:left;border:1px solid transparent;background:none;padding:12px;border-radius:8px}
+.chart button:hover{color:white}
+.chart button[aria-pressed=true]{color:#dbe4ff;background:#1a2540;border-color:#394e82}
+.bars{padding:8px 0;background:repeating-linear-gradient(to right,#2a3445 0 1px,transparent 1px 25%)}
+.bar{display:flex;align-items:center;gap:10px;height:24px;font:14px var(--mono);color:var(--blue)}
+.bar+.bar{color:var(--mint)}
+.bar:before{content:"";width:calc(var(--n)*5%);height:12px;border-radius:0 4px 4px 0;background:currentColor;animation:rise .65s ease-out;transform-origin:left}
+@keyframes rise{from{transform:scaleX(0)}}
+output{display:block;color:#d3def1;border-top:1px solid var(--edge);padding-top:18px;margin-top:18px}
+.note{font-size:14px;max-width:90ch}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:32px}
+details{border-bottom:1px solid var(--edge);padding:18px 0}
+summary{display:flex;align-items:center;gap:14px;cursor:pointer;font-size:18px;font-weight:600;line-height:1.4;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"+";margin-left:auto;color:var(--blue);font-size:24px}
+details[open] summary:after{content:"−"}
+details p{margin:12px 0 8px;max-width:86ch}
+.tag{color:var(--red);background:#321d22;border-radius:5px;padding:3px 7px;text-align:center;min-width:66px}
+.med{color:#ffd38d;background:#302718}
+code{color:#c6d6ff;overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;text-align:left;margin:20px 0;font-size:15px}
+td,th{border-bottom:1px solid var(--edge);padding:13px 12px;vertical-align:top}
+th{font:13px var(--mono);color:var(--blue);background:var(--panel)}
+td{color:#c6cfdf}td:first-child{color:var(--ink)}
+ul,ol{padding-left:22px}li{margin:10px 0}li::marker{color:var(--blue)}
+.callout{border-left:3px solid var(--mint);padding-left:18px;margin:24px 0}
+footer{padding:24px 0 50px;border-top:1px solid var(--edge);font-size:14px}
+:focus-visible{outline:3px solid var(--mint);outline-offset:4px}
+@media(max-width:760px){
+nav{height:auto;align-items:flex-start;flex-direction:column;padding:11px 0;gap:8px}nav div{width:100%;gap:4px}nav a{font-size:13px}html{scroll-padding-top:96px}
+.hero{grid-template-columns:1fr;padding:40px 0 22px}.art{height:205px}
+.split{grid-template-columns:1fr;gap:10px}.row{align-items:flex-start;flex-direction:column;gap:2px}
+section{padding:35px 0}.chart{grid-template-columns:1fr;gap:3px}.chart button{padding:5px 9px;justify-self:start}
+td,th{padding:10px 5px;font-size:13px;overflow-wrap:anywhere}td code{font-size:12px}
+summary{font-size:16px;gap:8px}.tag{min-width:54px;font-size:11px}.meta small{font-size:11px}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body id="top">
+<header><nav aria-label="Review sections">
+<a class="brand" href="#top"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 3h13a13 13 0 0 1 0 26H2l4-7h9a6 6 0 0 0 0-12H6Z"/><path d="m2 13 11 0-3 6H2Z"/></svg>DAVE</a>
+<div><a href="#evidence">Evidence</a><a href="#security">Security</a><a href="#ux">UX</a><a href="#design">Design</a><a href="#roadmap">Roadmap</a></div>
+</nav></header>
+<main>
+<div class="hero">
+<div><div class="eyebrow">Security &amp; UX review</div>
+<h1>DAVE Guard</h1>
+<p>Let local rules handle routine work. Keep consequential approvals in human hands. Make the judge and command explainer the only optional AI features in the guard.</p>
+<div class="meta"><small>Revision 80f6b33</small><small>22 simulated calls</small><small>45 corpus cases</small></div></div>
+<svg class="art" viewBox="0 0 440 340" fill="none" aria-hidden="true">
+<defs>
+<radialGradient id="halo"><stop stop-color="#385ac5" stop-opacity=".5"/><stop offset="1" stop-color="#213892" stop-opacity="0"/></radialGradient>
+<linearGradient id="glass" x2=".8" y2="1"><stop stop-color="#698aff" stop-opacity=".65"/><stop offset="1" stop-color="#13234b" stop-opacity=".45"/></linearGradient>
+<linearGradient id="rim" x2=".9" y2="1"><stop stop-color="#cfe2ff"/><stop offset=".55" stop-color="#7297ff"/><stop offset="1" stop-color="#65edd0"/></linearGradient>
+<pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".85" fill="#42567f"/></pattern>
+<path id="shield" d="M220 62Q261 90 310 96V158Q310 232 220 277Q130 232 130 158V96Q179 90 220 62Z"/>
+</defs>
+<rect x="14" y="16" width="412" height="308" fill="url(#grid)"/>
+<ellipse cx="220" cy="170" rx="214" ry="180" fill="url(#halo)"/>
+<g stroke="#435e99"><circle cx="220" cy="170" r="136"/><circle cx="220" cy="170" r="158" stroke-dasharray="2 7"/>
+<path d="M5 170H130M310 170H435M220 0V62M220 277V340M23 118H66L110 162H130M310 182H330L374 226H417"/>
+</g>
+<g class="spin"><circle cx="220" cy="170" r="147" stroke="#91adff" stroke-width="2" stroke-dasharray="67 164"/><circle cx="73" cy="170" r="4" fill="#9eb7ff"/><circle cx="367" cy="170" r="4" fill="#68e7ce"/></g>
+<use href="#shield" fill="url(#glass)" stroke="url(#rim)" stroke-width="3"/>
+<use href="#shield" transform="translate(33 25.5) scale(.85)" stroke="#92b2ff" stroke-opacity=".72"/>
+<path d="m183 166 25 25 50-53" stroke="#79f6d7" stroke-linecap="round" stroke-linejoin="round" stroke-width="10"/>
+<g fill="#90adff"><circle cx="23" cy="118" r="3"/><circle cx="417" cy="226" r="3"/><circle cx="84" cy="170" r="4"/><circle cx="356" cy="170" r="4"/></g>
+</svg></div>
+<section id="evidence">
+<div class="eyebrow">01 / Evidence</div>
+<div class="row"><h2>Who makes the decision?</h2><div class="legend"><span>Model calls</span><span>User prompts</span></div></div>
+<p>We replayed the same 22 commands through Pi’s guard hook in three configurations. Select a configuration to inspect the result.</p>
+<div class="panel">
+<div class="chart">
+<button aria-pressed="true">No judge</button><div class="bars" aria-label="0 model calls, 16 prompts"><div class="bar" style="--n:0">0</div><div class="bar" style="--n:16">16</div></div>
+<button aria-pressed="false">Check rules only</button><div class="bars" aria-label="10 model calls, 6 prompts"><div class="bar" style="--n:10">10</div><div class="bar" style="--n:6">6</div></div>
+<button aria-pressed="false">Judge on</button><div class="bars" aria-label="16 model calls, 0 prompts"><div class="bar" style="--n:16">16</div><div class="bar" style="--n:0">0</div></div>
+</div>
+<output>16 prompts included routine work such as creating a directory and listing local models. Six commands passed without a question.</output>
+</div>
+<p class="note">The mock judge always answered “allow” to test its authority. No sample command ran. These counts measure the policy’s behavior in a controlled test. They do not predict a particular model’s answers or your daily approval rate.</p>
+<div class="callout"><strong>With the judge fully on, zero prompts meant lost oversight.</strong><p>The mock judge cleared explicit questions for a Git push, a commit, a dependency install and a file deletion.</p></div>
+</section>
+<section id="security">
+<div class="eyebrow">02 / Security</div><h2>Where authority can slip</h2>
+<p>Six findings from the guard implementation. Expand each for the proposed fix.</p>
+<details><summary><span class="tag">High</span>The judge can answer human approval rules</summary>
+<p>The settings describe a second opinion. In the ordinary balanced dial, the judge can be the sole decision maker when enabled for all eligible calls. Limit it to explicit <code>check</code> decisions. A human-only rule must win across every step of a compound command.</p><code>guard-models.ts:155 · guard.ts:497</code></details>
+<details><summary><span class="tag">High</span>Autonomy can weaken a prohibition</summary>
+<p>The most autonomous dial converts a rule’s <code>never</code> into an ask that a model can clear. Keep prohibitions authoritative across every dial. Preserve the separate built-in protections and final catastrophic-action check.</p><code>guard.ts:497–508</code></details>
+<details><summary><span class="tag">High</span>Project scripts inherit broad trust</summary>
+<p>The guard checks the invocation but cannot see everything a script does. Start new repositories untrusted and store grants outside them. Approve reviewed workflows in trusted projects. Require approval for execution and external communication in restricted ones. Consider OS isolation for workers that need stronger limits.</p><code>guard-effects.ts:477 · guard.jsonc:110</code></details>
+<details><summary><span class="tag">High</span>Model requests can disclose sensitive inputs</summary>
+<p>The judge and explainer can receive command text, tool arguments and the working folder. Show the destination, minimize the payload and redact sensitive values before transmission. Keep the decision local when safe disclosure cannot be established.</p><code>guard.ts:476, 584 · command-explainer.ts:40</code></details>
+<details><summary><span class="tag med">Medium</span>Cached answers can outlive the facts</summary>
+<p>The judge cache key includes the call and folder. A destination may have appeared or changed since the original verdict. Recheck filesystem facts on every call and avoid caching approvals that depend on mutable state.</p><code>guard.ts:476–485</code></details>
+<details><summary><span class="tag med">Medium</span>Settings can mislead users</summary>
+<p>Turning the explainer off currently removes its override and restores the session model. Give it distinct off, session and explicit provider states. Use the same policy logic to generate settings descriptions and decision previews.</p><code>guard-models-command.ts:93, 133 · guard.ts:576</code></details>
+<h3>Protections worth keeping</h3><p>Retain secret and configuration protection, symlink resolution, per-step inspection, scoped approvals, audit logging and typed confirmation for catastrophic actions. Unanswered approvals should continue to block unattended execution.</p>
+</section>
+<section id="ux">
+<div class="eyebrow">03 / User experience</div><h2>Why routine work gets interrupted</h2>
+<p>The shipped <code>otherCommands: "check"</code> setting overrides many decisions the classifier already knows how to make. Without a judge, a check becomes a question.</p>
+<div class="split"><div><h3>45 classifier cases</h3>
+<table><thead><tr><th>Decision</th><th>Shipped</th><th>No override</th></tr></thead><tbody>
+<tr><td>Allow</td><td>15</td><td>19</td></tr><tr><td>Ask</td><td>16</td><td>23</td></tr><tr><td>Check</td><td>14</td><td>3</td></tr></tbody></table></div>
+<div><h3>79% fewer model-eligible checks</h3><p>Four checks became automatic approvals and seven became direct questions. With no judge, that would save four prompts across these cases. Review the broadened permissions, including <code>git add -A</code>, before changing the default.</p></div></div>
+<h3>Everyday commands</h3>
+<table><thead><tr><th>Operation</th><th>No judge today</th><th>Proposed balanced policy</th></tr></thead><tbody>
+<tr><td><code>git status</code>, <code>git diff --stat</code></td><td>Allow</td><td>Allow</td></tr>
+<tr><td><code>mkdir -p build</code></td><td>Ask</td><td>Allow in project</td></tr>
+<tr><td><code>touch</code> or <code>cp</code> to a new file</td><td>Ask</td><td>Allow new project files</td></tr>
+<tr><td><code>git add README.md</code></td><td>Ask</td><td>Allow in trusted project</td></tr>
+<tr><td><code>git clean -n</code></td><td>Ask</td><td>Allow verified dry run</td></tr>
+<tr><td><code>npm test</code></td><td>Allow</td><td>Allow reviewed workflow in trusted project</td></tr>
+<tr><td><code>ollama list</code>, <code>ollama ps</code></td><td>Ask</td><td>Allow verified local inspection</td></tr>
+<tr><td>Model listing or health check</td><td>Ask</td><td>Allow recognized read endpoints</td></tr>
+<tr><td>Local inference</td><td>Ask</td><td>Allow within approved scope</td></tr>
+<tr><td>Install or commit</td><td>Ask</td><td>Ask by default</td></tr>
+<tr><td>Push or delete</td><td>Ask</td><td>Require human approval</td></tr>
+</tbody></table>
+</section>
+<section id="design"><div class="eyebrow">04 / Proposed design</div><h2>One coding model is enough</h2>
+<p>Remove the separate guard reviewer, model ordering, reviewer warm-up and unused AI pattern suggestions. Keep deterministic approval suggestions. DAVE’s separate code review and implementation tools remain available on request.</p>
+<div class="split">
+<div><h3>Optional judge</h3><p>Consult it only for eligible ambiguity. Disable startup warm-up by default. When it is unavailable, ask the user for unresolved decisions. Never automatically swap models.</p></div>
+<div><h3>On-demand explainer</h3><p>Generate a local summary from known effects first. Offer an AI explanation on request with the selected provider clearly identified. Explanations carry no approval authority.</p></div></div>
+<h3>Decision order</h3><ol>
+<li>Check built-in protections and classify the effects of every step.</li>
+<li>Apply explicit security rules. Preserve all mandatory restrictions.</li>
+<li>Consult scoped user permissions, project trust and service permissions.</li>
+<li>Route remaining ambiguity to the optional judge or the user.</li>
+<li>Run the final catastrophic-action check, enforce the result and record the decision.</li></ol>
+<table><thead><tr><th>Decision</th><th>Authority</th></tr></thead><tbody>
+<tr><td><code>allow</code></td><td>Deterministic policy</td></tr><tr><td><code>check</code></td><td>Optional judge or user</td></tr><tr><td><code>ask</code></td><td>User only</td></tr><tr><td><code>never</code></td><td>Blocked during ordinary execution</td></tr><tr><td><code>RUN</code></td><td>Explicit typed confirmation by the user</td></tr></tbody></table>
+<h3>Four permission modes</h3><p><strong>Strict</strong> asks before changes and execution. <strong>Balanced</strong> permits safe local development. <strong>Trusted project</strong> adds approved workflows and services. <strong>Unattended</strong> runs only preauthorized operations and blocks everything else.</p>
+<h3>Local and self-hosted services</h3>
+<p>Distinguish loopback, approved private-network destinations and external services. Check the operation, payload, redirects and proxy behavior. A local endpoint can forward data or change files. A dedicated Pi tool could constrain these requests directly.</p>
+<table><thead><tr><th>Service</th><th>Within approved scope</th><th>Ask first</th></tr></thead><tbody>
+<tr><td>Ollama</td><td>List models and inspect status</td><td>Download, replace or delete</td></tr>
+<tr><td>Inference</td><td>Use approved model and input</td><td>Change models or expand data access</td></tr>
+<tr><td>Dev server</td><td>Health checks and approved reads</td><td>Change application data</td></tr>
+<tr><td>Database</td><td>Approved read-only queries</td><td>Schema or destructive changes</td></tr>
+<tr><td>Emulator</td><td>Approved inspection</td><td>Delete resources or incur costs</td></tr>
+<tr><td>Remote model</td><td>Explicitly scoped operations</td><td>New destinations or broader access</td></tr>
+</tbody></table>
+<h3>Make approvals easier to understand</h3>
+<ul><li>Show what changes, where it happens, what leaves the machine and why the guard stopped. Offer only the scopes permitted by policy.</li>
+<li>Use <code>/guard insights</code> to summarize repeated approvals locally. Suggest permissions and require consent before saving them.</li>
+<li>Add an offline <code>/guard simulate</code> to compare profiles and replay representative decisions without execution or inference.</li>
+<li>Expose structured permissions through <code>guard_rules</code> so Pi can choose allowed workflows before attempting a command.</li></ul>
+</section>
+<section id="roadmap"><div class="eyebrow">05 / Roadmap</div><h2>Implementation priorities</h2>
+<table><thead><tr><th>Priority</th><th>Proposed work</th></tr></thead><tbody>
+<tr><td>P0</td><td>Enforce human-only decisions and prohibitions. Minimize model disclosures.</td></tr>
+<tr><td>P1</td><td>Restore effect-based defaults, remove reviewer orchestration and background loads, and scope local services.</td></tr>
+<tr><td>P2</td><td>Introduce project trust and reviewed workflows. Simplify modes and approval cards.</td></tr>
+<tr><td>P3</td><td>Add local insights, deterministic explanations and offline simulation.</td></tr></tbody></table>
+<h3>Proposed acceptance criteria</h3><ul>
+<li>Zero default background model calls or required secondary models.</li>
+<li>Zero model-authorized human-only actions and zero prompts for recognized safe inspection.</li>
+<li>At least 50% fewer unnecessary prompts on a representative development workflow.</li>
+<li>Identical mandatory protections with or without a judge. Unattended sessions block anything outside their grants.</li></ul>
+<div class="panel"><strong>Verification &amp; limitations</strong><p>Eight relevant test files passed with isolated agent settings after a shared-process run encountered test-state conflicts. The 22-call hook simulation and the 45-case classifier comparison are separate experiments. Personal approval history, real model latency and GPU usage were outside this review. The proposed policy changes have not been applied.</p></div>
+</section>
+</main><footer><span>DAVE Guard · 80f6b33</span><a href="#top">Back to top ↑</a></footer>
+<script>
+const choices = document.querySelectorAll('.chart button');
+const result = document.querySelector('output');
+const summaries = [
+  result.textContent,
+  '10 model calls resolved the checks. Six explicit questions remained, including push, commit, installation and deletion.',
+  '16 model calls cleared every eligible question. Even explicit approval rules passed without asking the user.'
+];
+choices.forEach((button, index) => button.addEventListener('click', () => {
+  choices.forEach(choice => choice.setAttribute('aria-pressed', String(choice === button)));
+  result.textContent = summaries[index];
+}));
+const links = document.querySelectorAll('nav div a');
+function markSection() {
+  const current = [...links].filter(link => document.querySelector(link.hash).getBoundingClientRect().top <= 135).pop();
+  links.forEach(link => link.classList.toggle('active', link === current));
+}
+addEventListener('scroll', markSection, {passive:true});
+markSection();
+</script>
+</body></html>
