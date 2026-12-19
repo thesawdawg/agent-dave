@@ -18,6 +18,41 @@
 
 Use [the Pi checklist](report/index.html#qa) on this branch. No real user grants were created. The shipped policy already allows many reads, so compare decision sources before and after. Recursive scans stay on the standard policy. Use a fresh session before changing providers. The next implementation step after QA is to minimize disclosures and address context changes.
 
+## UX friction notes — qwen4, 2026-12-19
+
+Notes from the model in this session, after a probed review of the effective policy (this project's
+`.pi/guard.jsonc`, which replaces the user-level file). Recommendations for review; none applied yet.
+
+- [ ] **R1 — Verdict provenance.** Verdicts cite `.pi/guard.jsonc:NN` without naming which of the two
+  policy files decided. The project file replaces the user file silently, so tuning
+  `~/.pi/agent/guard.jsonc` inside a project with its own file changes nothing and nothing says why.
+  Recommendation: verdicts and `/guard` name the source (project vs user default), and the guard warns
+  when a project file drops rules the default has.
+- [ ] **R2 — `git fetch` / `git ls-remote` go to the judge.** Every factory PR review opens with a fetch,
+  and `otherCommands: "check"` sends it to the judge model (up to 8 s, plus cold start) every time.
+  Recommendation: extend the read-only look list, or add a safe-fetch rule, so these run without the judge.
+- [ ] **R3 — Flag-spelling inconsistency on `curl`.** `curl -s https://example.com` gets CHECK while
+  `curl -X GET https://example.com` gets ASK (rule 16 matches `curl -X*`). The dial is
+  "ask-before-anything-leaves", but the rules key on flags, not on whether data leaves. Recommendation:
+  align rule 16 with actual leaving (e.g. stop matching `-X*` for GET-only) or judge by destination.
+- [ ] **R4 — `ssh` bundled with scp/rsync/mail.** `ssh build-host ls`, a pure read, asks "send files or
+  mail". Recommendation: give `ssh` its own rule with a truthful `why`, and consider allowing read-only
+  remote inspection.
+- [ ] **R5 — Over-bundled rules give vague cards.** Rule 8 shares one `why` between `git commit` and
+  package installs, so a commit card never says what is committed; rule 15's "publish or throw away work
+  in git" is wrong for `reset --hard`/`clean` (they throw away, never publish). Recommendation: split so
+  each card's `why` is exact.
+- [ ] **R6 — No middle ground for `models.json`.** Built-in secrets block it completely, so "read your pi
+  configuration" can only answer partially. Adjacent to the read-trust work: consider an explicit
+  allowlist of non-secret files under `~/.pi/agent` that DAVE may read.
+- [ ] **R7 — Per-step judging vs per-command saved patterns.** `compoundCommands: "each-step"` is right in
+  principle, but a saved approval "fits single commands", so `git fetch && git switch` must be saved twice
+  or asked every time. Recommendation: let saved patterns cover step groups (ties into phase 2's store).
+
+Working well, keep: the `readOnlyCommands`, `readOutsideThisFolder` and `installedSkills` allows (no card
+spam for ordinary questions and skill reads), `noOneToAsk: never`, per-step judging, and the truthful
+`why` texts where rules are not over-bundled.
+
 ## Historical plan (November 2026)
 
 Original plan for [spec.md](spec.md). The checkboxes below are historical. Finding numbers (F1…), design
