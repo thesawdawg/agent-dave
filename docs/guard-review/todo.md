@@ -1,6 +1,26 @@
 # Guard review: work list
 
-Plan for the changes in [spec.md](spec.md). Nothing here is started. Finding numbers (F1…), design
+## Current implementation • [security and UX review](report/index.html)
+
+- [x] Record the plan on the local DAVE board and confirm the existing policy and Pi extension entry points.
+- [x] P0 — Test and enforce human-only asks and hard prohibitions across dials.
+- [x] P1 — Add default-off per-user model read grants and the Pi trust editor.
+- [x] P1 — Apply grants only to verified reads, rechecking identity and preserving protected files and write decisions.
+- [x] Verify with the guard tests, repository checks and self-review. All 242 tests passed. Guard strict TypeScript and diff checks passed. Pi 1.9.0 loaded the command and completed `models tr` to `models trust`.
+- [ ] Sawyer QA — grant, cancel, switch and revoke in Pi. Confirm prompt behavior before expanding coverage.
+- [ ] P0 — Minimize judge and explainer disclosures and isolate previous context on provider changes.
+- [ ] P1 — Retire reviewer orchestration and automatic model loading, restore effect-based defaults, scope local services.
+- [ ] P2 — Project trust, permission modes and approval cards.
+- [ ] P3 — Local insights, deterministic explanations and offline simulation.
+- [ ] Sawyer sign-off.
+
+### QA checkpoint
+
+Use [the Pi checklist](report/index.html#qa) on this branch. No real user grants were created. The shipped policy already allows many reads, so compare decision sources before and after. Recursive scans stay on the standard policy. Use a fresh session before changing providers. The next implementation step after QA is to minimize disclosures and address context changes.
+
+## Historical plan (November 2026)
+
+Original plan for [spec.md](spec.md). The checkboxes below are historical. Finding numbers (F1…), design
 sections (D1…) and decision numbers refer to that file. The design decisions were made by Sawyer on
 2026-11-16 and are recorded there.
 

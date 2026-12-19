@@ -7,6 +7,7 @@
 // The effect's own floor — environment values, opaque commands, sends and network steps fed by
 // local input — asks a person and can't be cleared by a saved answer. Under the trusting dials the
 // reviewer may answer the floor steps that send nothing off this computer (reviewerMayClear).
+import { plainReadOnly } from "./guard-readonly.ts";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { allowable, baseWord, commandRuleHits, globRe, readOnlyStep, shellSteps, stepRuleHits, type Span, type Step } from "./guard-command.ts";
@@ -25,6 +26,7 @@ export const READS = new Set(["read", "grep", "find", "ls"]);
 export const HARMLESS = new Set([...READS, "codemode", "tool_search", "ask_user_question", "guard_rules"]);
 
 export interface DecideDeps {
+  trustedRead?: boolean;
   /** Approvals that may cover this call: the session's first, then the stored ones. */
   approvals?: Approval[];
   /** Rules saved for this session (prompt-saved patterns; the approvals store replaces them). */
@@ -102,6 +104,14 @@ export function decide(config: Config, toolName: string, input: Record<string, u
   // "cat .env", a write through "echo x > f", a path after "cd dir", and MCP tools' file_path fields.
   const touched = command !== undefined ? shellPaths(command, cwd, heredocs) : toolPaths(toolName, input, cwd);
   const target = touched[0]?.abs;
+  const verifiedTarget = (t: TouchedPath): boolean =>
+    t.access === "read" && !t.changes && !t.runs && !t.nameOnly && !t.glob && !t.readsAll;
+  // Trust exempts verified reads from ordinary dial prompts only. Never relax explicit rules.
+  const trustedRead = (facts: EffectFacts): Decision | undefined => {
+    if (!deps.trustedRead || (facts.effect !== "look" && facts.effect !== "look-out")) return;
+    if (facts.effect === "look-out" && config.readOutsideThisFolder === "never") return;
+    return { mode: "allow", why: facts.why, source: "trusted model read", key: "trusted-read" };
+  };
   /** Does a file rule's pattern name this path? Judged as written and by where it really leads (symlinks). */
   const names = (pattern: string, t: TouchedPath) => t.nameOnly && pattern.includes("/")
     ? globRe(path.basename(pattern)).test(path.basename(t.text))
@@ -197,7 +207,7 @@ export function decide(config: Config, toolName: string, input: Record<string, u
         const hits = stepMatches(r, step);
         if (!hits) continue;
         if (r.mode === "never") return { ...at, ...rule(r, hits), hits };
-        if ((r.mode === "ask" || r.mode === "check") && !askRule) askRule = { r, hits };
+        if ((r.mode === "ask" || r.mode === "check") && (!askRule || STRICTNESS[r.mode] > STRICTNESS[askRule.r.mode])) askRule = { r, hits };
         if (r.mode === "allow" && !allowRule) allowRule = { r, hits };
       }
       // The floor: a person only. It stands ahead of approvals, allow rules, otherCommands and every
@@ -217,6 +227,12 @@ export function decide(config: Config, toolName: string, input: Record<string, u
       const free = approved(step, facts);
       if (free) return { ...at, ...allowBy(free), hits: [], effect: facts };
       if (allowRule) return { ...at, ...rule(allowRule.r, allowRule.hits), hits: allowRule.hits, effect: facts };
+      // No exemption for wrappers, substitutions, writes, scripts, or unresolved targets.
+      if (deps.trustedRead && toolName === "bash" && !step.nested && plainReadOnly(step) &&
+          mine.length && mine.every(verifiedTarget)) {
+        const trusted = trustedRead(facts);
+        if (trusted) return { ...at, ...trusted, hits: [], effect: facts };
+      }
       // An installed skill at work: running its script, or only reading its files. Rules above still win, so an
       // "ask" or "never" rule for a skill's script holds. The strict dial asks about everything, so it skips this.
       const use = config.installedSkills === "allow" && config.dial !== "ask-before-everything" && !step.dynamic && allowable(step)
@@ -261,7 +277,7 @@ export function decide(config: Config, toolName: string, input: Record<string, u
   for (const r of rules) {
     const hits = matches(r);
     if (!hits) continue;
-    if ((r.mode === "ask" || r.mode === "check") && !askRule) askRule = { r, hits };
+    if ((r.mode === "ask" || r.mode === "check") && (!askRule || STRICTNESS[r.mode] > STRICTNESS[askRule.r.mode])) askRule = { r, hits };
     if (r.mode === "allow" && !allowRule) allowRule = { r, hits };
   }
   if (askRule) {
@@ -274,6 +290,10 @@ export function decide(config: Config, toolName: string, input: Record<string, u
   const free = approved(undefined, facts);
   if (free) return { ...allowBy(free), effect: facts };
   if (allowRule) return { ...rule(allowRule.r, allowRule.hits), effect: facts };
+  if (deps.trustedRead && READS.has(toolName) && touched.length && touched.every(verifiedTarget)) {
+    const trusted = trustedRead(facts);
+    if (trusted) return { ...trusted, effect: facts };
+  }
   return { ...otherwise(command !== undefined), hits: command ? whole() : undefined, effect: facts };
 
   /** What decides a call no rule or approval matched: the settings, then the dial. */

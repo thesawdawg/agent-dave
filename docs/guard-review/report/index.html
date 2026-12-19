@@ -108,18 +108,18 @@ summary{font-size:16px;gap:8px}.tag{min-width:54px;font-size:11px}.meta small{fo
 <g fill="#90adff"><circle cx="23" cy="118" r="3"/><circle cx="417" cy="226" r="3"/><circle cx="84" cy="170" r="4"/><circle cx="356" cy="170" r="4"/></g>
 </svg></div>
 <section id="reads">
-<div class="eyebrow">Proposed policy / Active Pi model</div>
+<div class="eyebrow">Ready for QA / Active Pi model</div>
 <h2>Trusted reads are off by default</h2>
 <p>Every model starts untrusted, including models on <code>localhost</code> and direct IPv4 addresses. Only the user can grant broader reads. Without that grant, the guard follows its standard read rules.</p>
 <h3>Manage trust in Pi</h3>
-<p>The proposed <code>/guard models trust</code> command opens a TUI editor. It works even when Pi has just one model and never loads or switches models.</p>
+<p>The <code>/guard models trust</code> command opens a TUI editor. It works even when Pi has just one model and never loads or switches models.</p>
 <ol>
-<li><strong>Select a model.</strong> Show the active model first, then other configured models and saved grants. Display the provider, model ID, endpoint and current trust state. No new grant is selected by default.</li>
+<li><strong>Select a model.</strong> Pi lists the active eligible model first, followed by available models and saved grants. Display the provider, model ID, endpoint and current trust state. No new grant is selected by default.</li>
 <li><strong>Review the scope.</strong> Explain that the model can receive non-secret files from anywhere the user can read, including outside the project. Show the destination without credentials. Choose <strong>Trust for reads</strong> and confirm to save. Escape or Cancel leaves settings unchanged.</li>
 <li><strong>Revoke access.</strong> Open the same command and choose <strong>Revoke</strong> on a saved grant. Apply the change before the next tool call, invalidate cached approvals derived from trust and show the saved state. Revocation cannot retract content already sent.</li>
 </ol>
 <h3>Per-user guard configuration</h3>
-<p>Store the proposed <code>trustedModel</code> attribute in the existing user-owned <code>~/.pi/agent/guard-models.json</code>. An empty <code>modelTrust</code> list is the default. This example shows one model before approval.</p>
+<p>Pi stores the <code>trustedModel</code> attribute in the existing user-owned <code>~/.pi/agent/guard-models.json</code>. An empty <code>modelTrust</code> list is the default. This example shows one model before approval.</p>
 <pre><code>{
   "modelTrust": [
     {
@@ -136,12 +136,12 @@ summary{font-size:16px;gap:8px}.tag{min-width:54px;font-size:11px}.meta small{fo
 <div class="callout"><strong>Why grant broader reads?</strong><p>On trusted hardware and networks, the model can inspect related projects, installed dependencies and local documentation before choosing a tool or its arguments. That context can improve tool calls without sending files to a separate provider when inference stays on that hardware.</p></div>
 <table><thead><tr><th>Operation</th><th>Proposed behavior</th></tr></thead><tbody>
 <tr><td>Read a sibling project’s README or search installed source</td><td>Allow directly, subject to explicit restrictions.</td></tr>
-<tr><td>Read secrets, credentials, private keys or <code>.env</code></td><td>Block, including access through symlinks or globs. Exclude protected files from recursive searches.</td></tr>
+<tr><td>Read secrets, credentials, private keys or <code>.env</code></td><td>Block, including access through symlinks or globs. Recursive searches stay under standard policy until secret filtering is verified.</td></tr>
 <tr><td>Writes, edits, deletes, installs or other changes</td><td>Apply the standard policy. A read redirected into a file counts as a write.</td></tr>
 <tr><td>Execute a script or send data over the network</td><td>Evaluate separately. Reading a file grants no permission to upload it.</td></tr>
 </tbody></table>
 <p><strong>Recheck trust on every call.</strong> A different model on the same server or the same model at another address needs its own grant. Stop before forwarding trusted content to a different endpoint on redirect. Keep earlier trusted reads out of a new model’s context unless the user approves sharing them. The judge and explainer inherit no grant.</p>
-<p class="note">Today the shipped policy already allows many reads outside the project through <code>readOutsideThisFolder</code>. That setting applies independently of the model. The proposed change ties the read exemption to the active model and leaves modification rules intact.</p>
+<p class="note">Today the shipped policy already allows many reads outside the project through <code>readOutsideThisFolder</code>. That setting applies independently of the model. The new policy ties the read exemption to the active model and leaves modification rules intact.</p>
 </section>
 <section id="evidence">
 <div class="eyebrow">01 / Evidence</div>
@@ -229,6 +229,18 @@ summary{font-size:16px;gap:8px}.tag{min-width:54px;font-size:11px}.meta small{fo
 <li>Expose structured permissions through <code>guard_rules</code> so Pi can choose allowed workflows before attempting a command.</li></ul>
 </section>
 <section id="roadmap"><div class="eyebrow">05 / Roadmap</div><h2>Implementation priorities</h2>
+<div id="qa" class="panel" style="scroll-margin-top:110px">
+<div class="eyebrow">Implementation / QA checkpoint</div>
+<h3>Ready to test in Pi</h3>
+<p>✓ Human-only asks and hard blocks across dials<br>✓ Default-off model grants and interactive editor<br>✓ Verified file reads and immediate revocation</p>
+<ol>
+<li>Run <code>/guard models trust</code> and cancel with Esc. Check that <code>/guard models</code> still shows read trust off.</li>
+<li>Select a model you control and confirm. Run <code>/guard test-read ../notes.md</code>. Look for <strong>trusted model read</strong> as the decision source.</li>
+<li>Preview <code>/guard test-read .env</code> and <code>/guard test-file ../notes.md</code>. Secrets should block and writes should keep their normal policy.</li>
+<li>Revoke in the same editor and repeat the first read preview. Standard rules may already allow it. The trusted source should disappear.</li>
+</ol>
+<p>Start a fresh session before changing providers. Context isolation, model request minimization, reviewer removal and remaining roadmap work are pending.</p>
+</div>
 <table><thead><tr><th>Priority</th><th>Proposed work</th></tr></thead><tbody>
 <tr><td>P0</td><td>Enforce human-only decisions and prohibitions. Minimize model disclosures.</td></tr>
 <tr><td>P1</td><td>Add per-model read grants and the <code>/guard models trust</code> editor. Restore effect-based defaults, remove reviewer orchestration and background loads, and scope local services.</td></tr>
@@ -241,7 +253,7 @@ summary{font-size:16px;gap:8px}.tag{min-width:54px;font-size:11px}.meta small{fo
 <li>Zero model-authorized human-only actions and zero prompts for recognized safe inspection.</li>
 <li>At least 50% fewer unnecessary prompts on a representative development workflow.</li>
 <li>Identical mandatory protections with or without a judge. Unattended sessions block anything outside their grants.</li></ul>
-<div class="panel"><strong>Verification &amp; limitations</strong><p>Eight relevant test files passed with isolated agent settings after a shared-process run encountered test-state conflicts. The 22-call hook simulation and the 45-case classifier comparison are separate experiments. Personal approval history, real model latency and GPU usage were outside this review. The proposed policy changes have not been applied.</p></div>
+<div class="panel"><strong>Verification &amp; limitations</strong><p>Eight relevant test files passed with isolated agent settings after a shared-process run encountered test-state conflicts. The 22-call hook simulation and the 45-case classifier comparison are separate experiments. Personal approval history, real model latency and GPU usage were outside this review. The figures describe the original revision. See the QA checkpoint for implementation status.</p></div>
 </section>
 </main><footer><span>DAVE Guard · 80f6b33</span><a href="#top">Back to top ↑</a></footer>
 <script>

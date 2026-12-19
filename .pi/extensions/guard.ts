@@ -25,6 +25,8 @@ import { AUDIT_FILE_NAME, appendAudit, auditText, type AuditEntry } from "../lib
 import { callEntry, layerOfRule, newTrace, type Trace } from "../lib/guard-trail.ts";
 import { auditCard, dialCard, judgeCard, noticeCard, statusCard, testCard } from "../lib/guard-cards.ts";
 import { accepted, confirmNeeded, describeRisk, modelsCommand, reviewerHint, riskFor, type ModelsView } from "../lib/guard-models-command.ts";
+import { editTrust, trustsReads, updateGrants } from "../lib/guard-model-trust.ts";
+import type { ModelRef } from "../lib/guard-models.ts";
 import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, type Checker } from "../lib/guard-models.ts";
 import type { TSchema } from "typebox";
 import { activityBoard } from "../lib/activity.ts";
@@ -62,7 +64,7 @@ function isReadOnlyWrite(hit: { level: string; access: string; runs: boolean; ch
   return hit.level === "readonly" && hit.access === "write" && (!hit.runs || hit.changes);
 }
 /** Shown whenever dave-take-the-wheel is chosen or active: it is the least restrictive setting. */
-const WHEEL_WARNING = "dave-take-the-wheel is the most autonomous setting. Nothing is blocked outright: your never rules (git push, sudo, chmod 777, .git…) become questions that a model answers by itself, so DAVE can do them without asking you whenever that model says yes. That model can be wrong, or misled by text DAVE has read. Secrets and Pi's read-only code ask you (only you), and the guard's own files and the last look (catastrophic commands) still need you to type RUN; with nobody there they're blocked. Use it for supervised work you can undo, with git as your undo button.";
+const WHEEL_WARNING = "dave-take-the-wheel is the most autonomous setting. Unmatched commands may run without review. Explicit asks still require your approval, never rules still block and catastrophic commands still require RUN.";
 const CONFIG = CONFIG_NAME;
 
 // If guard.jsonc is missing or broken, the guard doesn't switch off. It asks before every change.
@@ -383,8 +385,9 @@ export default function (pi: ExtensionAPI) {
   }
 
   // Which rule, approval, setting or effect decides this tool call (lib/guard-decide.ts).
-  const decide = (config: Config, toolName: string, input: Record<string, unknown>, cwd: string): Decision =>
+  const decide = (config: Config, toolName: string, input: Record<string, unknown>, cwd: string, model?: ModelRef): Decision =>
     decideCall(config, toolName, input, cwd, {
+      trustedRead: trustsReads(config.models.modelTrust, model),
       approvals: approvalsHere(cwd),
       annotation: (name) => pi.getAllTools().find((t) => t.name === name)?.annotations as { destructiveHint?: boolean; readOnlyHint?: boolean } | undefined,
     });
@@ -427,7 +430,7 @@ export default function (pi: ExtensionAPI) {
       if (warming) await activity.run(ctx, `${by} · loading the reviewer`, () => warming, CHECK_COLD_MS);
       const timeoutMs = reviewerLimit(by);
       const got = await activity.run(ctx, `${by} · checking ${SHELLS.has(toolName) ? `"${brief(text)}"` : toolName}`,
-        () => checkCall(registry, model as any, { tool: toolName, text, folder: cwd, rules, policy: config.judgeRules.policy, reason: `it would ${d.why} (${d.source})`, neverIsAdvice: config.dial === WHEEL }, { timeoutMs, signal: ctx.signal }), timeoutMs);
+        () => checkCall(registry, model as any, { tool: toolName, text, folder: cwd, rules, policy: config.judgeRules.policy, reason: `it would ${d.why} (${d.source})` }, { timeoutMs, signal: ctx.signal }), timeoutMs);
       reviewerAnswered.set(by, Date.now());
       reviewerFailed.delete(by);
       // "unsure" is an ask: a model that can't tell never approves.
@@ -486,32 +489,14 @@ export default function (pi: ExtensionAPI) {
     return v;
   }
 
-  /**
-   * Where a call would ask (or a rule says "check"), the checkers that are switched on look at it: the reviewer model
-   * under trust-the-model and dave-take-the-wheel, the judge where guard-models.json says. Every one of them must
-   * allow; the stricter answer wins, and one that can't answer counts as ask. The first to refuse ends it, so a slow
-   * second checker isn't called for nothing. A model's "never" becomes a question for you (only you refuse for good),
-   * and so does the judge's under judge.maxVerdict "ask". Never-rules, built-in protection and the last look were decided
-   * before this and run after it, so it can't overrule them.
-   */
+  /** Only a check decision can be delegated. An explicit ask or prohibition is final for models. */
   async function resolve(config: Config, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any, trace?: Trace): Promise<Decision> {
-    // The trusting dials never block outright: a "never" from a rule or setting becomes a question. Under
-    // dave-take-the-wheel the reviewer may answer it, like any ask; under trust-the-model only you may.
-    // The built-in protection (secrets, the guard's own files) and the last look don't come through here.
-    const wheel = config.dial === WHEEL;
+    if (d.mode !== "check" || d.capped || d.personOnly) return d;
     const trusting = isTrusting(config.dial);
-    if (trusting && d.mode === "never") {
-      d = wheel
-        ? { ...d, mode: "ask", why: `${d.why} (a never rule; the dial leaves it to the model)`, source: `${d.source}; dial "dave-take-the-wheel" turns never into ask` }
-        : { ...d, mode: "ask", personOnly: true, why: `${d.why} (a never rule; the dial asks you instead of blocking)`, source: `${d.source}; dial "trust-the-model" turns never into a question for you` };
-    }
-    if ((d.mode !== "ask" && d.mode !== "check") || d.capped || d.personOnly) return d;
-    const viaCheckRule = d.mode === "check";
     const picked = reviewer(config, ctx);
-    const order = checkersFor({ settings: config.models, dial: config.dial, viaCheckRule, modelUsable: !!picked.checker, judgeConnected: !!config.judge });
+    const order = checkersFor({ settings: config.models, dial: config.dial, viaCheckRule: true, modelUsable: !!picked.checker, judgeConnected: !!config.judge });
     const why = trusting && picked.problem ? `; reviewer model: ${picked.problem}` : trusting && config.models.modelCheck === "off" ? `; no reviewer model is set (/guard models modelCheck)` : "";
     if (!order.length) {
-      if (!viaCheckRule) return { ...d, source: d.source + why };
       return { ...d, mode: "ask", source: `${d.source}${why}; ${config.judge ? "the judge is turned off (/guard models judge)" : "no judge connected (/guard judge setup)"}` };
     }
     const checks: { by: Checker; who: string; verdict: Mode | "error"; detail: string }[] = [];
@@ -693,14 +678,13 @@ export default function (pi: ExtensionAPI) {
       const { command, search } = (params ?? {}) as { command?: string; search?: string };
       const { config } = load(ctx.cwd);
       const out: string[] = [];
-      const soft = isTrusting(config.dial);
-      const MEANING: Record<Mode, string> = { allow: "it runs", ask: "the user is asked first, or it's blocked if nobody is there", never: soft ? `dial ${config.dial} asks instead of blocking${config.dial === WHEEL ? " (the reviewer model, then the user)" : " (only the user may allow it)"}` : "it is blocked", check: "a decision model or the user decides" };
-      out.push(`The guard is ${on ? "on" : "OFF for this session"}. Dial: ${config.dial}. Rules are checked top to bottom and a "never" rule always wins. You can't change the rules; if something is blocked, tell the user what you needed and why.`);
+      const MEANING: Record<Mode, string> = { allow: "it runs", ask: "the user is asked first, or it's blocked if nobody is there", never: "it is blocked", check: "a decision model or the user decides" };
+      out.push(`The guard is ${on ? "on" : "OFF for this session"}. Dial: ${config.dial}. Rule priority is never, ask, check, allow. You can't change the rules; if something is blocked, tell the user what you needed and why.`);
       if (command?.trim()) {
         const input = { command };
         const hits = protectedTouches("bash", input, ctx.cwd);
-        for (const h of hits) out.push(soft && (h.level === "secret" || isReadOnlyWrite(h)) ? `ASKS THE USER (built-in protection, dial ${config.dial}): ${h.text} is ${h.what}; only the user may allow it, once.` : h.level === "secret" ? `BLOCKED by built-in protection: ${h.text} is ${h.what}; it is never read or changed.` : isReadOnlyWrite(h) ? `BLOCKED by built-in protection: ${h.text} is ${h.what}; DAVE may not change it.` : (h.level === "guard" || h.level === "readonly") && h.access === "write" ? `Needs the user to type RUN: changing ${h.text} (${h.what}).` : h.level === "sensitive" && h.access === "write" ? `Always asks: changing ${h.text} (${h.what}).` : "");
-        const d = decide(config, "bash", input, ctx.cwd);
+        for (const h of hits) out.push(h.level === "secret" ? `BLOCKED by built-in protection: ${h.text} is ${h.what}; it is never read or changed.` : isReadOnlyWrite(h) ? `BLOCKED by built-in protection: ${h.text} is ${h.what}; DAVE may not change it.` : (h.level === "guard" || h.level === "readonly") && h.access === "write" ? `Needs the user to type RUN: changing ${h.text} (${h.what}).` : h.level === "sensitive" && h.access === "write" ? `Always asks: changing ${h.text} (${h.what}).` : "");
+        const d = decide(config, "bash", input, ctx.cwd, ctx.model);
         out.push(`Rules: ${d.mode.toUpperCase()}: ${MEANING[d.mode]}. It would ${d.why}. Decided by ${d.source}.`);
         if (d.rule) { const b = ruleBlock(config, d.rule, ctx.cwd); out.push(`${b.label}: ${b.text}`); }
         const bad = catastropheIn("bash", input, ctx.cwd);
@@ -713,8 +697,7 @@ export default function (pi: ExtensionAPI) {
         for (const r of listed.slice(0, 40)) { const b = ruleBlock(config, r, ctx.cwd); out.push(`- ${r.mode.toUpperCase()} · ${b.label}: ${b.text}`); }
         if (listed.length > 40) out.push(`… ${listed.length - 40} more; narrow it with \`search\`.`);
       }
-      if (!command?.trim() && !words.length && soft) out.push(`Dial ${config.dial}: nothing is blocked outright. Never rules, secrets (${PROTECTION_SUMMARY.secret.join(", ")}) and ${PROTECTION_SUMMARY.readonly.join(", ")} ask the user instead; only the user may allow them. Ask for them only when the task needs it, and say why. The guard's own files (${PROTECTION_SUMMARY.guard.join(", ")}) and catastrophic commands still need the user to type RUN; ${PROTECTION_SUMMARY.sensitive.join(", ")} always ask.`);
-      else if (!command?.trim() && !words.length) out.push(`Built in, whatever the rules say: secrets are never read or changed (${PROTECTION_SUMMARY.secret.join(", ")}); ${PROTECTION_SUMMARY.readonly.join(", ")} can be read but never written; the guard's own files (${PROTECTION_SUMMARY.guard.join(", ")}) change only when the user types RUN; ${PROTECTION_SUMMARY.sensitive.join(", ")} always ask.`);
+      if (!command?.trim() && !words.length) out.push(`Built in, whatever the rules say: secrets are never read or changed (${PROTECTION_SUMMARY.secret.join(", ")}); ${PROTECTION_SUMMARY.readonly.join(", ")} can be read but never written; the guard's own files (${PROTECTION_SUMMARY.guard.join(", ")}) change only when the user types RUN; ${PROTECTION_SUMMARY.sensitive.join(", ")} always ask.`);
       return { content: [{ type: "text", text: out.filter(Boolean).join("\n") }], details: {} };
     },
   });
@@ -730,7 +713,7 @@ export default function (pi: ExtensionAPI) {
   const showDial = (ctx: any) => {
     const config = load(ctx.cwd).config;
     const wheel = config.dial === WHEEL;
-    if (ctx.hasUI) ctx.ui.setStatus?.("guard-dial", wheel ? "guard · dave-take-the-wheel: never rules ask, a model decides" : undefined);
+    if (ctx.hasUI) ctx.ui.setStatus?.("guard-dial", wheel ? "guard · dave-take-the-wheel: unmatched calls may run automatically" : undefined);
     // Every dial change comes through here: under a trusting dial, load the reviewer before its first check.
     warmReviewer(config, ctx);
   };
@@ -808,28 +791,7 @@ export default function (pi: ExtensionAPI) {
     const warned = warnings(call.text);
     const cfg = load(ctx.cwd).config;
     const secrets = hits.filter((h) => h.level === "secret");
-    // Under the trusting dials nothing is blocked outright: secrets and read-only code ask you instead (only you).
-    let askedYou = false;
-    if (isTrusting(cfg.dial) && (secrets.length || hits.some(isReadOnlyWrite))) {
-      const list = [...secrets, ...hits.filter(isReadOnlyWrite)];
-      const [first] = list;
-      const reason = `guard: ${first.text} is ${first.what} (built-in protection), and the user didn't allow it. Don't try another way; tell the user what you needed it for.${RULES_HINT}`;
-      trace.protection = { what: `${first.what}: ${first.text}`, asked: !!ctx.hasUI };
-      if (!ctx.hasUI) {
-        showBlocked(ctx, event.toolName, input, {
-          title: "guard · blocked", lead: `DAVE tried to use ${first.what}: ${first.text}. The guard blocked it.`, blocks: marked(list),
-          details: [["because", `dial ${cfg.dial} asks you about protected files, and no one was here`], ...warned, ["told DAVE", reason]],
-        });
-        return { block: { block: true, reason } };
-      }
-      const ok = await confirmProtected(ctx, {
-        lead: `DAVE wants to use ${first.what}: ${first.text}.`, blocks: marked(list),
-        note: `This is on the guard's built-in protected list. Dial ${cfg.dial} asks you instead of blocking it. What DAVE reads goes into its conversation and to its model's provider. Allow it only if this task needs it; your answer covers this call only.`,
-      }, event.toolName, input);
-      if (!ok) return { block: { block: true, reason } };
-      askedYou = true;
-    }
-    if (secrets.length && !askedYou) {
+    if (secrets.length) {
       const [first] = secrets;
       const reason = `guard: ${first.text} is ${first.what}, which DAVE may never read or change (built-in protection). Don't try another way; tell the user what you needed it for.${RULES_HINT}`;
       showBlocked(ctx, event.toolName, input, {
@@ -840,7 +802,7 @@ export default function (pi: ExtensionAPI) {
       return { block: { block: true, reason } };
     }
     // pi's own extension code is read-only: a write to it is blocked outright, no RUN override, on or off.
-    const readOnly = askedYou ? [] : hits.filter(isReadOnlyWrite);
+    const readOnly = hits.filter(isReadOnlyWrite);
     if (readOnly.length) {
       const [first] = readOnly;
       const reason = `guard: ${first.text} is in Pi's read-only user extensions. DAVE may not change it. ${RULES_HINT}`;
@@ -856,8 +818,7 @@ export default function (pi: ExtensionAPI) {
     const runsSkill = (h: (typeof hits)[number]) => cfg.installedSkills === "allow" && h.runs && !h.changes && inSkillRoot(h.abs) && !inAgentSkills(h.abs);
     const guarded = hits.filter((h) => (h.level === "guard" || h.level === "readonly") && h.access === "write" && !runsSkill(h));
     // A never rule still wins: no RUN card for something the rules forbid outright; the gate blocks it.
-    // Not under the trusting dials, where the gate wouldn't block it: the guard's own files still need RUN.
-    if (guarded.length && on && !isTrusting(cfg.dial) && decide(cfg, event.toolName, input, ctx.cwd).mode === "never") return undefined;
+    if (guarded.length && on && decide(cfg, event.toolName, input, ctx.cwd, ctx.model).mode === "never") return undefined;
     if (guarded.length) {
       const [first] = guarded;
       const reason = `guard: changing ${first.text} (${first.what}) needs the user to type RUN, and they didn't. Don't try another way; tell the user what you wanted to change and why.${RULES_HINT}`;
@@ -876,19 +837,8 @@ export default function (pi: ExtensionAPI) {
       }, event.toolName, input);
       return ok ? { approved: true } : { block: { block: true, reason } };
     }
-    // You were just shown the whole call and said yes: the gate doesn't ask about it again.
-    if (askedYou) return { approved: true };
     const sensitive = hits.find((h) => h.level === "sensitive" && h.access === "write");
     return sensitive ? { sensitive: `${sensitive.what} (${sensitive.text})` } : undefined;
-  }
-
-  /** The red card for a protected file under the trusting dials: yes or no, for this call only. True only on yes. */
-  async function confirmProtected(ctx: any, card: Pick<QuestionCard, "lead" | "blocks" | "note">, toolName: string, input: Record<string, unknown>): Promise<boolean> {
-    const choice = await askCard(ctx, {
-      title: "guard · protected", tone: "danger", escHint: "block this call", ...card,
-      options: [{ label: "No, block it", kind: "no" }, { label: "Yes, this once", kind: "yes" }],
-    }, { explain: explainButton(ctx, load(ctx.cwd).config, toolName, input) });
-    return choice === "Yes, this once";
   }
 
   /** The red card for a call that needs a person to type RUN. True only when they did. */
@@ -938,9 +888,7 @@ export default function (pi: ExtensionAPI) {
       lead: `Turn the dial. It's on ${config.dial} now.`,
       blocks: [],
       details: [["this question", `asked by ${d.source.split(";")[0]}`], ...others.map((x): [string, string] => [x, DIAL_HELP[x]])],
-      note: byDial
-        ? "A looser dial asks less. Under trust-the-model and dave-take-the-wheel nothing is blocked outright: never rules and secrets become questions, and the last look still needs RUN."
-        : "A rule or setting asked this one, so only trust-the-model and dave-take-the-wheel change it; the other dials only change calls no rule covers. Under those two nothing is blocked outright: never rules and secrets become questions, and the last look still needs RUN.",
+      note: byDial ? "A looser dial may ask less. Never rules and built-in protection still apply." : "Changing the dial does not override explicit approvals or prohibitions.",
       options: [...others.map((x) => ({ label: x, kind: "more" as const })), BACK],
     }), { explain });
     if (!picked) return undefined;
@@ -995,7 +943,6 @@ export default function (pi: ExtensionAPI) {
    *  a saved answer can never stand in for a person there. */
   function rungsOf(p: Pending, locked: boolean, cwd: string, toolName: string): { rungs: Rung[]; defaultIndex: number } {
     // Inline code is a new script each time, so "don't ask again" would cover code nobody has read: nothing to save.
-    // A never rule runs ahead of every approval, so under the trusting dials (where it asks) there's nothing to save either.
     if (locked || personOnly(p.facts) || p.facts.inline !== undefined || p.decision.rule?.mode === "never") return { rungs: [], defaultIndex: -1 };
     if (p.step) return ladder(p.step, p.facts, cwd);
     // A non-shell call: "the tool under this folder (or the outside folder it reached)" is the only scope.
@@ -1132,7 +1079,6 @@ export default function (pi: ExtensionAPI) {
     if (list.some((p) => personOnly(p.facts))) extras.push(["floor", isTrusting(config.dial) && list.every((p) => !personOnly(p.facts) || reviewerMayClear(p.facts))
       ? "the reviewer didn't clear it, and no saved answer may cover it"
       : "this needs a person every time: no saved answer or checker may cover it"]);
-    if (list.some((p) => p.decision.rule?.mode === "never")) extras.push(["never rule", `dial ${config.dial} asks instead of blocking; your answer covers this call only`]);
     const options: CardOption[] = [
       { label: "Yes, once", key: "y", kind: "yes" },
       ...(savable.length ? [{ label: list.length === 1 ? "Yes, and don't ask again for: {value}" : savable.length < list.length ? "Yes, and remember the steps that can be saved" : "Yes, and don't ask again for these steps", key: "a", kind: "always" as const, ...(adjust ? { adjust } : {}) }] : []),
@@ -1264,7 +1210,7 @@ export default function (pi: ExtensionAPI) {
   async function gate(event: any, ctx: any, trace: Trace, sensitive?: string): Promise<{ block: true; reason: string } | undefined> {
     const { config } = load(ctx.cwd, ctx);
     const input = (event.input ?? {}) as Record<string, unknown>;
-    const first = decide(config, event.toolName, input, ctx.cwd);
+    const first = decide(config, event.toolName, input, ctx.cwd, ctx.model);
     trace.first = { layer: layerOfRule(first.rule), says: first.mode, source: first.source, why: first.why };
     if (first.steps) trace.steps = first.steps.length;
     let d = await resolve(config, first, event.toolName, input, ctx.cwd, ctx, trace);
@@ -1415,6 +1361,7 @@ export default function (pi: ExtensionAPI) {
         { name: "import", help: "import from a JSONC file" },
       ]);
       if (done[0] === "models") return offer([
+        { name: "trust", help: "grant or revoke read access for a model and endpoint" },
         { name: "modelCheck", help: "reviewer model: off or provider/model" },
         { name: "judge", help: "off · check-rules-only · on" },
         { name: "first", help: "who is asked first: model · judge" },
@@ -1426,7 +1373,7 @@ export default function (pi: ExtensionAPI) {
     }
     const pair = `${done[0]} ${done[1]}`;
     if (done.length === 2) {
-      if (pair === "models judge") return offer([{ name: "off", help: "" }, { name: "check-rules-only", help: "only where a rule says check" }, { name: "on", help: "also a second opinion" }]);
+      if (pair === "models judge") return offer([{ name: "off", help: "" }, { name: "check-rules-only", help: "only where a rule says check" }, { name: "on", help: "legacy alias for check-rules-only" }]);
       if (pair === "models first") return offer([{ name: "model", help: "the reviewer answers first" }, { name: "judge", help: "the judge answers first" }]);
       if (pair === "models audit") return offer([{ name: "on", help: "" }, { name: "off", help: "" }]);
       if (pair === "models modelCheck" || pair === "models explainer") return offer([{ name: "off", help: "" }]);
@@ -1444,7 +1391,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("guard", {
-    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [setting value], /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard off|on",
+    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard off|on",
     getArgumentCompletions: guardCompletions,
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
@@ -1502,6 +1449,27 @@ export default function (pi: ExtensionAPI) {
         return show(ctx, noticeCard("guard · dial", `Dial is now ${want} for this session.`, tone, riskRows, `Add "save" to keep it in ${savedWhere(ctx.cwd)}.`));
       }
       if (sub === "models") {
+        if (restWords[0] === "trust") {
+          if (!ctx.hasUI || restWords.length !== 1) return say("Use /guard models trust interactively in Pi.", "warning");
+          const stamp = stampOf(MODELS_FILE);
+          const { settings, problems } = readModelSettings(MODELS_FILE);
+          if (problems.length) return say("Fix guard-models.json before editing trust. " + problems.join(" "), "warning");
+          try {
+            const models = [...(ctx.model ? [ctx.model] : []), ...modelsView(config, ctx).available];
+            const change = await editTrust(ctx.ui, models, settings.modelTrust ?? []);
+            if (!change) return say("Read trust unchanged.");
+            if (stamp !== stampOf(MODELS_FILE)) return say("Model settings changed. Reopen /guard models trust.", "warning");
+            const modelTrust = updateGrants(settings.modelTrust ?? [], change);
+            saveModelSettings(MODELS_FILE, { ...settings, modelTrust });
+            cache = undefined;
+            verdicts.clear();
+            const label = change.provider + "/" + change.modelId;
+            if (settings.audit) appendAudit(AUDIT_FILE, { event: "setting", what: "trustedModel " + label, from: String(!change.trustedModel), to: String(change.trustedModel), scope: "saved" });
+            return say("Read trust " + (change.trustedModel ? "enabled" : "revoked") + " for " + label + " @ " + change.baseUrl);
+          } catch (error) {
+            return say("Could not update read trust. " + (error instanceof Error ? error.message : String(error)), "warning");
+          }
+        }
         const result = modelsCommand(restWords, modelsView(config, ctx));
         if (result.next) {
           try {
@@ -1582,16 +1550,13 @@ export default function (pi: ExtensionAPI) {
         const label = sub === "test" ? rest : `${toolName} ${rest}`;
         const hits = protectedTouches(toolName, input, ctx.cwd);
         const secret = hits.find((h) => h.level === "secret");
-        // Under the trusting dials these ask you (only you) instead of blocking.
-        const softened = isTrusting(config.dial);
-        const protectedVerdict = softened ? "ask" : "never";
-        const protectedSource = (base: string) => softened ? `built-in protection; dial ${config.dial} asks you (only you) instead of blocking` : base;
-        if (secret) return show(ctx, testCard({ label, verdict: protectedVerdict, why: `use ${secret.what} (${secret.text})`, source: protectedSource("built-in protection; guard.jsonc can't change it"), off: !on }));
+        if (secret) return show(ctx, testCard({ label, verdict: "never", why: `use ${secret.what} (${secret.text})`, source: "built-in protection; guard.jsonc can't change it", off: !on }));
         const readOnly = hits.find(isReadOnlyWrite);
-        if (readOnly) return show(ctx, testCard({ label, verdict: protectedVerdict, why: `change ${readOnly.what} (${readOnly.text})`, source: protectedSource("built-in protection: read-only code is never written"), off: !on }));
+        if (readOnly) return show(ctx, testCard({ label, verdict: "never", why: `change ${readOnly.what} (${readOnly.text})`, source: "built-in protection: read-only code is never written", off: !on }));
         const guarded = hits.find((h) => (h.level === "guard" || h.level === "readonly") && h.access === "write");
-        if (guarded) return show(ctx, testCard({ label, verdict: "run", why: `change ${guarded.what} (${guarded.text})`, source: "built-in protection: runs only if you type RUN; blocked when nobody is there", lastLook: catastropheIn(toolName, input, ctx.cwd), off: !on }));
-        let d = await resolve(config, decide(config, toolName, input, ctx.cwd), toolName, input, ctx.cwd, ctx);
+        const initial = decide(config, toolName, input, ctx.cwd, ctx.model);
+        if (guarded && initial.mode !== "never") return show(ctx, testCard({ label, verdict: "run", why: `change ${guarded.what} (${guarded.text})`, source: "built-in protection: runs only if you type RUN; blocked when nobody is there", lastLook: catastropheIn(toolName, input, ctx.cwd), off: !on }));
+        let d = await resolve(config, initial, toolName, input, ctx.cwd, ctx);
         const sensitive = hits.find((h) => h.level === "sensitive" && h.access === "write");
         if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive.what} (${sensitive.text})`, source: "built-in protection: always asks" };
         const facts = d.effect;

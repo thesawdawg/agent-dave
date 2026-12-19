@@ -3,6 +3,7 @@
  * against the rules (a reviewer may not be the session's own model; riskier settings need an explicit word), and say what
  * to do next. It decides and words things; guard.ts saves the file and writes the audit line.
  */
+import { trustsReads } from "./guard-model-trust.ts";
 import type { BlockedCard } from "./blocked-card.ts";
 import type { CardRow } from "./question-card.ts";
 import { endpointCount, endpointOf, pickChecker, riskOf, WHEEL, type Confirm, type ModelRef, type ModelSettings, type Risk } from "./guard-models.ts";
@@ -24,7 +25,7 @@ export type ModelsResult = { card: BlockedCard; next?: ModelSettings; changed?: 
 
 const LABELS = ["none", "notice", "caution", "warning", "danger"];
 const KEYS = ["modelCheck", "judge", "first", "audit", "explainer"] as const;
-const USAGE = "/guard models [modelCheck <off|provider/model> | judge <off|check-rules-only|on> | first <model|judge> | audit <on|off> | explainer <provider/model|off>]";
+const USAGE = "/guard models [trust | modelCheck <off|provider/model> | judge <off|check-rules-only|on> | first <model|judge> | audit <on|off> | explainer <provider/model|off>]";
 
 /** The risk of a set of settings under a dial, with why no reviewer model can be used when there isn't one. */
 export function riskFor(view: ModelsView, settings: ModelSettings, dial: string = view.dial): Risk & { problem?: string } {
@@ -87,10 +88,11 @@ function show(view: ModelsView): ModelsResult {
     title: "guard · models", tone: toneOf(risk.level),
     lead: `Which models look at your calls. Per user, in ${view.file}. Every checker that is on must allow; the stricter answer wins.`,
     sections: [
+      { heading: "Read trust", rows: [{ badge: trustsReads(s.modelTrust, view.working) ? "ON" : "OFF", tone: "info", text: "Active model · /guard models trust to edit", sub: "Per user across projects. Writes and protected files keep their rules." }] },
       { heading: "Reviewer model (trust-the-model and dave-take-the-wheel dials only)", rows: [reviewer, ...(hint ? [{ badge: "NOTE", tone: "info" as const, text: hint }] : [])] },
       { heading: "Judge and order", rows: [
         view.judgeConnected && s.judge !== "off"
-          ? { badge: "ON", tone: "good", label: "judge", text: s.judge, sub: "off · check-rules-only (where a rule says check) · on (also a second opinion)" }
+          ? { badge: "ON", tone: "good", label: "judge", text: s.judge, sub: "off · check-rules-only (where a rule says check) · on (legacy alias for check-rules-only)" }
           : { badge: "OFF", tone: "muted", label: "judge", text: view.judgeConnected ? "off" : `${s.judge}, but none is connected`, sub: view.judgeConnected ? "/guard models judge check-rules-only turns it back on" : "/guard judge setup connects one" },
         { badge: "SET", tone: "muted", label: "first", text: `${s.first} is asked first`, sub: "the second is skipped once the first refuses" },
         { badge: s.audit ? "ON" : "OFF", tone: s.audit ? "good" : "muted", label: "audit", text: s.audit ? `on, in ${view.auditFile}` : "off", sub: "/guard audit shows the last entries" },
