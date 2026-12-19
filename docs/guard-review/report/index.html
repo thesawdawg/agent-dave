@@ -79,13 +79,13 @@ summary{font-size:16px;gap:8px}.tag{min-width:54px;font-size:11px}.meta small{fo
 <body id="top">
 <header><nav aria-label="Review sections">
 <a class="brand" href="#top"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 3h13a13 13 0 0 1 0 26H2l4-7h9a6 6 0 0 0 0-12H6Z"/><path d="m2 13 11 0-3 6H2Z"/></svg>DAVE</a>
-<div><a href="#evidence">Evidence</a><a href="#security">Security</a><a href="#ux">UX</a><a href="#design">Design</a><a href="#roadmap">Roadmap</a></div>
+<div><a href="#reads">Reads</a><a href="#evidence">Evidence</a><a href="#security">Security</a><a href="#ux">UX</a><a href="#design">Design</a><a href="#roadmap">Roadmap</a></div>
 </nav></header>
 <main>
 <div class="hero">
 <div><div class="eyebrow">Security &amp; UX review</div>
 <h1>DAVE Guard</h1>
-<p>Let local rules handle routine work. Keep consequential approvals in human hands. Make the judge and command explainer the only optional AI features in the guard.</p>
+<p>Give models on localhost or a direct IPv4 address broad read access by default. Protect secrets and keep the usual rules for changes. Only the judge and command explainer need optional AI calls.</p>
 <div class="meta"><small>Revision 80f6b33</small><small>22 simulated calls</small><small>45 corpus cases</small></div></div>
 <svg class="art" viewBox="0 0 440 340" fill="none" aria-hidden="true">
 <defs>
@@ -106,6 +106,21 @@ summary{font-size:16px;gap:8px}.tag{min-width:54px;font-size:11px}.meta small{fo
 <path d="m183 166 25 25 50-53" stroke="#79f6d7" stroke-linecap="round" stroke-linejoin="round" stroke-width="10"/>
 <g fill="#90adff"><circle cx="23" cy="118" r="3"/><circle cx="417" cy="226" r="3"/><circle cx="84" cy="170" r="4"/><circle cx="356" cy="170" r="4"/></g>
 </svg></div>
+<section id="reads">
+<div class="eyebrow">Proposed default / Active Pi model</div>
+<h2>Trusted reads across the filesystem</h2>
+<p>When Pi’s active coding model connects to <code>localhost</code>, a loopback address or a direct IPv4 literal, let it read any file the current user can access, inside or outside the project, except secrets and <code>.env</code> files. Verified read-only commands and native file reads should run without a prompt or judge call.</p>
+<div class="callout"><strong>Why grant broader reads?</strong><p>On trusted hardware and networks, the model can inspect related projects, installed dependencies and local documentation before choosing a tool or its arguments. That context can improve tool calls without sending files to a separate provider when inference stays on that hardware.</p></div>
+<table><thead><tr><th>Operation</th><th>Proposed behavior</th></tr></thead><tbody>
+<tr><td>Read a sibling project’s README or search installed source</td><td>Allow directly, subject to explicit restrictions.</td></tr>
+<tr><td>Read secrets, credentials, private keys or <code>.env</code></td><td>Block, including access through symlinks or globs. Exclude protected files from recursive searches.</td></tr>
+<tr><td>Writes, edits, deletes, installs or other changes</td><td>Apply the standard policy. A read redirected into a file counts as a write.</td></tr>
+<tr><td>Execute a script or send data over the network</td><td>Evaluate separately. Reading a file grants no permission to upload it.</td></tr>
+</tbody></table>
+<p><strong>Check the model endpoint on every call.</strong> Use the active model’s configured URL, independent of the judge, explainer or a URL in a shell command. A hostname that resolves to IPv4 does not qualify by resolution alone. Use standard policy for unknown endpoints and other providers. Before switching to an untrusted provider, keep previously read local content out of the new model’s context unless the user approves sharing it.</p>
+<p><strong>Trust assumption.</strong> This proposed default includes public IPv4 literals. An address alone cannot prove who operates a server or whether it forwards prompts. Show the effective endpoint and read permission in Pi, allow a per-endpoint opt-out and recheck trust after a redirect.</p>
+<p class="note">Today the shipped policy already allows many reads outside the project through <code>readOutsideThisFolder</code>. That setting applies independently of the model. The proposed change ties the read exemption to the active model and leaves modification rules intact.</p>
+</section>
 <section id="evidence">
 <div class="eyebrow">01 / Evidence</div>
 <div class="row"><h2>Who makes the decision?</h2><div class="legend"><span>Model calls</span><span>User prompts</span></div></div>
@@ -168,6 +183,7 @@ summary{font-size:16px;gap:8px}.tag{min-width:54px;font-size:11px}.meta small{fo
 <h3>Decision order</h3><ol>
 <li>Check built-in protections and classify the effects of every step.</li>
 <li>Apply explicit security rules. Preserve all mandatory restrictions.</li>
+<li>For verified read-only operations, apply the active model’s trusted-read policy. Evaluate each modifying step under the usual rules.</li>
 <li>Consult scoped user permissions, project trust and service permissions.</li>
 <li>Route remaining ambiguity to the optional judge or the user.</li>
 <li>Run the final catastrophic-action check, enforce the result and record the decision.</li></ol>
@@ -193,10 +209,11 @@ summary{font-size:16px;gap:8px}.tag{min-width:54px;font-size:11px}.meta small{fo
 <section id="roadmap"><div class="eyebrow">05 / Roadmap</div><h2>Implementation priorities</h2>
 <table><thead><tr><th>Priority</th><th>Proposed work</th></tr></thead><tbody>
 <tr><td>P0</td><td>Enforce human-only decisions and prohibitions. Minimize model disclosures.</td></tr>
-<tr><td>P1</td><td>Restore effect-based defaults, remove reviewer orchestration and background loads, and scope local services.</td></tr>
+<tr><td>P1</td><td>Apply trusted reads for localhost and direct IPv4 models. Restore effect-based defaults, remove reviewer orchestration and background loads, and scope local services.</td></tr>
 <tr><td>P2</td><td>Introduce project trust and reviewed workflows. Simplify modes and approval cards.</td></tr>
 <tr><td>P3</td><td>Add local insights, deterministic explanations and offline simulation.</td></tr></tbody></table>
 <h3>Proposed acceptance criteria</h3><ul>
+<li>Trusted models can inspect non-secret files outside the project without a prompt or judge call. Switching endpoints rechecks trust. The same write receives the same decision regardless of read trust.</li>
 <li>Zero default background model calls or required secondary models.</li>
 <li>Zero model-authorized human-only actions and zero prompts for recognized safe inspection.</li>
 <li>At least 50% fewer unnecessary prompts on a representative development workflow.</li>
