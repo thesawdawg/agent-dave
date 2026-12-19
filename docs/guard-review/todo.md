@@ -53,6 +53,10 @@ Working well, keep: the `readOnlyCommands`, `readOutsideThisFolder` and `install
 spam for ordinary questions and skill reads), `noOneToAsk: never`, per-step judging, and the truthful
 `why` texts where rules are not over-bundled.
 
+Built on this: the drill game at `drill/README.md` (qwen4, 2026-12-19, branch `feat/guard-drill`) —
+label what the guard should do, compare against the real engine, and save the labels as feedback
+(`feedback/drill.jsonl`) for rule and pattern work.
+
 ## Historical plan (November 2026)
 
 Original plan for [spec.md](spec.md). The checkboxes below are historical. Finding numbers (F1…), design
