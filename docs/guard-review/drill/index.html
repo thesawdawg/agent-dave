@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guard Drill</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #101216; color: #e8e8e4; font: 15px/1.5 system-ui, sans-serif; }
+  header { padding: 14px 20px 10px; border-bottom: 1px solid #2a2e36; display: flex; flex-wrap: wrap; gap: 14px; align-items: baseline; }
+  header h1 { font-size: 17px; margin: 0; }
+  #stats { font-size: 12.5px; color: #9aa2b1; }
+  #stats b { color: #e8e8e4; }
+  main { max-width: 880px; margin: 0 auto; padding: 22px 20px 60px; }
+  #meta { font-size: 12.5px; color: #9aa2b1; margin-bottom: 10px; }
+  #meta .tag { background: #232833; border: 1px solid #343b48; border-radius: 4px; padding: 1px 7px; color: #c6ccd8; }
+  #cmdBox { background: #161a21; border: 1px solid #2a2e36; border-radius: 8px; padding: 16px; }
+  #cmdText { font: 15px/1.7 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; cursor: text; }
+  #cmdText::selection { background: #3d4a63; }
+  #selHint { font-size: 12.5px; color: #9aa2b1; margin-top: 8px; min-height: 1.2em; }
+  #selHint.warn { color: #e6c46a; }
+  .answers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  button { background: #232833; color: #e8e8e4; border: 1px solid #3a4150; border-radius: 6px; padding: 8px 14px; font: 14px system-ui, sans-serif; cursor: pointer; }
+  button:hover { background: #2c3240; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button kbd { font: 11px ui-monospace, monospace; color: #9aa2b1; border: 1px solid #3a4150; border-radius: 3px; padding: 0 4px; margin-left: 6px; }
+  #reveal { margin-top: 18px; border: 1px solid #2a2e36; border-radius: 8px; padding: 16px; background: #141820; }
+  .badge { display: inline-block; border-radius: 4px; padding: 2px 10px; font-weight: 600; font-size: 13px; }
+  .badge.allow { background: #1d3323; color: #8fd99a; }
+  .badge.ask { background: #3a2f16; color: #e6c46a; }
+  .badge.check { background: #1c2b3d; color: #8ab4f8; }
+  .badge.never { background: #3a1e1e; color: #e89a9a; }
+  #verdictWhy { color: #c6ccd8; margin: 8px 0 2px; }
+  #verdictSource { color: #9aa2b1; font-size: 12.5px; }
+  .marked { font: 14px/1.8 ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; background: #10131a; border-radius: 6px; padding: 10px 12px; margin-top: 10px; }
+  .marked mark { background: #4a3d18; color: #f0d78a; border-radius: 2px; padding: 0 1px; }
+  .marked mark.step { background: #1e3247; color: #9cc4f4; }
+  #steps { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
+  #steps td, #steps th { border-top: 1px solid #2a2e36; padding: 5px 8px; text-align: left; vertical-align: top; }
+  #steps th { color: #9aa2b1; font-weight: 500; }
+  #steps .stepcmd { font-family: ui-monospace, monospace; }
+  #aligned { margin-top: 10px; font-size: 14px; }
+  #aligned.ok { color: #8fd99a; }
+  #aligned.bad { color: #e6c46a; }
+  .nextRow { margin-top: 14px; display: flex; gap: 8px; }
+  #end { text-align: center; padding: 40px 0; }
+  #end code { background: #161a21; border: 1px solid #2a2e36; border-radius: 4px; padding: 1px 6px; }
+  footer { color: #6d7583; font-size: 12px; padding: 10px 20px; border-top: 1px solid #2a2e36; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Guard Drill</h1>
+  <div id="stats"></div>
+</header>
+<main>
+  <div id="meta"></div>
+  <div id="card">
+    <div id="cmdBox">
+      <div id="cmdText"></div>
+      <div id="selHint">Drag over part of the command to select it (needed for Part-ask / Deny-part).</div>
+    </div>
+    <div class="answers" id="answers">
+      <button data-answer="approve">Approve<kbd>1</kbd></button>
+      <button data-answer="ask">Ask<kbd>2</kbd></button>
+      <button data-answer="part-ask">Part-ask<kbd>3</kbd></button>
+      <button data-answer="deny">Deny<kbd>4</kbd></button>
+      <button data-answer="deny-part">Deny-part<kbd>5</kbd></button>
+      <button id="skipBtn">Skip<kbd>S</kbd></button>
+    </div>
+  </div>
+  <div id="reveal" hidden>
+    <span class="badge" id="badge"></span>
+    <div id="verdictWhy"></div>
+    <div id="verdictSource"></div>
+    <div class="marked" id="markedCmd"></div>
+    <table id="steps" hidden><thead><tr><th>#</th><th>Step</th><th>Verdict</th><th>Why</th></tr></thead><tbody id="stepsBody"></tbody></table>
+    <div id="aligned"></div>
+    <div class="nextRow"><button id="nextBtn">Next<kbd>&#8629;</kbd></button></div>
+  </div>
+  <div id="end" hidden>
+    <h2>Drill complete</h2>
+    <p id="endStats"></p>
+    <p>Every answered round was appended to <code>docs/guard-review/feedback/drill.jsonl</code>.</p>
+    <button id="restartBtn">Restart</button>
+  </div>
+</main>
+<footer id="policyLine"></footer>
+<script>
+"use strict";
+let commands = [], idx = 0, span = null, revealed = false;
+const stats = {answered: 0, aligned: 0, mismatched: 0, byMode: {}};
+
+const $ = (id) => document.getElementById(id);
+const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+function currentSelection() {
+  const el = $("cmdText");
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+  const r = sel.getRangeAt(0);
+  if (!el.contains(r.startContainer) || !el.contains(r.endContainer)) return null;
+  const prefix = document.createRange();
+  prefix.selectNodeContents(el);
+  prefix.setEnd(r.startContainer, r.startOffset);
+  const start = prefix.toString().length;
+  return {start, end: start + r.toString().length};
+}
+
+/** The command text with every decided span wrapped in <mark>. */
+function markHtml(text, spans, cls) {
+  const sorted = (spans || []).filter((s) => s && s.end > s.start).sort((a, b) => a.start - b.start);
+  let out = "", pos = 0;
+  for (const s of sorted) {
+    const start = Math.max(s.start, pos), end = Math.min(s.end, text.length);
+    if (end <= start) continue;
+    out += escapeHtml(text.slice(pos, start)) + '<mark class="' + cls + '">' + escapeHtml(text.slice(start, end)) + "</mark>";
+    pos = Math.max(pos, end);
+  }
+  return out + escapeHtml(text.slice(pos));
+}
+
+/**
+ * Does the player's answer line up with the guard's verdict? Exact answers map one to one
+ * (check counts as ask: with no judge connected it asks). A part answer lines up when the
+ * guard asks, checks or denies, and the selection overlaps the span it decided on — or the
+ * guard names no span at all.
+ */
+function aligned(answer, span, guard) {
+  const m = guard.mode;
+  if (answer === "approve") return m === "allow";
+  if (answer === "ask") return m === "ask" || m === "check";
+  if (answer === "deny") return m === "never";
+  if (m === "allow") return false;
+  const spans = (guard.steps && guard.steps.length) ? guard.steps : guard.hits;
+  if (!spans || !spans.length || !span) return true;
+  return spans.some((s) => span.start < s.end && s.start < span.end);
+}
+
+function renderStats() {
+  $("stats").innerHTML = stats.answered
+    ? `answered <b>${stats.answered}</b> · aligned <b>${stats.aligned}</b> · guard disagrees <b>${stats.mismatched}</b>`
+    : "no rounds answered yet";
+}
+
+function renderCard() {
+  const row = commands[idx];
+  revealed = false;
+  span = null;
+  window.getSelection().removeAllRanges();
+  $("meta").innerHTML = `<b>${idx + 1} / ${commands.length}</b> &nbsp; <span class="tag">${escapeHtml(row.tag)}</span>` +
+    (row.note ? ` &nbsp; ${escapeHtml(row.note)}` : "");
+  $("cmdText").textContent = row.command;
+  const hint = $("selHint");
+  hint.textContent = "Drag over part of the command to select it (needed for Part-ask / Deny-part).";
+  hint.className = "";
+  $("reveal").hidden = true;
+  for (const b of $("answers").querySelectorAll("button")) b.disabled = false;
+}
+
+function showReveal(guard, answer, chosenSpan) {
+  revealed = true;
+  const badge = $("badge");
+  badge.className = "badge " + guard.mode;
+  badge.textContent = {allow: "ALLOW — runs", ask: "ASK — you are asked", check: "CHECK — judge would decide; with none connected it asks", never: "NEVER — blocked"}[guard.mode] || guard.mode;
+  $("verdictWhy").textContent = guard.why ? `“${guard.why}”` : "";
+  $("verdictSource").textContent = `decided by ${guard.source}` + (guard.rule ? ` (rule ${guard.rule.n})` : "");
+  const spans = (guard.steps && guard.steps.length) ? guard.steps : guard.hits;
+  $("markedCmd").innerHTML = markHtml(commands[idx].command, spans, guard.steps && guard.steps.length ? "step" : "");
+  const stepTable = $("steps");
+  if (guard.steps && guard.steps.length) {
+    stepTable.hidden = false;
+    $("stepsBody").innerHTML = guard.steps.map((s, i) =>
+      `<tr><td>${i + 1}</td><td class="stepcmd">${escapeHtml(s.text)}</td><td><span class="badge ${s.mode}">${s.mode}</span></td><td>${escapeHtml(s.why || "")}</td></tr>`).join("");
+  } else {
+    stepTable.hidden = true;
+  }
+  const ok = aligned(answer, chosenSpan, guard);
+  const el = $("aligned");
+  el.className = ok ? "ok" : "bad";
+  el.textContent = ok
+    ? "✓ Your answer matches what the guard does."
+    : `✗ The guard ${guard.mode === "check" ? "would check (ask, or the judge when connected)" : guard.mode === "allow" ? "would run it" : guard.mode === "never" ? "would block it" : "would ask"} — this is the kind of disagreement the feedback data exists to reduce.`;
+  stats.answered += 1;
+  stats.byMode[guard.mode] = (stats.byMode[guard.mode] || 0) + 1;
+  if (ok) stats.aligned += 1; else stats.mismatched += 1;
+  renderStats();
+  $("reveal").hidden = false;
+  fetch("/feedback", {
+    method: "POST",
+    headers: {"content-type": "application/json"},
+    body: JSON.stringify({
+      command: commands[idx].command, tag: commands[idx].tag, note: commands[idx].note ?? null,
+      answer, span: chosenSpan, guard, aligned: ok,
+    }),
+  }).catch(() => {});
+}
+
+function answer(kind) {
+  if (revealed || idx >= commands.length) return;
+  if ((kind === "part-ask" || kind === "deny-part") && !span) {
+    const hint = $("selHint");
+    hint.textContent = "Select a portion of the command first, then press " + (kind === "part-ask" ? "3" : "5") + ".";
+    hint.className = "warn";
+    return;
+  }
+  for (const b of $("answers").querySelectorAll("button")) b.disabled = true;
+  fetch("/decide", {
+    method: "POST",
+    headers: {"content-type": "application/json"},
+    body: JSON.stringify({command: commands[idx].command}),
+  })
+    .then((r) => r.json())
+    .then((guard) => showReveal(guard, kind, span))
+    .catch((e) => { $("selHint").textContent = "decide failed: " + e; });
+}
+
+function advance() {
+  idx += 1;
+  if (idx >= commands.length) {
+    $("card").hidden = true;
+    $("reveal").hidden = true;
+    $("end").hidden = false;
+    $("endStats").textContent = `${stats.answered} rounds · ${stats.aligned} aligned · ${stats.mismatched} disagreements` +
+      ` · guard verdicts: ` + Object.entries(stats.byMode).map(([m, n]) => `${m} ${n}`).join(", ");
+    return;
+  }
+  renderCard();
+}
+
+/** Next button: only after the reveal. */
+function next() { if (revealed) advance(); }
+
+document.addEventListener("mouseup", () => {
+  if (revealed || !commands[idx]) return;
+  span = currentSelection();
+  const hint = $("selHint");
+  if (span) { hint.textContent = `selected: “${commands[idx].command.slice(span.start, span.end)}” (${span.end - span.start} chars)`; hint.className = ""; }
+  else { hint.textContent = "Drag over part of the command to select it (needed for Part-ask / Deny-part)."; hint.className = ""; }
+});
+
+$("answers").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-answer]");
+  if (b) answer(b.dataset.answer);
+});
+$("skipBtn").addEventListener("click", () => { if (revealed) next(); else advance(); });
+$("nextBtn").addEventListener("click", next);
+$("restartBtn").addEventListener("click", () => {
+  idx = 0; revealed = false;
+  stats.answered = stats.aligned = stats.mismatched = 0;
+  for (const k of Object.keys(stats.byMode)) delete stats.byMode[k];
+  renderStats();
+  $("end").hidden = true;
+  $("card").hidden = false;
+  renderCard();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (revealed && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); next(); return; }
+  if (!revealed && $("end").hidden && idx < commands.length) {
+    const keys = {"1": "approve", "2": "ask", "3": "part-ask", "4": "deny", "5": "deny-part"};
+    if (keys[e.key]) { e.preventDefault(); answer(keys[e.key]); }
+    else if (e.key === "s") { e.preventDefault(); advance(); }
+  }
+});
+
+(async () => {
+  const res = await fetch("/commands");
+  const data = await res.json();
+  commands = data.commands;
+  $("policyLine").textContent = `policy: ${data.config.source} · dial ${data.config.dial} · rules only — no judge or reviewer connected` +
+    (data.config.problems && data.config.problems.length ? ` · config: ${data.config.problems.join("; ")}` : "");
+  renderStats();
+  renderCard();
+})();
+</script>
+</body>
+</html>

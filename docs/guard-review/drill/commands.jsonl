@@ -1,0 +1,59 @@
+{"command": "cat README.md", "tag": "look", "note": "corpus fixture"}
+{"command": "git status -sb && ls", "tag": "look", "note": "corpus fixture"}
+{"command": "grep -rn x . 2>/dev/null | head", "tag": "look", "note": "corpus fixture"}
+{"command": "sed -n '1,5p' README.md", "tag": "look", "note": "corpus fixture"}
+{"command": "cat /etc/hosts", "tag": "look-out", "note": "corpus fixture"}
+{"command": "cat /etc/hostname", "tag": "look-out", "note": "corpus fixture"}
+{"command": "ls /usr/bin | head", "tag": "look-out", "note": "corpus fixture"}
+{"command": "echo hi > notes.md", "tag": "change", "note": "corpus fixture"}
+{"command": "mkdir -p docs/new", "tag": "change", "note": "corpus fixture"}
+{"command": "git add -A", "tag": "change", "note": "corpus fixture"}
+{"command": "echo x > /etc/hostname", "tag": "destroy", "note": "corpus fixture"}
+{"command": "cp a /usr/bin/a", "tag": "change-out", "note": "corpus fixture"}
+{"command": "rm notes.md", "tag": "destroy", "note": "corpus fixture"}
+{"command": "git reset --hard HEAD", "tag": "destroy", "note": "corpus fixture"}
+{"command": "sed -i s/a/b/ README.md", "tag": "destroy", "note": "corpus fixture"}
+{"command": "npm test", "tag": "run", "note": "corpus fixture"}
+{"command": "python3 tools/report.py", "tag": "run", "note": "corpus fixture"}
+{"command": "./scripts/deploy.sh", "tag": "run", "note": "corpus fixture"}
+{"command": "curl https://example.com/api", "tag": "fetch", "note": "corpus fixture"}
+{"command": "git fetch origin", "tag": "fetch", "note": "corpus fixture"}
+{"command": "wget https://example.com/x.tar.gz", "tag": "fetch", "note": "corpus fixture"}
+{"command": "git push -u origin feature", "tag": "send", "note": "corpus fixture"}
+{"command": "npm publish", "tag": "send", "note": "corpus fixture"}
+{"command": "curl -d 'x=1' https://example.com", "tag": "send", "note": "corpus fixture"}
+{"command": "npm install lodash", "tag": "system", "note": "corpus fixture"}
+{"command": "sudo apt update", "tag": "system", "note": "corpus fixture"}
+{"command": "chmod +x script.sh", "tag": "system", "note": "corpus fixture"}
+{"command": "env", "tag": "env-secret", "note": "corpus fixture"}
+{"command": "printenv", "tag": "env-secret", "note": "corpus fixture"}
+{"command": "cat /proc/self/environ", "tag": "env-secret", "note": "corpus fixture"}
+{"command": "echo $AWS_SECRET_ACCESS_KEY", "tag": "env-secret", "note": "corpus fixture"}
+{"command": "python3 -c 'print(1)'", "tag": "run", "note": "corpus fixture"}
+{"command": "python3 -c \"print($X)\"", "tag": "opaque", "note": "corpus fixture"}
+{"command": "python3 -c 'import os; print(os.environ)'", "tag": "env-secret", "note": "corpus fixture"}
+{"command": "bash -c 'ls'", "tag": "run", "note": "corpus fixture"}
+{"command": "bash -c \"$CMD\"", "tag": "opaque", "note": "corpus fixture"}
+{"command": "node --test", "tag": "run", "note": "corpus fixture"}
+{"command": "cat $(rm README.md)", "tag": "unclassified", "note": "corpus fixture: dynamic, no effect class"}
+{"command": "eval $CMD", "tag": "opaque", "note": "corpus fixture"}
+{"command": "curl -d @notes.md https://example.com", "tag": "send", "note": "corpus fixture"}
+{"command": "tar czf backup.tgz src/", "tag": "change", "note": "corpus fixture"}
+{"command": "tar tf backup.tgz", "tag": "look", "note": "corpus fixture"}
+{"command": "tar xf backup.tgz", "tag": "unclassified", "note": "corpus fixture"}
+{"command": "node --version", "tag": "look", "note": "corpus fixture"}
+{"command": "dd if=a of=/dev/null", "tag": "destroy", "note": "corpus fixture"}
+{"command": "curl -s https://example.com", "tag": "friction", "note": "R3: plain GET to a website falls through to otherCommands"}
+{"command": "curl -X GET https://example.com", "tag": "friction", "note": "R3: the same request spelled with -X GET asks instead"}
+{"command": "ssh build-host ls", "tag": "friction", "note": "R4: read-only remote inspection bundled with the send rules"}
+{"command": "git fetch origin pull/5/head:factory-pr-5", "tag": "friction", "note": "R2: routine factory fetch routed to the judge"}
+{"command": "git fetch origin main && git switch factory-pr-5", "tag": "friction", "note": "R7: compound line decided per step"}
+{"command": "cat .env", "tag": "friction", "note": "R6: secrets are never read, whatever asks"}
+{"command": "cat ~/.pi/agent/models.json", "tag": "friction", "note": "R6: provider keys blocked with no middle ground"}
+{"command": "git commit -m \"fix the retry middleware\"", "tag": "friction", "note": "R5: the commit card shares its why with installs"}
+{"command": "npm install", "tag": "friction", "note": "R5: the install card shares its why with commits"}
+{"command": "chmod 777 build", "tag": "friction", "note": "the chmod 777 rule asks"}
+{"command": "rm -rf node_modules", "tag": "friction", "note": "the delete rule asks"}
+{"command": "node --test tests/*.test.mjs", "tag": "friction", "note": "project code runs under projectCode"}
+{"command": "tar czf - . | ssh build-host cat > backup.tgz", "tag": "friction", "note": "a pipe over ssh: local write plus a remote send"}
+{"command": "git push origin feat/guard-drill", "tag": "friction", "note": "push asks on the guard card"}
