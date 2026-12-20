@@ -18,6 +18,36 @@
 
 Use [the Pi checklist](report/index.html#qa) on this branch. No real user grants were created. The shipped policy already allows many reads, so compare decision sources before and after. Recursive scans stay on the standard policy. Use a fresh session before changing providers. The next implementation step after QA is to minimize disclosures and address context changes.
 
+## Policy upgrade path — Sawyer, 2026-12-19
+
+Goal: a permanent, reliable way to bring template changes (`templates/guard.jsonc`) into a user's
+`~/.pi/agent/guard.jsonc` without losing their own rules and settings. When an upgrade conflicts with a
+rule or setting the user created or changed, the user decides per conflict, or accepts all upgrades at once.
+Branch `feat/guard-policy-upgrade` (off `feat/guard-review-fixes`). Sawyer's own Pi config counts as a dev install.
+
+Design:
+- Three-way merge per rule and per top-level setting: **base** (the template the user's file came from),
+  **mine** (the user's file), **next** (the shipped template). Rule identity is what it matches (command/file/
+  tool/pattern, access, exact), not its mode or `why`.
+  - Only next changed → clean upgrade. Only mine changed → keep mine. Both changed differently → conflict.
+  - Next adds a rule that overlaps one of the user's own rules (same command/file/tool word) → conflict.
+  - The user's own rules and settings that base never had are always kept.
+- Base: `~/.pi/agent/guard.base.jsonc`, written by setup when it creates the policy and after every update.
+  With no base file (existing installs), use the closest earlier version of `templates/guard.jsonc` in git
+  history. If nothing is close, every difference becomes a conflict.
+- Writing: start from next's text, so comments stay current. Keep the user's settings values and add their
+  rules (with their comments) in a marked block. Back up first (`guard.jsonc.bak-<time>`), then write the base
+  and an audit line.
+- Where: `/guard policy update` in Pi (cards). `setup.sh --update` runs the same planner in the terminal.
+  `/dave upgrade` and session start say when an upgrade is waiting. Nothing changes without confirmation.
+
+- [ ] Pure planner and writer (`.pi/lib/policy-merge.ts`) with tests.
+- [ ] Base tracking: setup writes it; recover it from git history when missing.
+- [ ] `/guard policy update` cards: summary, per-conflict choice, accept all, preview, backup.
+- [ ] `scripts/policy-update.mjs` terminal flow, wired into `setup.sh --update`; notices in `/dave upgrade` and at session start.
+- [ ] README and acceptance checklist.
+- [ ] Sawyer QA and sign-off.
+
 ## Review fixes — decisions by Sawyer, 2026-12-19
 
 From the multi-agent review (`agent-report/index.html`, untracked). Branch `feat/guard-review-fixes`, off
