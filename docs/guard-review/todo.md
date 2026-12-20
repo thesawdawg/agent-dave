@@ -21,7 +21,7 @@ Use [the Pi checklist](report/index.html#qa) on this branch. No real user grants
 ## Review fixes — decisions by Sawyer, 2026-12-19
 
 From the multi-agent review (`agent-report/index.html`, untracked). Branch `feat/guard-review-fixes`, off
-`feat/guard-drill`. Order: 3 → 4 → 5 → 1 → 2 → 8, checkpoint, then 6. Step 7 waits for an explicit yes.
+`feat/guard-drill`. **Status: all steps done; waiting for Sawyer's full QA and sign-off.** Order: 3 → 4 → 5 → 1 → 2 → 8, checkpoint, then 6. Step 7 waits for an explicit yes.
 
 - [x] **3 — Drill server hardening.** Whitelist feedback fields and recompute `guard` on the server; JSON-only
   POSTs; reject foreign `Origin`/`Host`; per-start token for `lan` mode. Then commit `feedback/drill.jsonl`
@@ -40,9 +40,9 @@ From the multi-agent review (`agent-report/index.html`, untracked). Branch `feat
   typed confirmation. Done: `2cc3d97`.
 - [x] **8 — Repeatable strict type check.** `tsconfig.json` + `.pi/checks.json` entry; fix `board.ts:458` and
   the `.mjs` declaration. Done: `cdc0cf4` (`node scripts/typecheck.mjs`, 0 errors).
-- [ ] Checkpoint with Sawyer. Verified at `cdc0cf4`: 256/256 tests, strict types 0 errors.
-- [ ] **6 — Codex P0.** Minimize judge and explainer disclosures; isolate context on provider change.
-- [ ] **7 — Branch tidy-up** (needs an explicit yes): `feat/guard-trusting-dials`, `docs/guard-review-page`.
+- [x] Checkpoint with Sawyer (2026-12-19: go for 6, delete local branches). Verified at `cdc0cf4`: 256/256 tests, strict types 0 errors.
+- [x] **6 — Codex P0.** Minimize judge and explainer disclosures; isolate context on provider change. Done: `0082985` (secrets masked, home shown as `~`, strings over 400 chars cut, applied to the judge, reviewer and explainer), `61d3509` (each helper names its destination host and scope), `8d2d7ae` (the `context` hook withholds trusted-read results from any other model; `model_select` and `/guard share` ask before sharing; entries persist in the session), `e105ff1` (all-letter keys masked).
+- [x] **7 — Branch tidy-up.** Local `feat/guard-trusting-dials` and `docs/guard-review-page` deleted 2026-12-19. `origin/feat/guard-trusting-dials` is left for Sawyer (removing it is a push).
 
 ## UX friction notes — qwen4, 2026-12-19
 
