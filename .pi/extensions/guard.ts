@@ -940,7 +940,7 @@ export default function (pi: ExtensionAPI) {
 
   /** One part of the call that still needs a person: a step (with its Step and its facts), or the whole call. */
   type Pending = { decision: StepDecision; step?: Step; facts: EffectFacts };
-  const EMPTY_FACTS = (why: string): EffectFacts => ({ effect: "unknown", why, writesIn: [], pathsOut: [], hosts: [], envNames: [], localInput: false });
+  const EMPTY_FACTS = (why: string): EffectFacts => ({ effect: "unknown", why, writesIn: [], pathsOut: [], hosts: [], envNames: [], secretEnv: [], localInput: false });
 
   /** What still needs an answer: the shell steps that aren't allowed, or the call itself. */
   function pendingsOf(d: Decision, toolName: string, input: Record<string, unknown>): Pending[] {
