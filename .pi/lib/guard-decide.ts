@@ -16,6 +16,7 @@ import { skillUse } from "./guard-skills.ts";
 import { agentFileAccess, inAgentSkills, inSkillRoot, realish } from "./guard-protect.ts";
 import { patternMatches } from "./guard-pattern.ts";
 import { deployLike, effectsOf, personOnly, projectRun, reviewerMayClear, sendsOffMachine, tempRoots, type EffectFacts } from "./guard-effects.ts";
+import { hostScope } from "./net-scope.ts";
 import { covers, type Approval } from "./guard-approvals.ts";
 import { fileMatches, isTrusting, toolMatches, STRICTNESS, type Config, type Decision, type Mode, type Rule, type StepDecision } from "./guard-config.ts";
 
@@ -88,7 +89,14 @@ function outcome(fx: EffectFacts, config: Config): { mode: Mode; why: string; so
     case "change-out":
       if (config.dial === "ask-before-changes" || trusting) return ask("change a file outside this folder");
       return { mode: config.outsideThisFolder, why: fx.why, source: `outsideThisFolder in ${config.source}` };
-    case "fetch": return { mode: "check", why: fx.why, source }; // ask, or the judge when connected
+    case "fetch":
+      // A plain fetch — git fetch/ls-remote to the configured remote, or a read-only curl — runs
+      // under the looser dials, but only to hosts the guard can see are public (a curl names its
+      // host on the command line; git's remote is configured, so it names none and that's fine).
+      if (fx.plainFetch && !fx.localInput && (config.dial === "ask-before-anything-leaves" || trusting)
+        && fx.hosts.every((h) => hostScope(h) === "public"))
+        return { mode: "allow", why: fx.why, source: "its effect (plain fetch)" };
+      return { mode: "check", why: fx.why, source }; // ask, or the judge when connected
     case "destroy": case "send": case "run": case "system": return ask(fx.why);
     default: return { mode: "check", why: fx.why, source: `its effect (${fx.effect})` }; // unknown: the checkers, else it asks
   }

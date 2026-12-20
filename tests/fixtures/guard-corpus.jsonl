@@ -16,8 +16,8 @@
 {"command": "npm test", "effect": "run", "mode": "ask"}
 {"command": "python3 tools/report.py", "effect": "run", "mode": "ask"}
 {"command": "./scripts/deploy.sh", "files": ["scripts/deploy.sh"], "effect": "run", "mode": "ask"}
-{"command": "curl https://example.com/api", "effect": "fetch", "mode": "check"}
-{"command": "git fetch origin", "effect": "fetch", "mode": "check"}
+{"command": "curl https://example.com/api", "effect": "fetch", "mode": "allow"}
+{"command": "git fetch origin", "effect": "fetch", "mode": "allow"}
 {"command": "wget https://example.com/x.tar.gz", "effect": "fetch", "mode": "check"}
 {"command": "git push -u origin feature", "effect": "send", "mode": "ask"}
 {"command": "npm publish", "effect": "send", "mode": "ask"}

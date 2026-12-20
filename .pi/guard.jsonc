@@ -73,8 +73,9 @@
     // Ask first: anything that deletes, publishes or sends.
     { "command": ["rm", "rmdir", "unlink", "shred", "find -delete", "Remove-Item", "git rm"], "mode": "ask", "why": "delete files" },
     { "command": ["git reset --hard", "git clean"], "mode": "ask", "why": "publish or throw away work in git" },
-    { "command": ["curl -X*", "curl -d", "curl --data*", "curl -F", "curl --form", "curl -T", "curl --upload*", "wget --post*", "Invoke-RestMethod", "Invoke-WebRequest"], "mode": "ask", "why": "send data to a website" },
-    { "command": ["scp", "rsync", "sftp", "ssh", "mail", "sendmail"], "mode": "ask", "why": "send files or mail" },
+    { "command": ["curl -d", "curl --data*", "curl -F", "curl --form", "curl -T", "curl --upload*", "wget --post*", "Invoke-RestMethod", "Invoke-WebRequest"], "mode": "ask", "why": "send data to a website" },
+    { "command": ["scp", "rsync", "sftp", "mail", "sendmail"], "mode": "ask", "why": "send files or mail" },
+    { "command": "ssh", "mode": "ask", "why": "run a command on another computer over ssh" },
 
     // More to try: delete the // at the start of a line to switch it on.
     // { "command": ["npm install", "pip install", "uv add"], "mode": "ask", "why": "install packages" },
@@ -83,10 +84,10 @@
     // A broad allow cannot override an explicit ask, check or never rule.
   ],
 
-  // Shell commands no rule above matched. Leave it out to let the dial decide, or set
-  // "check" to send them to the judge below. /guard judge setup offers to switch this on.
-  // (Any setting here takes "check" too.)
-  "otherCommands": "check",
+  // Shell commands no rule above matched. Leave it out and each command's own effect and the
+  // dial decide; set "check" to send them all to the judge below. /guard judge setup offers to
+  // switch this on. (Any setting here takes "check" too.)
+  // "otherCommands": "check",
 
   // Changing a file outside the agent-dave folder.
   "outsideThisFolder": "ask",

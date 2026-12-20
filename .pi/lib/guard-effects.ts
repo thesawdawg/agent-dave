@@ -61,6 +61,8 @@ export interface EffectFacts {
   remoteCode?: boolean;
   /** A floor step (env-secret, opaque) whose program or words could reach the network. */
   network?: boolean;
+  /** A fetch that only reads: git fetch/ls-remote, or curl with no send, output or credential flags. */
+  plainFetch?: boolean;
 }
 
 /** Programs that only print or search what they are given. Deliberately missing: awk (can write and
@@ -101,8 +103,12 @@ const SEND_PROGRAMS = new Set(["scp", "sftp", "rsync", "rclone", "ssh", "mosh", 
   "netcat", "socat", "telnet", "smbclient", "adb", "wormhole", "magic-wormhole", "twidge", "toot", "slack-cli", "curlftpfs", "ipfs", "syncthing"]);
 /** Programs that read the network; a send flag or upload argument can still make them "send". */
 const FETCH_PROGRAMS = new Set(["curl", "wget", "ping", "ping6", "host", "dig", "nslookup", "whois", "traceroute", "mtr", "ntpdate", "http", "https", "httpie"]);
-/** curl/wget arguments that mean "this sends data", not just "this downloads". */
-const SEND_FLAG = /^(-d\b|--data\b|--data-|--form\b|-F\b|-T\b|--upload-file\b|--upload\b|--json\b|--post|--method|--request\b|-X\b|--cert\b|--key\b|--user\b|-u\b|--oauth2-bearer\b|--mail|--resolve=.*@|@\S)/i;
+/** curl/wget arguments that mean "this sends data", not just "this downloads". The HTTP method
+ * flags are handled separately (httpMethod): -X GET and --request=HEAD send nothing. */
+const SEND_FLAG = /^(-d\b|--data\b|--data-|--form\b|-F\b|-T\b|--upload-file\b|--upload\b|--json\b|--post|--cert\b|--key\b|--user\b|-u\b|--oauth2-bearer\b|--mail|--resolve=.*@|@\S)/i;
+/** curl flags that write a file or hand it credentials or a config: a plain fetch uses none. */
+const CURL_WRITES = /^(-[oODc](.|\b)|--output\b|--remote-name|--remote-header-name\b|--dump-header\b|--cookie-jar\b)/i;
+const CURL_CREDS = /^(-K\b|--config\b|-u\b|--user\b|-E\b|--cert\b|--key\b)/i;
 /** Programs that install packages, change the system or gain privileges. */
 const SYSTEM_PROGRAMS = new Set(["apt", "apt-get", "aptitude", "dpkg", "dnf", "yum", "pacman", "zypper", "brew", "snap", "flatpak",
   "gem", "systemctl", "service", "launchctl", "update-rc.d", "update-alternatives", "crontab", "at", "batch", "systemd-run",
@@ -189,6 +195,33 @@ export function envReads(step: Step): { dump: boolean; names: string[]; keyLike:
   }
   const names = [...new Set(step.variants[0].flatMap((w) => [...w.text.matchAll(ENV_NAME)].map((m) => m[1] ?? m[2])))];
   return { dump, names, keyLike: names.filter((n) => KEY_LIKE.test(n)) };
+}
+
+/** The HTTP method a fetch step spells out (-X POST, --request=GET, --method PUT), or undefined. */
+function httpMethod(argText: string[]): string | undefined {
+  for (let i = 0; i < argText.length; i++) {
+    const a = argText[i];
+    if (/^-[Xx]$/.test(a) || /^--(request|method)$/.test(a)) return argText[i + 1]?.toUpperCase();
+    const joined = /^-[Xx](.+)$/.exec(a) ?? /^--(?:request|method)=(.+)$/i.exec(a);
+    if (joined) return joined[1].toUpperCase();
+  }
+  return undefined;
+}
+
+/**
+ * A curl that only reads: no file-writing flag (-o, --remote-name, header/cookie jars), no config
+ * file or credentials, and no header that carries auth or cookies.
+ */
+function plainCurl(argText: string[]): boolean {
+  for (let i = 0; i < argText.length; i++) {
+    const a = argText[i];
+    if (CURL_WRITES.test(a) || CURL_CREDS.test(a)) return false;
+    const header = a === "-H" || a === "--header" ? argText[i + 1]
+      : a.startsWith("-H") && a.length > 2 ? a.slice(2)
+      : a.startsWith("--header=") ? a.slice("--header=".length) : undefined;
+    if (header !== undefined && /auth|cookie/i.test(header)) return false;
+  }
+  return true;
 }
 
 /** Hosts a step names, as far as the command line says: URLs and user@host forms. */
@@ -305,8 +338,13 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
 
   if (SEND_PROGRAMS.has(prog)) return network(true);
   if (FETCH_PROGRAMS.has(prog)) {
-    const sends = argText.some((a) => SEND_FLAG.test(a)) || args.some((w) => /^[^/\s]+@/.test(w.text));
-    return network(sends);
+    const method = httpMethod(argText);
+    const sends = argText.some((a) => SEND_FLAG.test(a)) || (method !== undefined && method !== "GET" && method !== "HEAD")
+      || args.some((w) => /^[^/\s]+@/.test(w.text));
+    const facts = network(sends);
+    // A GET/HEAD curl to a named host with no send, output or credential flags is a plain fetch.
+    if (!sends && prog === "curl" && facts.hosts.length > 0 && plainCurl(argText)) facts.plainFetch = true;
+    return facts;
   }
   if (prog === "git") {
     const { sub, subIndex, opaque } = gitInvocation(words);
@@ -318,7 +356,8 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
     }
     // gitEffect looks at what follows the subcommand; start it at the subcommand even under -C.
     const effect = gitEffect(sub, subIndex !== undefined ? [words[0], ...words.slice(subIndex)] : words);
-    return done(effect === "look" && pathsOut.length ? "look-out" : effect, `git ${sub}`);
+    // A plain fetch or ls-remote only asks the configured remote: no host shows on the command line.
+    return done(effect === "look" && pathsOut.length ? "look-out" : effect, `git ${sub}`, ["fetch", "ls-remote"].includes(sub) ? { plainFetch: true } : {});
   }
   if (["npm", "yarn", "pnpm"].includes(prog)) {
     const sub = argText.find((a) => !a.startsWith("-"));
