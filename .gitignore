@@ -16,6 +16,7 @@ Thumbs.db
 .dave/task.json
 .dave/task.json.lock
 .dave/task.json.*.tmp
+.dave/events.jsonl
 
 # Session exports from pi's /export
 pi-session-*.html
