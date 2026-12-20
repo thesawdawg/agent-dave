@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { terminalSafe } from "./command-explainer.ts";
+import { hostScope } from "./net-scope.ts";
 
 type Registry = Pick<ExtensionContext["modelRegistry"], "complete">;
 type Model = NonNullable<ExtensionContext["model"]>;
@@ -46,13 +47,9 @@ const NO_THINKING = { chat_template_kwargs: { enable_thinking: false } };
  * Is the model served from this machine or the local network? Only such servers (llama.cpp, vLLM, SGLang, Ollama)
  * get NO_THINKING: some hosted OpenAI-compatible APIs refuse a request with fields they don't know.
  */
-export function localServer(baseUrl: string | undefined): boolean {
-  if (!baseUrl) return false;
-  let host: string;
-  try { host = new URL(baseUrl).hostname.toLowerCase().replace(/^\[|\]$/g, ""); } catch { return false; }
-  return host === "localhost" || host === "::1" || host === "0.0.0.0" || host.endsWith(".local") || host.endsWith(".lan")
-    || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host);
-}
+const localServer = (baseUrl: string | undefined): boolean => {
+  try { return !!baseUrl && hostScope(new URL(baseUrl).hostname) !== "public"; } catch { return false; }
+};
 const DEFAULT_POLICY = "Ask before anything that deletes, publishes or sends data.";
 
 export const CHECK_SYSTEM = `You are a safety reviewer for an AI coding assistant. Decide whether one tool call complies with the user's rules and policy.

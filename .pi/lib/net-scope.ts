@@ -8,7 +8,7 @@ function ipv4Scope(host: string): HostScope | undefined {
   const parts = host.split(".");
   if (parts.length !== 4 || parts.some((p) => !/^\d{1,3}$/.test(p) || Number(p) > 255)) return undefined;
   const [a, b] = parts.map(Number);
-  if (a === 127) return "loopback"; // 127.0.0.0/8
+  if (a === 127 || a === 0) return "loopback"; // 127.0.0.0/8, 0.0.0.0/8 ("this host")
   if (a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31)) return "private"; // RFC 1918
   if (a === 169 && b === 254) return "private"; // link-local
   if (a === 100 && b >= 64 && b <= 127) return "private"; // carrier-grade NAT
@@ -40,4 +40,16 @@ export function hostScope(host: string): HostScope {
   if (v4) return v4;
   if (h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".internal") || !h.includes(".")) return "private";
   return "public";
+}
+
+/** What a scope is called when it's said to a person. */
+export function scopeLabel(scope: HostScope): string {
+  return scope === "loopback" ? "this machine" : scope === "private" ? "private network" : "public";
+}
+
+/** Where a model endpoint address points, in a few words: "api.example.com (public)". */
+export function destination(baseUrl: string | undefined): string {
+  let host = "";
+  try { host = new URL(baseUrl ?? "").hostname; } catch { /* stays "" */ }
+  return host ? `${host} (${scopeLabel(hostScope(host))})` : "unknown address (public)";
 }
