@@ -920,7 +920,8 @@ test('deploy-looking project scripts still ask, and secret-named env values are 
 });
 
 test('plain fetches and routine changes run; send flags, private hosts and output flags still stop', async () => {
-  const h = scripted({rules: [{command: 'git add', mode: 'ask'}], dial: 'ask-before-anything-leaves', noOneToAsk: 'never'}, ['No', 'No', 'No', 'No', 'No', 'No', 'No', 'No', 'No']);
+  const h = scripted({rules: [{command: 'git add', mode: 'ask'}], dial: 'ask-before-anything-leaves', noOneToAsk: 'never'},
+    ['No', 'No', 'No', 'No', 'No', 'No', 'No', 'No', 'No', 'No', 'No', 'No', 'No', 'No']);
   for (const command of ['curl https://example.com/api', 'git fetch origin', 'mkdir -p docs/new', 'curl -fsSL https://example.com',
     'curl https://example.com/api > out.txt'])
     assert.equal(await h.call('bash', {command}), undefined, command);
@@ -933,6 +934,19 @@ test('plain fetches and routine changes run; send flags, private hosts and outpu
   const wheel = scripted({rules: [{command: 'git add', mode: 'ask'}], dial: 'dave-take-the-wheel', noOneToAsk: 'never'}, ['No']);
   assert.equal((await wheel.call('bash', {command: 'git add -A'}))?.block, true, 'an explicit ask holds under the wheel');
   assert.equal(wheel.asked.length, 1, 'and it asks a person, not a model');
+
+  writeFileSync(path.join(h.ctx.cwd, 'README.md'), 'x');
+  assert.equal(await h.call('bash', {command: 'sed -i s/a/b/ README.md'}), undefined, 'a plain sed -i edit runs');
+  for (const command of ["sed -i '1e touch /tmp/p' README.md", "sed -i 's/a/b/e' README.md", "sed -i '1r /etc/passwd' README.md",
+    "sed -i 's/a/b/w /tmp/o' README.md", 'sed -i s/a/b/ /etc/hosts'])
+    assert.equal((await h.call('bash', {command}))?.block, true, command);
+  assert.equal(h.asked.length, 14, 'the unsafe and out-of-project edits each asked');
+  h.asked.length = 0;
+  h.ctx.ui.select = async (prompt, labels) => { h.asked.push({prompt, labels}); return 'I understand the risk, let me confirm'; };
+  h.ctx.ui.input = async () => 'no';
+  assert.equal((await h.call('bash', {command: 'sed -i s/a/b/ .env'}))?.block, true, 'secrets stay blocked');
+  assert.equal((await h.call('bash', {command: 'sed -i s/a/b/ .pi/guard.jsonc'}))?.block, true, 'guard files still need RUN');
+  assert.equal(h.asked.length, 1, 'only the guard file asked — for RUN, which a non-RUN answer refuses');
 
   const {hostScope} = await import('../.pi/lib/net-scope.ts');
   assert.equal(hostScope('127.0.0.1:8080'), 'loopback');
