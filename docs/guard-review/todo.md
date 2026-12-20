@@ -42,6 +42,7 @@ From the multi-agent review (`agent-report/index.html`, untracked). Branch `feat
   the `.mjs` declaration. Done: `cdc0cf4` (`node scripts/typecheck.mjs`, 0 errors).
 - [x] Checkpoint with Sawyer (2026-12-19: go for 6, delete local branches). Verified at `cdc0cf4`: 256/256 tests, strict types 0 errors.
 - [x] **6 — Codex P0.** Minimize judge and explainer disclosures; isolate context on provider change. Done: `0082985` (secrets masked, home shown as `~`, strings over 400 chars cut, applied to the judge, reviewer and explainer), `61d3509` (each helper names its destination host and scope), `8d2d7ae` (the `context` hook withholds trusted-read results from any other model; `model_select` and `/guard share` ask before sharing; entries persist in the session), `e105ff1` (all-letter keys masked).
+- [x] **QA-round tweaks (Sawyer, 2026-12-19).** `git add` always asks (`249cc50`). `sed -i` on project files runs unless its script can run commands or read or write other files; protected files and files outside the folder still ask (`683bea5`, `f00e17c`). Drill labels: 30 of 30 aligned. `origin/feat/guard-trusting-dials` verified redundant (PRs #2 and #3 merged, patch already in `main`); Sawyer deletes it.
 - [x] **7 — Branch tidy-up.** Local `feat/guard-trusting-dials` and `docs/guard-review-page` deleted 2026-12-19. `origin/feat/guard-trusting-dials` is left for Sawyer (removing it is a push).
 
 ## UX friction notes — qwen4, 2026-12-19
