@@ -266,7 +266,7 @@ export class TaskBoard {
     if (value.length > MAX_RECORD || (context.handoff?.length ?? 0) > MAX_RECORD || (context.notes?.length ?? 0) > MAX_RECORD) throw new Error(`Record exceeds ${MAX_RECORD} characters.`);
     const s = this.state;
     const tree = context.tree ?? '';
-    const fail = (why: string): never => { throw new Error(why); };
+    function fail(why: string): never { throw new Error(why); }
     const userOnly = (name: string): void => { if (!context.force) fail(`${name} is only available to the user, with /dave ${name}.`); };
     const level = (name: string): string => {
       const wanted = name.trim().toLowerCase();
@@ -452,10 +452,11 @@ export class TaskBoard {
         userOnly('finish');
         const hit = this.find(context.target ?? '');
         if (hit.where === 'focus') fail('That task is the one being worked on. It finishes with done and sign-off.');
-        if (!hit.task.origin || !context.origin || hit.task.origin.source !== context.origin.source) fail('Only the tool that queued a task may finish it this way.');
+        const origin = context.origin;
+        if (!hit.task.origin || !origin || hit.task.origin.source !== origin.source) fail('Only the tool that queued a task may finish it this way.');
         const list = hit.where === 'queue' ? s.queue : hit.where === 'paused' ? s.paused : s.archived;
         const [ended] = list.splice(hit.index, 1);
-        this.note('finished', ended, {outcome: 'done', checks: 'none', detail: `finished by ${context.origin.source}${value ? `: ${value}` : ''}`});
+        this.note('finished', ended, {outcome: 'done', checks: 'none', detail: `finished by ${origin.source}${value ? `: ${value}` : ''}`});
         break;
       }
       case 'worker': {
