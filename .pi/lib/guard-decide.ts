@@ -15,7 +15,7 @@ import { cdTarget, shellPaths, toolPaths, type TouchedPath } from "./guard-paths
 import { skillUse } from "./guard-skills.ts";
 import { agentFileAccess, inAgentSkills, inSkillRoot, realish } from "./guard-protect.ts";
 import { patternMatches } from "./guard-pattern.ts";
-import { effectsOf, personOnly, projectRun, reviewerMayClear, sendsOffMachine, tempRoots, type EffectFacts } from "./guard-effects.ts";
+import { deployLike, effectsOf, personOnly, projectRun, reviewerMayClear, sendsOffMachine, tempRoots, type EffectFacts } from "./guard-effects.ts";
 import { covers, type Approval } from "./guard-approvals.ts";
 import { fileMatches, isTrusting, toolMatches, STRICTNESS, type Config, type Decision, type Mode, type Rule, type StepDecision } from "./guard-config.ts";
 
@@ -44,7 +44,7 @@ export function toolEffect(toolName: string, touched: TouchedPath[], cwd: string
   const insideOf = touched.filter((t) => !t.glob && inside(realish(t.abs), project)).map((t) => t.abs);
   const tmps = tempRoots();
   const scratch = touched.length > 0 && touched.every((t) => !inside(realish(t.abs), project) && tmps.some((tmp) => inside(realish(t.abs), tmp)));
-  const base: EffectFacts = { effect: "unknown", why: `use ${toolName}`, writesIn: insideOf, pathsOut: outside, hosts: [], envNames: [], localInput: false };
+  const base: EffectFacts = { effect: "unknown", why: `use ${toolName}`, writesIn: insideOf, pathsOut: outside, hosts: [], envNames: [], secretEnv: [], localInput: false };
   if (WRITES.has(toolName)) {
     if (scratch) return { ...base, effect: "scratch", why: `write ${touched.map((t) => t.text).join(", ") || "a file"} under the temp folder` };
     if (outside.length) return { ...base, effect: "change-out", why: `change ${outside[0].replace(/^.*[\\/]/, (m) => m)} outside this folder` };
@@ -210,6 +210,9 @@ export function decide(config: Config, toolName: string, input: Record<string, u
         if ((r.mode === "ask" || r.mode === "check") && (!askRule || STRICTNESS[r.mode] > STRICTNESS[askRule.r.mode])) askRule = { r, hits };
         if (r.mode === "allow" && !allowRule) allowRule = { r, hits };
       }
+      // Secret-named environment values are never printed: nothing may clear them — not a rule,
+      // an approval, a dial (including dave-take-the-wheel), or any model.
+      if (facts.secretEnv.length) return { ...at, mode: "never" as const, why: `print ${facts.secretEnv.map((n) => "$" + n).join(", ")} (a secret-looking environment value)`, source: "built-in: secret-named environment values are never printed", hits: [{ start: step.start, end: step.end }], effect: facts };
       // The floor: a person only. It stands ahead of approvals, allow rules, otherCommands and every
       // checker — a "check" rule or a saved answer can never clear an opaque or secret-bearing step.
       // Under the trusting dials the reviewer may answer floor steps that send nothing off this computer.
@@ -240,8 +243,11 @@ export function decide(config: Config, toolName: string, input: Record<string, u
       if (use) return { ...at, mode: "allow" as const, why: use === "run" ? "run an installed skill's script" : "read an installed skill's files", source: "installedSkills in " + config.source, hits: [{ start: step.start, end: step.end }], effect: facts };
       // The project's own code at work: its tests, builds, scripts and literal inline code (projectCode in guard.jsonc).
       // Rules above still win (an "ask" rule for git commit or npm install holds), and the careful dials keep asking.
-      if (config.projectCode && (config.dial === "ask-before-anything-leaves" || config.dial === "trust-the-model") && projectRun(facts, cwd, dirs.get(step)))
-        return { ...at, mode: config.projectCode, why: facts.why, source: `projectCode in ${config.source}`, hits: [{ start: step.start, end: step.end }], effect: facts };
+      if (config.projectCode && (config.dial === "ask-before-anything-leaves" || config.dial === "trust-the-model") && projectRun(facts, cwd, dirs.get(step))) {
+        // Trust in the project's code does not reach its deploy-like scripts: those still ask.
+        const deploy = deployLike(facts);
+        return { ...at, mode: deploy ? "ask" : config.projectCode, why: deploy ? `run ${deploy}, which looks like it deploys, releases or migrates` : facts.why, source: `projectCode in ${config.source}${deploy ? "; deploy-like name" : ""}`, hits: [{ start: step.start, end: step.end }], effect: facts };
+      }
       // A command that only looks inside the project (or writes a scratch file) is harmless and runs:
       // as before, that fast answer stands ahead of otherCommands. A read outside is governed by the
       // explicit readOutsideThisFolder setting, which also stands ahead of otherCommands. Anything

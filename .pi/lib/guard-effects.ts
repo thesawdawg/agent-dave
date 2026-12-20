@@ -43,8 +43,12 @@ export interface EffectFacts {
   hosts: string[];
   /** The file it runs, resolved, if it runs one ("package.json" for npm scripts). */
   runs?: string;
+  /** The name a "run" step calls its target: an npm/yarn/pnpm script name or a make/just target. */
+  runTarget?: string;
   /** Environment variables it reads ($NAME in its words, or "*" for a dump). */
   envNames: string[];
+  /** The names among envNames that look like they hold a key: printing one is never allowed. */
+  secretEnv: string[];
   /** An E5/E6 step that also reads a local file, an environment value or a command substitution: the floor. */
   localInput: boolean;
   /** Real paths outside the project it writes (scratch files under the temp folders included). */
@@ -274,7 +278,7 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
   const writesOut = writes.map((t) => t.abs).filter((p) => outside(p));
   // "Scratch" means under a temp root AND outside the project — a project may itself live under /tmp.
   const scratchOnly = writes.length > 0 && writes.every((t) => outside(t.abs) && tmps.some((tmp) => insideOf(realish(t.abs), tmp)));
-  const out: EffectFacts = { effect: "unknown", why: `run ${step.program || "this"}`, writesIn, writesOut, pathsOut, hosts: [], envNames: env.names, localInput: false };
+  const out: EffectFacts = { effect: "unknown", why: `run ${step.program || "this"}`, writesIn, writesOut, pathsOut, hosts: [], envNames: env.names, secretEnv: [], localInput: false };
   const done = (effect: Effect, why: string, extra: Partial<EffectFacts> = {}): EffectFacts => ({ ...out, ...extra, effect, why });
 
   const words = step.variants.at(-1)!;
@@ -286,7 +290,7 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
   // The floor first: environment values and commands only decided at run time. Whether the step could
   // also reach the network decides who may answer it under the trusting dials (see reviewerMayClear).
   const net = SEND_PROGRAMS.has(prog) || FETCH_PROGRAMS.has(prog) || hostsOf(step).length > 0;
-  if (env.dump || env.keyLike.length) return done("env-secret", env.dump ? "print all environment values" : `print ${env.keyLike.map((n) => "$" + n).join(", ")}`, { envNames: env.dump ? ["*"] : env.names, network: net });
+  if (env.dump || env.keyLike.length) return done("env-secret", env.dump ? "print all environment values" : `print ${env.keyLike.map((n) => "$" + n).join(", ")}`, { envNames: env.dump ? ["*"] : env.names, secretEnv: env.keyLike, network: net });
   if (step.dynamic) return done("opaque", `run a command that's only decided when it runs (${step.dynamic})`, { network: net });
   if (mine.some((t) => /^\/proc\/[^/]+\/environ$/.test(t.abs))) return done("env-secret", "read a process's environment (/proc/*/environ)", { envNames: ["*"] });
   if (PRIVILEGE_WRAPPERS.has(wrapperProg)) return done("system", `run ${prog} with administrator rights`);
@@ -328,7 +332,7 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
     }
     if (sub === "run" || sub === "explore") {
       const name = argText[argText.indexOf(sub) + 1];
-      return done("run", `run the project's "${name ?? sub}" script`, { runs: path.join(cwd, "package.json"), hosts: hostsOf(step) });
+      return done("run", `run the project's "${name ?? sub}" script`, { runs: path.join(cwd, "package.json"), runTarget: name, hosts: hostsOf(step) });
     }
     return done(effect ?? "unknown", `${prog} ${sub}`, effect === "run" ? { runs: path.join(cwd, "package.json"), hosts: hostsOf(step) } : {});
   }
@@ -389,7 +393,7 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
     // node --test runs the project's test files; with no script and no input it's an interactive prompt.
     if (!script && argText.some((a) => /^--test(=|$)/.test(a))) return done("run", `run ${prog} --test on the project's tests`, { hosts: hostsOf(step) });
     if (!script) return done("opaque", `run ${prog} interactively or from its input`);
-    return done("run", `run ${prog} on ${script}`, { ...(script.includes("/") || /\.[a-z]+$/i.test(script) ? runPath(script) : {}), hosts: hostsOf(step) });
+    return done("run", `run ${prog} on ${script}`, { ...(script.includes("/") || /\.[a-z]+$/i.test(script) ? runPath(script) : {}), runTarget: path.basename(script), hosts: hostsOf(step) });
   }
   if (words[0] && words[0].text.includes("/") && !/^\/(usr\/)?(local\/)?(bin|sbin)\//.test(words[0].text))
     return done("run", `run the file ${words[0].text}`, { ...runPath(words[0].text), hosts: hostsOf(step) });
@@ -399,8 +403,10 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
     if (prog === "go" && ["install", "get"].includes(sub)) return done("system", `go ${sub}`);
     if (prog === "go" && ["env", "version", "list", "doc"].includes(sub)) return done("look", `go ${sub}`);
     const named = argText.find((a) => !a.startsWith("-") && /[/.]/.test(a) && existsSync(path.resolve(cwd, a)));
+    const target = ["make", "just"].includes(prog) ? argText.find((a) => !a.startsWith("-") && !a.includes("=")) : undefined;
     return done("run", `run ${prog}${named ? ` on ${named}` : ""}`, {
       runs: named ? path.resolve(cwd, named) : ["make"].includes(prog) ? path.join(cwd, "Makefile") : undefined,
+      runTarget: target,
       hosts: hostsOf(step), remoteCode: REMOTE_RUNNERS.has(prog),
     });
   }
@@ -472,6 +478,18 @@ export function personOnly(f: EffectFacts): boolean {
  */
 export function reviewerMayClear(f: EffectFacts): boolean {
   return (f.effect === "env-secret" || f.effect === "opaque") && !f.network;
+}
+
+/** Script and target names that read like they ship something: deploy.sh, npm run release, make migrate. */
+const DEPLOY_LIKE = /(^|[^a-z0-9])(deploy|release|publish|push|migrate)([^a-z0-9]|$)/i;
+
+/**
+ * The name a "run" step goes by when it looks like it deploys, releases, publishes, pushes or
+ * migrates — the basename of the file it runs, or the npm/make-style target it names. Else undefined.
+ */
+export function deployLike(f: EffectFacts): string | undefined {
+  return [f.runs === undefined ? undefined : path.basename(f.runs), f.runTarget]
+    .find((name): name is string => name !== undefined && DEPLOY_LIKE.test(name));
 }
 
 /**
