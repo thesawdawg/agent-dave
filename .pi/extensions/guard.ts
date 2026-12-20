@@ -67,7 +67,7 @@ function isReadOnlyWrite(hit: { level: string; access: string; runs: boolean; ch
   return hit.level === "readonly" && hit.access === "write" && (!hit.runs || hit.changes);
 }
 /** Shown whenever dave-take-the-wheel is chosen or active: it is the least restrictive setting. */
-const WHEEL_WARNING = "dave-take-the-wheel is the most autonomous setting. Unmatched commands may run without review. Explicit asks still require your approval, never rules still block and catastrophic commands still require RUN.";
+const WHEEL_WARNING = "dave-take-the-wheel is the most autonomous setting. Unmatched commands may run without review. Explicit asks still require your approval, never rules still block (though you may type RUN to override one, once) and catastrophic commands still require RUN.";
 const CONFIG = CONFIG_NAME;
 
 // If guard.jsonc is missing or broken, the guard doesn't switch off. It asks before every change.
@@ -390,11 +390,12 @@ export default function (pi: ExtensionAPI) {
   }
 
   // Which rule, approval, setting or effect decides this tool call (lib/guard-decide.ts).
-  const decide = (config: Config, toolName: string, input: Record<string, unknown>, cwd: string, model?: ModelRef): Decision =>
+  const decide = (config: Config, toolName: string, input: Record<string, unknown>, cwd: string, model?: ModelRef, overrideNever?: ReadonlySet<number>): Decision =>
     decideCall(config, toolName, input, cwd, {
       trustedRead: trustsReads(config.models.modelTrust, model),
       approvals: approvalsHere(cwd),
       annotation: (name) => pi.getAllTools().find((t) => t.name === name)?.annotations as { destructiveHint?: boolean; readOnlyHint?: boolean } | undefined,
+      overrideNever,
     });
 
   /** A rule in plain words, for the model that checks calls under the trust-the-model dial. */
@@ -683,7 +684,7 @@ export default function (pi: ExtensionAPI) {
       const { command, search } = (params ?? {}) as { command?: string; search?: string };
       const { config } = load(ctx.cwd);
       const out: string[] = [];
-      const MEANING: Record<Mode, string> = { allow: "it runs", ask: "the user is asked first, or it's blocked if nobody is there", never: "it is blocked", check: "a decision model or the user decides" };
+      const MEANING: Record<Mode, string> = { allow: "it runs", ask: "the user is asked first, or it's blocked if nobody is there", never: isTrusting(config.dial) ? "it is blocked — under this dial the user may type RUN to override it once" : "it is blocked", check: "a decision model or the user decides" };
       out.push(`The guard is ${on ? "on" : "OFF for this session"}. Dial: ${config.dial}. Rule priority is never, ask, check, allow. You can't change the rules; if something is blocked, tell the user what you needed and why.`);
       if (command?.trim()) {
         const input = { command };
@@ -899,7 +900,7 @@ export default function (pi: ExtensionAPI) {
       lead: `Turn the dial. It's on ${config.dial} now.`,
       blocks: [],
       details: [["this question", `asked by ${d.source.split(";")[0]}`], ...others.map((x): [string, string] => [x, DIAL_HELP[x]])],
-      note: byDial ? "A looser dial may ask less. Never rules and built-in protection still apply." : "Changing the dial does not override explicit approvals or prohibitions.",
+      note: byDial ? "A looser dial may ask less. Never rules still apply — under a trusting dial you may type RUN to override one, once. Built-in protection still applies." : "Changing the dial does not override explicit approvals or prohibitions.",
       options: [...others.map((x) => ({ label: x, kind: "more" as const })), BACK],
     }), { explain });
     if (!picked) return undefined;
@@ -1231,12 +1232,31 @@ export default function (pi: ExtensionAPI) {
     if (mode === "ask" && !ctx.hasUI) { mode = "never"; trace.nobodyThere = true; }
     if (mode === "allow") return undefined;
     if (mode === "never") {
-      const reason = `guard: DAVE may not ${d.why} (${d.source}). Don't try another way; tell the user what you wanted to do so they can decide.${RULES_HINT}`;
-      const { blocks, details } = explainDecision(config, d, event.toolName, input, ctx.cwd);
-      if (d.mode === "ask") details.push(["because", "it needed your approval and no one was here to ask"]);
-      details.push(["told DAVE", reason]);
-      showBlocked(ctx, event.toolName, input, { title: "guard · blocked", lead: `DAVE tried to ${d.why}. The guard blocked it.`, blocks, details });
-      return { block: true, reason };
+      // A never *rule* — one a person wrote, not built-in protection or the secret-env block — can be
+      // overridden once under the trusting dials: the person types RUN, for this call, never saved.
+      if (isTrusting(config.dial) && ctx.hasUI && d.nevers?.length) {
+        const ns = d.nevers;
+        const ok = await confirmRun(ctx, {
+          lead: `DAVE wants to ${d.why}. ${ns.length > 1 ? "Rules" : "Rule"} ${ns.join(" and ")} in ${config.source} says never.`,
+          blocks: [{ ...subject(event.toolName, input), highlights: d.hits }],
+          note: `Dial "${config.dial}" lets you override a never rule for this one call by typing RUN. No model can do this, and nothing is saved.`,
+        }, event.toolName, input);
+        if (ok) {
+          trace.override = `RUN override of never ${ns.length > 1 ? "rules" : "rule"} ${ns.join(" and ")}`;
+          d = await resolve(config, decide(config, event.toolName, input, ctx.cwd, ctx.model, new Set(ns)), event.toolName, input, ctx.cwd, ctx, trace);
+          if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive}`, source: `built-in protection: ${sensitive} always asks` };
+          mode = d.mode;
+          if (mode === "allow") return undefined;
+        }
+      }
+      if (mode === "never") {
+        const reason = `guard: DAVE may not ${d.why} (${d.source}). Don't try another way; tell the user what you wanted to do so they can decide.${RULES_HINT}`;
+        const { blocks, details } = explainDecision(config, d, event.toolName, input, ctx.cwd);
+        if (d.mode === "ask") details.push(["because", "it needed your approval and no one was here to ask"]);
+        details.push(["told DAVE", reason]);
+        showBlocked(ctx, event.toolName, input, { title: "guard · blocked", lead: `DAVE tried to ${d.why}. The guard blocked it.`, blocks, details });
+        return { block: true, reason };
+      }
     }
     const isShell = SHELLS.has(event.toolName);
     const button = explainButton(ctx, config, event.toolName, input);
@@ -1573,8 +1593,10 @@ export default function (pi: ExtensionAPI) {
         const sensitive = hits.find((h) => h.level === "sensitive" && h.access === "write");
         if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive.what} (${sensitive.text})`, source: "built-in protection: always asks" };
         const facts = d.effect;
+        // A never rule under a trusting dial is overridable once by typing RUN, so it's a "run", not a "never".
+        const runOverride = d.mode === "never" && !!d.nevers?.length && isTrusting(config.dial);
         return show(ctx, testCard({
-          label, verdict: d.mode, why: d.why, source: d.source, off: !on, lastLook: catastropheIn(toolName, input, ctx.cwd),
+          label, verdict: runOverride ? "run" : d.mode, why: d.why, source: runOverride ? `never rule; dial ${config.dial} lets you type RUN once` : d.source, off: !on, lastLook: catastropheIn(toolName, input, ctx.cwd),
           effect: facts && { name: facts.effect, facts: [
             facts.writesIn.length ? `writes in project: ${facts.writesIn.slice(0, 3).join(", ")}` : "",
             facts.pathsOut.length ? `outside paths: ${facts.pathsOut.slice(0, 3).join(", ")}` : "",

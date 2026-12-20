@@ -34,6 +34,8 @@ export interface DecideDeps {
   sessionRules?: Rule[];
   /** A tool's annotations, from pi.getAllTools(). */
   annotation?: (name: string) => { destructiveHint?: boolean; readOnlyHint?: boolean } | undefined;
+  /** Rule numbers the person overrode with RUN for this one call: they match nothing here. */
+  overrideNever?: ReadonlySet<number>;
 }
 
 const inside = (p: string, dir: string): boolean => { const rel = path.relative(dir, p); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); };
@@ -170,9 +172,12 @@ export function decide(config: Config, toolName: string, input: Record<string, u
     return r.tool && r.tool.some((p) => toolMatches(p, toolName)) ? [] : undefined;
   };
 
-  // "never" rules always win, wherever they sit, and look at the whole call.
-  const rules = [...(deps.sessionRules ?? []), ...config.rules];
-  for (const r of rules) { const hits = r.mode === "never" ? matches(r) : undefined; if (hits) return rule(r, hits); }
+  // "never" rules always win, wherever they sit, and look at the whole call. A never rule the person
+  // overrode with RUN for this call (deps.overrideNever) is treated as not matching, everywhere.
+  const rules = [...(deps.sessionRules ?? []), ...config.rules].filter((r) => !(r.mode === "never" && deps.overrideNever?.has(r.n)));
+  const nevers: { r: Rule; hits: Span[] }[] = [];
+  for (const r of rules) { const hits = r.mode === "never" ? matches(r) : undefined; if (hits) nevers.push({ r, hits }); }
+  if (nevers.length) return { ...rule(nevers[0].r, nevers[0].hits), nevers: nevers.map((x) => x.r.n) };
 
   // A command built at run time can't be matched word for word. If the line still spells out a
   // never rule ("G=git; $G push", "g*t push", "echo push | xargs git"), it's blocked as that rule.
@@ -180,10 +185,10 @@ export function decide(config: Config, toolName: string, input: Record<string, u
   if (command !== undefined && dynamic) {
     const tokens = command.split(/[\s;|&()<>=`'"$\\{}]+/).filter(Boolean);
     const has = (want: string) => tokens.some((t) => globRe(want).test(baseWord(t)) || globRe(want).test(t) || (/[*?]/.test(t) && globRe(baseWord(t)).test(want)));
-    for (const r of rules) {
-      if (r.mode !== "never" || !r.command || r.exact || !r.command.some((p) => p.trim().split(/\s+/).every(has))) continue;
-      const near = rule(r, steps.filter((s) => s.dynamic).map(({ start, end }) => ({ start, end })));
-      return { ...near, source: `${near.source}; spelled out at run time (${dynamic.dynamic})`, dynamic: dynamic.dynamic };
+    const spelled = rules.filter((r) => r.mode === "never" && r.command && !r.exact && r.command.some((p) => p.trim().split(/\s+/).every(has)));
+    if (spelled.length) {
+      const near = rule(spelled[0], steps.filter((s) => s.dynamic).map(({ start, end }) => ({ start, end })));
+      return { ...near, nevers: spelled.map((r) => r.n), source: `${near.source}; spelled out at run time (${dynamic.dynamic})`, dynamic: dynamic.dynamic };
     }
   }
 
@@ -274,6 +279,7 @@ export function decide(config: Config, toolName: string, input: Record<string, u
     });
     const worst = decided.reduce((a, b) => (STRICTNESS[b.mode] > STRICTNESS[a.mode] ? b : a));
     const base: Decision = worst.rule ? rule(worst.rule, worst.hits) : { mode: worst.mode, why: worst.why, source: worst.source, key: `effect:${worst.effect?.effect ?? "steps"}` };
+    const stepNevers = [...new Set(decided.flatMap((x) => (x.rule?.mode === "never" ? [x.rule.n] : [])))];
     return {
       ...base,
       ...(worst.rule ? {} : { mode: worst.mode, why: worst.why, source: worst.source }),
@@ -282,6 +288,7 @@ export function decide(config: Config, toolName: string, input: Record<string, u
       hits: decided.filter((x) => x.mode !== "allow").flatMap((x) => x.hits),
       steps: decided.map(({ hits: _hits, ...step }) => step),
       dynamic: dynamic?.dynamic,
+      nevers: stepNevers.length ? stepNevers : undefined,
     };
   }
 

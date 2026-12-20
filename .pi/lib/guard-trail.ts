@@ -25,6 +25,8 @@ export type Trace = {
   answers: string[];
   /** The call needed the person and no one was there. */
   nobodyThere?: boolean;
+  /** The person typed RUN to override a never rule for this call ("RUN override of never rule 3"). */
+  override?: string;
   /** How many steps a compound shell line had. */
   steps?: number;
 };
@@ -48,7 +50,7 @@ export function answerKind(label: string): "once" | "session" | "pattern" | "rul
 /** Who settled the call, given how it ended. */
 export function deciderOf(trace: Trace): Layer {
   if (trace.protection) return trace.protection.asked ? "you" : "protection";
-  if (trace.answers.length) return "you";
+  if (trace.override || trace.answers.length) return "you";
   if (trace.nobodyThere) return "nobody";
   const consulted = trace.checks ?? [];
   const last = consulted[consulted.length - 1];
@@ -70,7 +72,8 @@ export function callEntry(facts: CallFacts, trace: Trace): AuditEntry {
     cwd: facts.cwd,
     dial: facts.dial,
     final: facts.blocked ? "block" : "allow",
-    by: deciderOf(trace),
+    by: trace.override ? `you (${trace.override})` : deciderOf(trace),
+    ...(trace.override ? { override: trace.override } : {}),
     ...(trace.protection ? { protection: trace.protection } : {}),
     ...(trace.first ? { first: { ...trace.first, source: auditText(trace.first.source), why: auditText(trace.first.why) } } : {}),
     ...(trace.checks?.length ? { checks: trace.checks.map((c) => ({ ...c, detail: auditText(c.detail) })) } : {}),

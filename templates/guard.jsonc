@@ -23,7 +23,8 @@
   //   "ask-before-anything-leaves"  only the rules below (recommended)
   //   "trust-the-model"             a reviewer may answer eligible checks
   //   "dave-take-the-wheel"         unmatched calls may run automatically
-  // Explicit asks, prohibitions and built-in protections still apply on every dial.
+  // Explicit asks, prohibitions and built-in protections still apply on every dial; under the
+  // two trusting dials a "never" rule may be overridden once by typing RUN (a model can't).
   // Per-model read grants are off by default. Use /guard models trust in Pi.
   "dial": "ask-before-anything-leaves",
 
@@ -166,7 +167,7 @@
     "coldStartMs": 30000,       // the first call, or the first after 30 idle minutes, loads the model first
     "ifUnavailable": "ask",     // judge down or too slow: "ask" or "never"
     // The strictest answer the judge may give. "ask": when it says never, you're asked instead of blocked,
-    // so a model's mistake can't lock you out. "never": its never blocks. Your own "never" rules always block.
+    // so a model's mistake can't lock you out. "never": its never blocks. Your own "never" rules always block — under a trusting dial a typed RUN may override one, once.
     "maxVerdict": "ask",
   },
 }

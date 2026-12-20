@@ -22,7 +22,7 @@
   var SAYS = { allow: 'ALLOW', ask: 'ASK', check: 'CHECK', never: 'BLOCK', error: "COULDN'T SAY", pass: 'PASS', no: 'NO', yes: 'YES' };
 
   /** Which gate settled a call: the layer named in `by` (a call nobody was there to answer ends at you). */
-  function deciderId(call) { return call.by === 'nobody' ? 'you' : call.by; }
+  function deciderId(call) { return call.by === 'nobody' ? 'you' : String(call.by).split(' ')[0]; }
 
   /** What the person's answer labels mean, in a few words. */
   var KIND = { once: 'allowed it once', session: 'allowed it for the session', pattern: 'saved a pattern', rule: 'saved a rule', no: 'said no' };
@@ -63,9 +63,10 @@
       stop.lines = [said.who + ' says ' + (SAYS[said.verdict] || said.verdict) + '.', said.detail];
     } else {
       var answers = call.answers || [];
-      if (answers.length) {
+      if (answers.length || call.override) {
         stop.state = 'decided'; stop.says = verdict === 'never' ? 'no' : 'yes';
-        stop.lines = answers.map(function (a, i) { return (answers.length > 1 ? 'Step ' + (i + 1) + ': ' : 'You ') + (KIND[a.kind] || a.kind) + ' ("' + a.label + '").'; });
+        stop.lines = (call.override ? ['You typed RUN (' + call.override + ').'] : [])
+          .concat(answers.map(function (a, i) { return (answers.length > 1 ? 'Step ' + (i + 1) + ': ' : 'You ') + (KIND[a.kind] || a.kind) + ' ("' + a.label + '").'; }));
       } else if (call.nobodyThere) {
         stop.state = 'decided'; stop.says = 'never';
         stop.lines = ['It needed you, and no one was there to answer.', 'No answer is never a yes, so it was blocked.'];
