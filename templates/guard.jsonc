@@ -61,6 +61,7 @@
     { "tool": "delete_path", "mode": "ask", "why": "delete a file or folder on the phone" },
     { "command": ["git push", "git send-pack"], "mode": "ask", "why": "push commits" },
     { "command": ["git commit", "npm install", "npm ci", "pip install", "uv add", "uv sync", "pi install"], "mode": "ask", "why": "install dependencies or commit changes" },
+    { "command": "git add", "mode": "ask", "why": "stage changes for a commit" },
     // Administrator rights and open permissions: you see the card each time (nobody there: blocked).
     { "command": ["sudo", "sudoedit", "doas", "pkexec", "su"], "mode": "ask", "why": "run something as administrator" },
     { "command": "chmod 777", "mode": "ask", "why": "open a file to everyone" },

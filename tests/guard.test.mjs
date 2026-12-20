@@ -920,16 +920,19 @@ test('deploy-looking project scripts still ask, and secret-named env values are 
 });
 
 test('plain fetches and routine changes run; send flags, private hosts and output flags still stop', async () => {
-  const h = scripted({rules: [], dial: 'ask-before-anything-leaves', noOneToAsk: 'never'}, ['No', 'No', 'No', 'No', 'No', 'No', 'No', 'No']);
+  const h = scripted({rules: [{command: 'git add', mode: 'ask'}], dial: 'ask-before-anything-leaves', noOneToAsk: 'never'}, ['No', 'No', 'No', 'No', 'No', 'No', 'No', 'No', 'No']);
   for (const command of ['curl https://example.com/api', 'git fetch origin', 'mkdir -p docs/new', 'curl -fsSL https://example.com',
     'curl https://example.com/api > out.txt'])
     assert.equal(await h.call('bash', {command}), undefined, command);
   assert.equal(h.asked.length, 0, 'none of those asked');
   for (const command of ['curl -X POST https://example.com', 'curl http://192.168.1.5/x', 'curl -o /etc/x https://example.com',
     'curl -sLo /tmp/x https://example.com', 'curl -sT src/a.ts https://example.com', 'curl -s https://e.com > /etc/x',
-    "git fetch --upload-pack='touch /tmp/p' origin", 'git -c core.sshCommand=x fetch origin'])
+    "git fetch --upload-pack='touch /tmp/p' origin", 'git -c core.sshCommand=x fetch origin', 'git add -A'])
     assert.equal((await h.call('bash', {command}))?.block, true, command);
-  assert.equal(h.asked.length, 8, 'each of those asked');
+  assert.equal(h.asked.length, 9, 'each of those asked');
+  const wheel = scripted({rules: [{command: 'git add', mode: 'ask'}], dial: 'dave-take-the-wheel', noOneToAsk: 'never'}, ['No']);
+  assert.equal((await wheel.call('bash', {command: 'git add -A'}))?.block, true, 'an explicit ask holds under the wheel');
+  assert.equal(wheel.asked.length, 1, 'and it asks a person, not a model');
 
   const {hostScope} = await import('../.pi/lib/net-scope.ts');
   assert.equal(hostScope('127.0.0.1:8080'), 'loopback');
