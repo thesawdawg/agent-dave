@@ -43,6 +43,10 @@ import {
   type Config, type Decision, type Dial, type Judge, type JudgeLink, type JudgeRules, type Mode, type Rule, type StepDecision,
 } from "../lib/guard-config.ts";
 import { decide as decideCall, HARMLESS, READS, SHELLS, WRITES } from "../lib/guard-decide.ts";
+import { fileURLToPath } from "node:url";
+import { BASE_FILE, findBase, templateVersion } from "../lib/policy-base.ts";
+import { applyUpgrade, describeKey, planUpgrade, readPolicy, type Choice, type Item } from "../lib/policy-merge.ts";
+import { writeUpgrade } from "../lib/policy-write.ts";
 import { startDrillServer, type DrillApp } from "../../docs/guard-review/drill/server.ts";
 import { runDrillCommand } from "../lib/drill-command.ts";
 import { openWorldUrl } from "../lib/world-launch.ts";
@@ -57,6 +61,9 @@ import path from "node:path";
 /** What Esc does on every approval card: it closes the approval and blocks the call, with no way back. */
 const ESC_BLOCKS = "block this call · nothing saved";
 const AUDIT_FILE = path.join(AGENT_DIR, AUDIT_FILE_NAME);
+/** This checkout's root: templates/guard.jsonc is the upgrade target for the user policy. */
+const REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const TEMPLATE_FILE = path.join(REPO_DIR, "templates", "guard.jsonc");
 // How long Ollama keeps the judge model loaded after a call. Past this, the next call loads it again.
 const KEEP_ALIVE_MIN = 30;
 // The background warm-up's limit. Ollama drops a half-done load when the caller hangs up,
@@ -755,6 +762,7 @@ export default function (pi: ExtensionAPI) {
     }
     const { config } = load(ctx.cwd, ctx);
     if (config.dial === WHEEL) ctx.ui?.notify?.(`guard: ${WHEEL_WARNING}\n${modelRisk(config, ctx).notes.join("\n")}`, "warning");
+    if (pendingUpgrade()) ctx.ui?.notify?.("guard: a policy upgrade is waiting: /guard policy update", "info");
     showDial(ctx);
     // Load the judge model now, so the first real check doesn't wait for it. It gets WARM_UP_MS, not
     // coldStartMs: cutting a load short makes Ollama throw it away, and the next call would start over.
@@ -1414,6 +1422,107 @@ export default function (pi: ExtensionAPI) {
     }));
   }
 
+  /** Is a template upgrade waiting for the user policy? File-base only — history is never scanned here. */
+  function pendingUpgrade(): boolean {
+    try {
+      if (mtimeOf(USER_CONFIG) < 0 || mtimeOf(BASE_FILE) < 0) return false;
+      const base = readPolicy(readFileSync(BASE_FILE, "utf8"));
+      const mine = readPolicy(readFileSync(USER_CONFIG, "utf8"));
+      const next = readPolicy(readFileSync(TEMPLATE_FILE, "utf8"));
+      return planUpgrade(base, mine, next).items.some((i) => i.kind !== "keep");
+    } catch { return false; }
+  }
+
+  /** /guard policy update: merge the user policy onto the newest template, all confirmed first. */
+  async function policyUpdate(ctx: any): Promise<void> {
+    const say = (s: string, level: "info" | "warning" = "info") => notifyReadable(ctx, s, level);
+    if (!ctx.hasUI) return say("guard: run /guard policy update interactively in Pi.", "warning");
+    if (mtimeOf(USER_CONFIG) < 0) return say(`guard: there is no ${USER_SOURCE} to update.`, "warning");
+    const mine = readPolicy(readFileSync(USER_CONFIG, "utf8"));
+    const next = readPolicy(readFileSync(TEMPLATE_FILE, "utf8"));
+    const found = findBase(mine.text, REPO_DIR);
+    const plan = planUpgrade(found.base, mine, next);
+    if (!plan.items.length) return say("guard: your policy is up to date with the template.");
+    const cleans = plan.items.filter((i) => i.kind === "clean").length;
+    const conflicts = plan.items.filter((i): i is Extract<Item, { kind: "conflict" }> => i.kind === "conflict");
+    const baseNote = found.from === "history" ? `Matched your template at commit ${found.commit?.slice(0, 10)}.`
+      : found.from === "file" ? "Matched your template from guard.base.jsonc."
+      : "No base found: every difference between your file and the template is a conflict.";
+    const scope = policyFiles(ctx.cwd).project ? ` This updates ${USER_SOURCE} — this folder's own ${CONFIG_NAME} is unchanged.` : "";
+    const choices = new Map<string, Choice>();
+    const summary = await askCard(ctx, {
+      title: "guard · policy update", tone: "ask", escHint: "cancel the update",
+      lead: `${cleans} upgrade${cleans === 1 ? "" : "s"} apply cleanly · ${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"} with rules or settings you changed`,
+      note: baseNote + scope,
+      options: [
+        ...(conflicts.length ? [{ label: "Review conflicts one by one", kind: "more" as const }] : []),
+        { label: "Accept all upgrades (mine are overridden where they conflict)", kind: "yes" as const },
+        { label: "Keep all mine where they conflict", kind: "more" as const },
+        { label: "Cancel", kind: "no" as const },
+      ],
+    });
+    if (!summary || summary === "Cancel") return say("guard: policy update cancelled — nothing was written.");
+    if (summary.startsWith("Accept all")) for (const c of conflicts) choices.set(`${c.area}:${c.key}`, "next");
+    else if (summary.startsWith("Keep all")) for (const c of conflicts) choices.set(`${c.area}:${c.key}`, "mine");
+    else {
+      // Review each conflict; a bulk answer resolves the rest.
+      const value = (doc: { rules: { key: string; source: string }[]; settings: Record<string, unknown> }, c: Extract<Item, { kind: "conflict" }>): string =>
+        c.area === "rule" ? doc.rules.find((r) => r.key === c.key)?.source ?? "(absent)" : JSON.stringify(doc.settings[c.key] ?? "(absent)");
+      let bulk: Choice | undefined;
+      for (const c of conflicts) {
+        if (bulk) { choices.set(`${c.area}:${c.key}`, bulk); continue; }
+        const pick = await askCard(ctx, {
+          title: "guard · policy update — conflict", tone: "ask", escHint: "cancel the update",
+          lead: `${describeKey(c.area, c.key)}: ${c.why}`,
+          details: [
+            ["yours", value(mine, c)],
+            ["upgrade", value(next, c)],
+            ...(found.base ? [["the version you installed", value(found.base, c)] as const] : []),
+          ],
+          options: [
+            { label: "Keep mine", kind: "no" as const },
+            { label: "Take upgrade", kind: "yes" as const },
+            { label: "Accept upgrades for all remaining", kind: "more" as const },
+            { label: "Keep mine for all remaining", kind: "more" as const },
+          ],
+        });
+        if (!pick) return say("guard: policy update cancelled — nothing was written.");
+        if (pick === "Keep mine") choices.set(`${c.area}:${c.key}`, "mine");
+        else if (pick === "Take upgrade") choices.set(`${c.area}:${c.key}`, "next");
+        else if (pick.startsWith("Accept")) { choices.set(`${c.area}:${c.key}`, "next"); bulk = "next"; }
+        else { choices.set(`${c.area}:${c.key}`, "mine"); bulk = "mine"; }
+      }
+    }
+    const merged = applyUpgrade(mine, next, plan, choices);
+    const lines = plan.items.map((i) => {
+      const name = describeKey(i.area, i.key);
+      if (i.kind === "clean") return `${i.change}: ${i.area} ${name}`;
+      if (i.kind === "keep") return `keep: ${i.area} ${name}`;
+      return `${choices.get(`${i.area}:${i.key}`) === "next" ? "upgrade" : "keep"}: ${i.area} ${name}`;
+    });
+    const write = await askCard(ctx, {
+      title: "guard · policy update — preview", tone: "ask", escHint: "cancel the update",
+      lead: `Write ${USER_SOURCE}? A backup is saved first.`,
+      sections: [{ heading: `${plan.items.length} item${plan.items.length === 1 ? "" : "s"}`, rows: lines.map((text) => ({ text })) }],
+      options: [{ label: "Write it", kind: "yes" as const }, { label: "Cancel", kind: "no" as const }],
+    });
+    if (write !== "Write it") return say("guard: policy update cancelled — nothing was written.");
+    try {
+      const backup = writeUpgrade(USER_CONFIG, merged, BASE_FILE, next.text);
+      cache = undefined;
+      verdicts.clear();
+      const { config } = load(ctx.cwd);
+      record(config, ctx, {
+        event: "setting", what: "policy update", to: templateVersion(REPO_DIR),
+        clean: String(cleans), conflicts: String(conflicts.length),
+        upgrades: String([...choices.values()].filter((v) => v === "next").length),
+      });
+      return say(`guard: policy updated to template ${templateVersion(REPO_DIR)}. The old file is at ${backup}`);
+    } catch (err) {
+      return say(`guard: couldn't write the policy (${err instanceof Error ? err.message : String(err)}).`, "warning");
+    }
+  }
+
   /** The /guard subcommands, for tab completion and one-line help. */
   const GUARD_SUBS: readonly { name: string; help: string }[] = [
     { name: "on", help: "apply the rules again" },
@@ -1429,6 +1538,7 @@ export default function (pi: ExtensionAPI) {
     { name: "test-read", help: "what would reading this path do?" },
     { name: "test-file", help: "what would writing this path do?" },
     { name: "share", help: "share trusted-read results with the current model" },
+    { name: "policy", help: "update your policy to the newest template" },
     { name: "drill", help: "the verdict-labeling drill · drill [lan|stop]" },
   ];
 
@@ -1462,6 +1572,7 @@ export default function (pi: ExtensionAPI) {
         { name: "explainer", help: "provider/model or off" },
       ]);
       if (done[0] === "judge") return offer([{ name: "setup", help: "connect a decision model" }, { name: "off", help: "disconnect it" }]);
+      if (done[0] === "policy") return offer([{ name: "update", help: "merge template upgrades into your policy" }]);
       if (done[0] === "drill") return offer([{ name: "lan", help: "serve on the LAN so other devices can play" }, { name: "stop", help: "stop the drill server" }]);
       return null;
     }
@@ -1485,7 +1596,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("guard", {
-    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard share, /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard drill [lan|stop], /guard off|on",
+    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard share, /guard policy update, /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard drill [lan|stop], /guard off|on",
     getArgumentCompletions: guardCompletions,
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
@@ -1514,6 +1625,10 @@ export default function (pi: ExtensionAPI) {
       if (sub === "share") {
         const done = await offerShare(ctx, ctx.model);
         return say(done === "shared" ? `guard: shared with ${keyLabel(currentKey(ctx.model))}.` : done === "kept" ? "guard: kept withheld." : "guard: nothing is withheld from this model.");
+      }
+      if (sub === "policy") {
+        if (restWords[0] === "update") return policyUpdate(ctx);
+        return show(ctx, noticeCard("guard · policy", "The policy subcommand.", "info", [], "Try: /guard policy update — merge template upgrades into your user policy."));
       }
       if (sub === "dial") {
         const want = restWords[0];
@@ -1712,6 +1827,7 @@ export default function (pi: ExtensionAPI) {
         models: { modelCheck: config.models.modelCheck, judge: config.models.judge, first: config.models.first, audit: config.models.audit },
         sessionAllowed: (sessionApprovals.get(realish(ctx.cwd)) ?? []).map((a) => a.line ?? a.words.join(" ")),
         sessionPatterns: approvalsFor(ctx.cwd).map((a) => `${a.id}: ${a.line ?? a.words.join(" ")}`),
+        upgrade: pendingUpgrade(),
         problems,
       }));
     },
