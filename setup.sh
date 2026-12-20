@@ -394,6 +394,12 @@ if [ "${1:-}" = "--update" ]; then
   elif receipt="$(uv tool dir 2>/dev/null)/manager-dave/uv-receipt.toml" && [ -f "$receipt" ] && ! grep -Eq 'path|editable|git' "$receipt"; then
     spin "Upgrading manager-dave" uv tool upgrade --quiet manager-dave && ok "manager-dave upgraded from PyPI" || warn "Couldn't upgrade manager-dave."
   fi
+  # A new checkout may bring a new safety template. With a terminal, offer to merge it into the
+  # user's guard.jsonc; without one (/dave upgrade), just say whether an upgrade is waiting.
+  if node_ok; then
+    if [ -t 0 ]; then node "$HERE/scripts/policy-update.mjs" --agent-dir "$AGENT_DIR" --repo "$HERE" || warn "Policy check skipped: it didn't finish."
+    else node "$HERE/scripts/policy-update.mjs" --agent-dir "$AGENT_DIR" --repo "$HERE" --check || warn "Policy check skipped: it didn't finish."; fi
+  fi
   ok "DAVE is now at $(git describe --tags --always)."
   pnote "Restart pi, or type /reload in it."
   pclose; exit 0

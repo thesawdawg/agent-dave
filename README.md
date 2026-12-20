@@ -151,6 +151,9 @@ Rules, the judge and your own "yes" can all be wrong, especially about a command
 
 The list is at the top of the "last look" section in [guard.ts](.pi/extensions/guard.ts). It's a seat belt, not a complete list, and it errs on the side of stopping (even `echo rm -rf /` gets a second look). `/guard test rm -rf ~` shows it.
 
+#### Updating your safety policy
+Setup writes `~/.pi/agent/guard.jsonc` once and never rewrites it, so a new DAVE release can bring a newer [template](templates/guard.jsonc) than the one your policy came from. `/guard policy update` merges them three ways — your file, the shipped template, and the version yours started from (remembered in `~/.pi/agent/guard.base.jsonc`, or matched from the template's history when it's missing). Template changes apply cleanly; rules and settings you changed are kept; where both sides changed the same thing it asks you one at a time, or you can accept all upgrades or keep all yours from the summary card. Your own rules are kept in a marked block, your comments travel with them, and a backup (`guard.jsonc.bak-<time>`) is saved before anything is written — nothing changes without a final **Write it**. `setup.sh --update` runs the same merge in the terminal, or just reports what's waiting when there's no terminal (after `/dave upgrade`); a session that opens with an upgrade waiting says so once, and `/guard` shows it.
+
 Want it tighter? Each of these is enforced by pi, not by the model:
 
 | Control | Where | Example |
