@@ -43,9 +43,9 @@ export function parseModelSettings(text: string | undefined): { settings: ModelS
     return { settings, problems: [`guard-models.json has a mistake (${(error as Error).message}); using the defaults (no reviewer model)`] };
   }
   if (raw.modelTrust !== undefined) {
-    const grants = parseGrants(raw.modelTrust);
-    if (grants) settings.modelTrust = grants;
-    else problems.push("Invalid or duplicate modelTrust entries. All trusted reads are disabled.");
+    const parsed = parseGrants(raw.modelTrust);
+    if (Array.isArray(parsed)) settings.modelTrust = parsed;
+    else problems.push(parsed.problem);
   }
   if (raw.modelCheck !== undefined) {
     const v = String(raw.modelCheck).trim();

@@ -74,3 +74,32 @@ test('the audit log masks secrets, cuts long text, and keeps one JSON line per e
   assert.ok(lines[0].ts);
   assert.equal(statSync(file).mode & 0o777, 0o600);
 });
+
+test('a public model endpoint needs TRUST typed twice; loopback and private grants keep one confirm', async () => {
+  const {editTrust, parseGrants} = await import('../.pi/lib/guard-model-trust.ts');
+  const pub = {provider: 'cloud', id: 'big', baseUrl: 'https://api.example.com/v1'};
+  const loop = {provider: 'local', id: 'one', baseUrl: 'http://localhost:11434/v1'};
+  let inputCalls = 0, typed = 'TRUST';
+  const ui = () => ({select: async (_t, options) => options[0], confirm: async () => true, input: async () => { inputCalls++; return typed; }});
+
+  const granted = await editTrust(ui(), [pub], []);
+  assert.equal(granted?.trustedModel, true);
+  assert.equal(granted?.allowPublic, true, 'a public grant records the extra opt-in');
+  assert.equal(inputCalls, 1);
+
+  typed = 'sure, go ahead';
+  assert.equal(await editTrust(ui(), [pub], []), undefined, 'anything but TRUST changes nothing');
+  assert.equal(inputCalls, 2);
+
+  const looped = await editTrust(ui(), [loop], []);
+  assert.equal(looped?.trustedModel, true);
+  assert.equal(looped?.allowPublic, undefined);
+  assert.equal(inputCalls, 2, 'no typed word for a loopback endpoint');
+
+  const row = {provider: 'cloud', modelId: 'big', baseUrl: 'https://api.example.com/v1', trustedModel: true};
+  const refused = parseGrants([row]);
+  assert.ok(!Array.isArray(refused) && /public/.test(refused.problem), 'a public trusted grant without allowPublic is refused');
+  const okList = parseGrants([{...row, allowPublic: true}]);
+  assert.ok(Array.isArray(okList) && okList[0].allowPublic === true);
+  assert.ok(Array.isArray(parseGrants([{provider: 'ollama', modelId: 'm', baseUrl: 'http://127.0.0.1:11434/v1', trustedModel: true}])), 'a loopback grant needs no allowPublic');
+});

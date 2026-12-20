@@ -82,7 +82,7 @@ Each question is a card. Nothing on it is cut off: long commands, paths and labe
 
 #### Trust a model for reads
 
-Read trust starts **off**, including for localhost and LAN addresses. Run `/guard models trust` in interactive Pi, select a model, check the provider, ID and endpoint, and confirm. Run the same command to revoke. Esc cancels. `/guard models` shows the active model’s status. You do not need a second model.
+Read trust starts **off**, including for localhost and LAN addresses. Run `/guard models trust` in interactive Pi, select a model, check the provider, ID and endpoint, and confirm. The list shows the endpoint's scope — this machine, private network or public — and a public address asks a second time, typed `TRUST`, because everything DAVE reads then goes to whoever runs that server. Run the same command to revoke. Esc cancels. `/guard models` shows the active model’s status. You do not need a second model.
 
 A grant lets verified native reads and plain Bash file reads skip ordinary read prompts across projects. Explicit rules, built-in protections and outside-read prohibitions still apply. Writes, redirects, execution and network calls keep their normal policy. Untrusted models follow the existing policy, which already permits many reads. To see the difference safely, compare the decision source in `/guard test-read ../notes.md` before and after granting trust.
 
