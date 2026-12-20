@@ -45,7 +45,7 @@ import {
 import { decide as decideCall, HARMLESS, READS, SHELLS, WRITES } from "../lib/guard-decide.ts";
 import { fileURLToPath } from "node:url";
 import { BASE_FILE, findBase, templateVersion } from "../lib/policy-base.ts";
-import { applyUpgrade, describeKey, planUpgrade, readPolicy, type Choice, type Item } from "../lib/policy-merge.ts";
+import { applyUpgrade, describeKey, loosens, planUpgrade, previewLines, readPolicy, type Choice, type Item } from "../lib/policy-merge.ts";
 import { writeUpgrade } from "../lib/policy-write.ts";
 import { startDrillServer, type DrillApp } from "../../docs/guard-review/drill/server.ts";
 import { runDrillCommand } from "../lib/drill-command.ts";
@@ -763,6 +763,16 @@ export default function (pi: ExtensionAPI) {
     const { config } = load(ctx.cwd, ctx);
     if (config.dial === WHEEL) ctx.ui?.notify?.(`guard: ${WHEEL_WARNING}\n${modelRisk(config, ctx).notes.join("\n")}`, "warning");
     if (pendingUpgrade()) ctx.ui?.notify?.("guard: a policy upgrade is waiting: /guard policy update", "info");
+    // No base file: scan the template's history once, after startup — never on the hot path.
+    if (!baseScanned && mtimeOf(BASE_FILE) < 0) {
+      baseScanned = true;
+      setTimeout(() => {
+        try {
+          const found = findBase(readFileSync(USER_CONFIG, "utf8"), REPO_DIR);
+          if (found.base) { scannedBase = found.base; if (pendingUpgrade()) ctx.ui?.notify?.("guard: a policy upgrade is waiting: /guard policy update", "info"); }
+        } catch { /* a deferred check stays quiet */ }
+      }, 0);
+    }
     showDial(ctx);
     // Load the judge model now, so the first real check doesn't wait for it. It gets WARM_UP_MS, not
     // coldStartMs: cutting a load short makes Ollama throw it away, and the next call would start over.
@@ -1422,11 +1432,16 @@ export default function (pi: ExtensionAPI) {
     }));
   }
 
-  /** Is a template upgrade waiting for the user policy? File-base only — history is never scanned here. */
+  // Installs without a guard.base.jsonc get one chance at a history match, deferred off session
+  // start; the result feeds pendingUpgrade like a file-base would.
+  let scannedBase: ReturnType<typeof readPolicy> | undefined;
+  let baseScanned = false;
+  /** Is a template upgrade waiting for the user policy? File-base first, scanned base second. */
   function pendingUpgrade(): boolean {
     try {
-      if (mtimeOf(USER_CONFIG) < 0 || mtimeOf(BASE_FILE) < 0) return false;
-      const base = readPolicy(readFileSync(BASE_FILE, "utf8"));
+      if (mtimeOf(USER_CONFIG) < 0) return false;
+      const base = mtimeOf(BASE_FILE) >= 0 ? readPolicy(readFileSync(BASE_FILE, "utf8")) : scannedBase;
+      if (!base) return false;
       const mine = readPolicy(readFileSync(USER_CONFIG, "utf8"));
       const next = readPolicy(readFileSync(TEMPLATE_FILE, "utf8"));
       return planUpgrade(base, mine, next).items.some((i) => i.kind !== "keep");
@@ -1449,11 +1464,12 @@ export default function (pi: ExtensionAPI) {
       : found.from === "file" ? "Matched your template from guard.base.jsonc."
       : "No base found: every difference between your file and the template is a conflict.";
     const scope = policyFiles(ctx.cwd).project ? ` This updates ${USER_SOURCE} — this folder's own ${CONFIG_NAME} is unchanged.` : "";
+    const loose = plan.items.filter((i) => loosens(i, plan.items)).length;
     const choices = new Map<string, Choice>();
     const summary = await askCard(ctx, {
       title: "guard · policy update", tone: "ask", escHint: "cancel the update",
       lead: `${cleans} upgrade${cleans === 1 ? "" : "s"} apply cleanly · ${conflicts.length} conflict${conflicts.length === 1 ? "" : "s"} with rules or settings you changed`,
-      note: baseNote + scope,
+      note: [baseNote + scope, loose ? `${loose} of these loosen your policy` : ""].filter(Boolean).join("\n"),
       options: [
         ...(conflicts.length ? [{ label: "Review conflicts one by one", kind: "more" as const }] : []),
         { label: "Accept all upgrades (mine are overridden where they conflict)", kind: "yes" as const },
@@ -1479,6 +1495,7 @@ export default function (pi: ExtensionAPI) {
             ["upgrade", value(next, c)],
             ...(found.base ? [["the version you installed", value(found.base, c)] as const] : []),
           ],
+          note: loosens(c, plan.items) ? "Taking the upgrade loosens this." : undefined,
           options: [
             { label: "Keep mine", kind: "no" as const },
             { label: "Take upgrade", kind: "yes" as const },
@@ -1494,12 +1511,7 @@ export default function (pi: ExtensionAPI) {
       }
     }
     const merged = applyUpgrade(mine, next, plan, choices);
-    const lines = plan.items.map((i) => {
-      const name = describeKey(i.area, i.key);
-      if (i.kind === "clean") return `${i.change}: ${i.area} ${name}`;
-      if (i.kind === "keep") return `keep: ${i.area} ${name}`;
-      return `${choices.get(`${i.area}:${i.key}`) === "next" ? "upgrade" : "keep"}: ${i.area} ${name}`;
-    });
+    const lines = previewLines(plan, found.base, choices);
     const write = await askCard(ctx, {
       title: "guard · policy update — preview", tone: "ask", escHint: "cancel the update",
       lead: `Write ${USER_SOURCE}? A backup is saved first.`,
@@ -1515,7 +1527,7 @@ export default function (pi: ExtensionAPI) {
       record(config, ctx, {
         event: "setting", what: "policy update", to: templateVersion(REPO_DIR),
         clean: String(cleans), conflicts: String(conflicts.length),
-        upgrades: String([...choices.values()].filter((v) => v === "next").length),
+        upgrades: String(cleans + [...choices.values()].filter((v) => v === "next").length),
       });
       return say(`guard: policy updated to template ${templateVersion(REPO_DIR)}. The old file is at ${backup}`);
     } catch (err) {
