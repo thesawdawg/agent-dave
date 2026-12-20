@@ -168,7 +168,8 @@ export function startDrillServer({port = 8791, host = 'loopback', feedback = DEF
       else if (bind !== '127.0.0.1') names.push(bind);
       allowedHosts = new Set(names.map((name) => `${name}:${actualPort}`));
       resolve({
-        url: `http://127.0.0.1:${actualPort}`,
+        // The loopback link carries the token too: in lan mode the page needs ?t= for its API calls.
+        url: `http://127.0.0.1:${actualPort}${token ? `/?t=${token}` : ''}`,
         lanUrls: token ? [...new Set(privateIPv4().map((addr) => `http://${addr}:${actualPort}/?t=${token}`))] : [],
         host: bind,
         port: actualPort,
