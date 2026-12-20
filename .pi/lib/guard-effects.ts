@@ -256,6 +256,113 @@ function plainCurl(argText: string[]): boolean {
   return true;
 }
 
+/**
+ * The scripts a `sed -i` call runs: the -e/--expression values, or the first non-flag word when none
+ * is given. `undefined` when a script file (-f/--file) or an unmodeled flag leaves the script unread.
+ */
+function sedScripts(argText: string[]): string[] | undefined {
+  const scripts: string[] = [];
+  let expressions = false;
+  for (let i = 0; i < argText.length; i++) {
+    const a = argText[i];
+    if (a === "--") {
+      if (!expressions && i + 1 < argText.length) scripts.push(argText[i + 1]);
+      break;
+    }
+    if (a === "-e" || a === "--expression") {
+      expressions = true;
+      const v = argText[++i];
+      if (v === undefined) return undefined;
+      scripts.push(v);
+      continue;
+    }
+    if (a.startsWith("--expression=")) { expressions = true; scripts.push(a.slice("--expression=".length)); continue; }
+    if (a === "-f" || a === "--file" || a.startsWith("--file=")) return undefined;
+    if (a.startsWith("--")) {
+      if (/^--(silent|quiet|regexp-extended|posix|separate|sandbox|unbuffered|null-data|debug|help|version|follow-symlinks|in-place(=|$)|line-length=)/.test(a)) continue;
+      return undefined;
+    }
+    if (a.startsWith("-") && a !== "-") {
+      const cluster = a.slice(1);
+      for (let j = 0; j < cluster.length; j++) {
+        const c = cluster[j];
+        if (c === "i" || c === "l") break; // -i[suffix] and -l[width]: the cluster's tail is the flag's value
+        if (c === "f") return undefined;   // a script file the guard has not read
+        if (c === "e") {
+          expressions = true;
+          const v = cluster.slice(j + 1) || argText[++i];
+          if (v === undefined) return undefined;
+          scripts.push(v);
+          break;
+        }
+        if (!"nEsuzr".includes(c)) return undefined;
+      }
+      continue;
+    }
+    if (!expressions && !scripts.length) scripts.push(a); // no -e: the first operand is the script
+  }
+  return scripts.length ? scripts : undefined;
+}
+
+/**
+ * May this sed script run a command or touch another file? Conservative: e, w, W, r and R at a
+ * command position (a statement start, after an address, or inside a group) or an s flag of e or w
+ * count as unsafe, and so does anything the scan cannot place.
+ */
+function sedScriptUnsafe(script: string): boolean {
+  const n = script.length;
+  let i = 0;
+  while (i < n) {
+    while (i < n && /[;{}\s]/.test(script[i])) i++; // separators and empty groups
+    if (i >= n) return false;
+    // Up to two addresses (a range): numbers and $, first~step, addr,+N, /re/ or \xrex.
+    for (let k = 0; k < 2; k++) {
+      while (i < n && script[i] === " ") i++;
+      const ch = script[i];
+      if (ch === "/" || ch === "\\") {
+        const d = ch === "/" ? "/" : script[i + 1];
+        if (d === undefined) return true;
+        i += ch === "/" ? 1 : 2;
+        while (i < n && script[i] !== d) { if (script[i] === "\\") i++; i++; }
+        if (i >= n) return true; // an unterminated address can't be placed
+        i++;
+      } else if (/[0-9$+~]/.test(ch)) {
+        while (i < n && /[0-9$+~]/.test(script[i])) i++;
+      } else break;
+      while (i < n && script[i] === " ") i++;
+      if (script[i] === ",") { i++; continue; }
+      break;
+    }
+    while (i < n && /[\s!]/.test(script[i])) i++; // blanks, then an optional ! negation
+    if (i >= n) return false;
+    const c = script[i];
+    if (/[;{}\n]/.test(c)) continue;
+    i++;
+    if ("ewWrR".includes(c)) return true;
+    if (c === "s" || c === "y") {
+      const d = script[i];
+      if (d === undefined || d === "\n" || /[a-zA-Z0-9\\]/.test(d)) return true;
+      i++;
+      // s/pat/repl/ and y/src/dst/: two fields, honoring escapes.
+      for (let f = 0; f < 2; f++) {
+        while (i < n && script[i] !== d && script[i] !== "\n") { if (script[i] === "\\") i++; i++; }
+        if (i >= n || script[i] === "\n") return true;
+        i++;
+      }
+      // s may carry flags to the next separator; an e or w among them runs a command or writes a file.
+      if (c === "s") while (i < n && !/[;\n}]/.test(script[i])) { if (script[i] === "e" || script[i] === "w") return true; i++; }
+      continue;
+    }
+    if ("aic".includes(c)) { while (i < n && script[i] !== "\n") i++; continue; }       // the text runs to the line's end
+    if ("btT:".includes(c)) { while (i < n && !/[;\n}]/.test(script[i])) i++; continue; } // a label
+    if ("qQv".includes(c)) { while (i < n && !/[;\n}]/.test(script[i])) i++; continue; }   // an optional code or version
+    if (c === "#") { while (i < n && script[i] !== "\n") i++; continue; }
+    if ("dDgGhHlnNpPxzF=".includes(c)) continue; // no argument
+    return true; // a command we can't place: stay conservative
+  }
+  return false;
+}
+
 /** Hosts a step names, as far as the command line says: URLs and user@host forms. */
 function hostsOf(step: Step): string[] {
   const hosts: string[] = [];
@@ -501,7 +608,13 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
 
   // Looking programs: only reads, with risky flags ruled out.
   if (prog === "sed") {
-    if (argText.some((a) => /^-\w*i/.test(a))) return done("destroy", "change files in place with sed -i");
+    if (argText.some((a) => /^-\w*i/.test(a))) {
+      // sed -i edits project files like any in-place change — unless its script can run commands or
+      // touch other files (e/w/W/r/R commands, s///e or s///w, or a script we could not read).
+      const scripts = sedScripts(argText);
+      if (scripts === undefined || scripts.some(sedScriptUnsafe)) return done("destroy", "change files in place with a sed -i script that can run commands or touch other files");
+      return done(pathsOut.length ? "change-out" : "change", "edit files in place with sed -i");
+    }
     // Only "sed -n" is a proven looker; other forms can write through a "w" command.
     if (!argText.some((a) => a === "-n" || /^-\w*n/.test(a))) return done("unknown", "run sed (its script may write files)");
     if (argText.some((a) => /(^|\s|;)\s*[we]\s+\S/.test(a))) return done("unknown", "run sed (its script may write files or run commands)");
