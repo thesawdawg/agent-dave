@@ -883,6 +883,22 @@ test('deploy-looking project scripts still ask, and secret-named env values are 
   assert.equal(p.asked.length, 1, 'a plain env dump still asks a person');
 });
 
+test('plain fetches and routine changes run; send flags, private hosts and output flags still stop', async () => {
+  const h = scripted({rules: [], dial: 'ask-before-anything-leaves', noOneToAsk: 'never'}, ['No', 'No', 'No']);
+  for (const command of ['curl https://example.com/api', 'git fetch origin', 'mkdir -p docs/new'])
+    assert.equal(await h.call('bash', {command}), undefined, command);
+  assert.equal(h.asked.length, 0, 'none of those asked');
+  for (const command of ['curl -X POST https://example.com', 'curl http://192.168.1.5/x', 'curl -o /etc/x https://example.com'])
+    assert.equal((await h.call('bash', {command}))?.block, true, command);
+  assert.equal(h.asked.length, 3, 'each of those asked');
+
+  const {hostScope} = await import('../.pi/lib/net-scope.ts');
+  assert.equal(hostScope('127.0.0.1:8080'), 'loopback');
+  assert.equal(hostScope('192.168.1.5'), 'private');
+  assert.equal(hostScope('build-host'), 'private');
+  assert.equal(hostScope('example.com:443'), 'public');
+});
+
 test('a compact redirect groups only when the redirections are their own words', async () => {
   const grouped = scripted(heredocCfg, ['No']);
   await grouped.call('bash', {command: "cat >out.txt <<'E'\nx\nE"});
