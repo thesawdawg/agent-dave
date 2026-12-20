@@ -237,5 +237,6 @@ live pi behavior is for the hand tests in [acceptance-checklist.md](acceptance-c
 
 Limits, stated plainly: a gate proves the evidence is fresh and passing, not that `verify` is the right set of
 checks. A model can still record a `noted` line that says anything; prefer `dave_check`. The fingerprint covers
-the folder pi was started in. The code type-checks only as far as Node's type stripping goes: there is no
-`tsc` in this repository yet.
+the folder pi was started in. Beyond Node's type stripping, `node scripts/typecheck.mjs` runs a strict check:
+it borrows a `tsc` (repo, PATH or the newest npx cache) and resolves Pi's own types from the installed release,
+so no compiler is a dependency of this repository.
