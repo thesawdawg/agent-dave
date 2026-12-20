@@ -22,10 +22,16 @@ const SECRETS = [
   /\b(gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b/g,
 ];
 
+/** Mask secret-looking values; also used for the text sent to helper models. */
+export function maskSecrets(text: string): string {
+  let out = text;
+  for (const pattern of SECRETS) out = out.replace(pattern, (m, key: string | undefined) => (key && /^[a-z_-]+$/i.test(key) ? `${key}=***` : "***"));
+  return out;
+}
+
 /** Mask secret-looking values and keep a bounded excerpt. */
 export function auditText(text: string, limit = TEXT_KEEP): string {
-  let out = text.replace(/\s+/g, " ").trim();
-  for (const pattern of SECRETS) out = out.replace(pattern, (m, key: string | undefined) => (key && /^[a-z_-]+$/i.test(key) ? `${key}=***` : "***"));
+  const out = maskSecrets(text.replace(/\s+/g, " ").trim());
   return out.length > limit ? `${out.slice(0, limit)}…` : out;
 }
 

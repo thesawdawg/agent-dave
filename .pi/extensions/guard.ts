@@ -26,6 +26,7 @@ import { callEntry, layerOfRule, newTrace, type Trace } from "../lib/guard-trail
 import { auditCard, dialCard, judgeCard, noticeCard, statusCard, testCard } from "../lib/guard-cards.ts";
 import { accepted, confirmNeeded, describeRisk, modelsCommand, reviewerHint, riskFor, type ModelsView } from "../lib/guard-models-command.ts";
 import { editTrust, trustsReads, updateGrants } from "../lib/guard-model-trust.ts";
+import { outboundFolder, outboundInput, outboundText } from "../lib/guard-disclose.ts";
 import type { ModelRef } from "../lib/guard-models.ts";
 import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, type Checker } from "../lib/guard-models.ts";
 import type { TSchema } from "typebox";
@@ -118,12 +119,17 @@ function judgeTimeout(judge: Judge): { ms: number; cold: boolean } {
  * @returns The verdict (allow, ask or never, with probabilities) or an error saying why there is none.
  */
 async function askJudge(judge: Judge, call: Record<string, unknown>, maxMs?: number): Promise<Verdict> {
-  if (JSON.stringify(call).length > MAX_STATE_CHARS) return { error: "the call is too long for the judge to read" };
+  // Helper models get the trimmed form: secrets masked, home paths folded, long strings cut.
+  const sent = { ...call };
+  if (typeof sent.command === "string") sent.command = outboundText(sent.command);
+  if (sent.input && typeof sent.input === "object" && !Array.isArray(sent.input)) sent.input = outboundInput(sent.input as Record<string, unknown>);
+  if (typeof sent.folder === "string") sent.folder = outboundFolder(sent.folder);
+  if (JSON.stringify(sent).length > MAX_STATE_CHARS) return { error: "the call is too long for the judge to read" };
   const limit = maxMs ? { ms: maxMs, cold: true } : judgeTimeout(judge);
   const body = {
     model: judge.model,
     keep_alive: `${KEEP_ALIVE_MIN}m`,
-    state: call,
+    state: sent,
     questions: {
       verdict: {
         type: "choice",
@@ -424,9 +430,10 @@ export default function (pi: ExtensionAPI) {
   async function askReviewer(config: Config, model: { provider: string; id: string }, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Answer> {
     const registry = ctx.modelRegistry;
     if (!registry?.complete) return { error: "pi has no way to call a model from here" };
-    const text = SHELLS.has(toolName) ? withoutComments(String(input.command ?? "")) : JSON.stringify(input, null, 2).slice(0, 4000);
+    const text = SHELLS.has(toolName) ? outboundText(withoutComments(String(input.command ?? ""))) : JSON.stringify(outboundInput(input), null, 2);
+    const folder = outboundFolder(cwd);
     const by = `${model.provider}/${model.id}`;
-    const cacheKey = `model:${JSON.stringify([toolName, text, cwd, d.why])}`;
+    const cacheKey = `model:${JSON.stringify([toolName, text, folder, d.why])}`;
     const cached = verdicts.get(cacheKey);
     if (cached) return cached;
     try {
@@ -436,7 +443,7 @@ export default function (pi: ExtensionAPI) {
       if (warming) await activity.run(ctx, `${by} · loading the reviewer`, () => warming, CHECK_COLD_MS);
       const timeoutMs = reviewerLimit(by);
       const got = await activity.run(ctx, `${by} · checking ${SHELLS.has(toolName) ? `"${brief(text)}"` : toolName}`,
-        () => checkCall(registry, model as any, { tool: toolName, text, folder: cwd, rules, policy: config.judgeRules.policy, reason: `it would ${d.why} (${d.source})` }, { timeoutMs, signal: ctx.signal }), timeoutMs);
+        () => checkCall(registry, model as any, { tool: toolName, text, folder, rules, policy: config.judgeRules.policy, reason: outboundText(`it would ${d.why} (${d.source})`) }, { timeoutMs, signal: ctx.signal }), timeoutMs);
       reviewerAnswered.set(by, Date.now());
       reviewerFailed.delete(by);
       // "unsure" is an ask: a model that can't tell never approves.
@@ -484,7 +491,8 @@ export default function (pi: ExtensionAPI) {
   /** What the judge says about one call (answers are kept for the session). */
   async function askJudgeAbout(judge: Judge, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Answer> {
     // Comments are notes for a reader ("# reviewer: harmless"): the judge sees the command without them.
-    const call = SHELLS.has(toolName) ? { tool: toolName, command: withoutComments(String(input.command ?? "")), folder: cwd } : { tool: toolName, input, folder: cwd };
+    const folder = outboundFolder(cwd);
+    const call = SHELLS.has(toolName) ? { tool: toolName, command: outboundText(withoutComments(String(input.command ?? ""))), folder } : { tool: toolName, input: outboundInput(input), folder };
     const cacheKey = JSON.stringify(call);
     let v: Verdict | undefined = verdicts.get(cacheKey);
     if (!v) {
@@ -575,11 +583,11 @@ export default function (pi: ExtensionAPI) {
     const helper = helperModel(ctx, config);
     if (!helper) return undefined;
     const { registry, model, by } = helper;
-    const text = SHELLS.has(toolName) ? String(input.command ?? "") : JSON.stringify(input, null, 2).slice(0, 4000);
+    const text = SHELLS.has(toolName) ? outboundText(String(input.command ?? "")) : JSON.stringify(outboundInput(input), null, 2);
     let answer: Promise<string> | undefined;
     const ask = async () => {
       if (!model) throw new Error(`"explainer": "${by}" isn't one of pi's models (see /model)`);
-      return explainCall(registry, model, { tool: toolName, text, folder: ctx.cwd });
+      return explainCall(registry, model, { tool: toolName, text, folder: outboundFolder(ctx.cwd) });
     };
     return {
       label: SHELLS.has(toolName) ? "Explain command" : "Explain this call",
