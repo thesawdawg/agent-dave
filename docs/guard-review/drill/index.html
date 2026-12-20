@@ -92,6 +92,10 @@
 let commands = [], idx = 0, span = null, revealed = false;
 const stats = {answered: 0, aligned: 0, mismatched: 0, byMode: {}};
 
+// LAN mode requires the per-start token from the page URL on every API call.
+const DRILL_TOKEN = new URLSearchParams(location.search).get("t") || "";
+const auth = (extra) => Object.assign(DRILL_TOKEN ? {"x-drill-token": DRILL_TOKEN} : {}, extra || {});
+
 const $ = (id) => document.getElementById(id);
 const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -189,7 +193,7 @@ function showReveal(guard, answer, chosenSpan) {
   $("reveal").hidden = false;
   fetch("/feedback", {
     method: "POST",
-    headers: {"content-type": "application/json"},
+    headers: auth({"content-type": "application/json"}),
     body: JSON.stringify({
       command: commands[idx].command, tag: commands[idx].tag, note: commands[idx].note ?? null,
       answer, span: chosenSpan, guard, aligned: ok,
@@ -208,7 +212,7 @@ function answer(kind) {
   for (const b of $("answers").querySelectorAll("button")) b.disabled = true;
   fetch("/decide", {
     method: "POST",
-    headers: {"content-type": "application/json"},
+    headers: auth({"content-type": "application/json"}),
     body: JSON.stringify({command: commands[idx].command}),
   })
     .then((r) => r.json())
@@ -267,7 +271,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 (async () => {
-  const res = await fetch("/commands");
+  const res = await fetch("/commands", {headers: auth()});
   const data = await res.json();
   commands = data.commands;
   $("policyLine").textContent = `policy: ${data.config.source} · dial ${data.config.dial} · rules only — no judge or reviewer connected` +
