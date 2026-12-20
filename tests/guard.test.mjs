@@ -652,11 +652,42 @@ test('dave-take-the-wheel: never rules and secrets block; the last look and guar
   assert.ok(said.some(([level, s]) => level === 'warning' && /most autonomous/.test(s)), 'the user is warned at session start');
   assert.equal((await h.call('bash', {command: 'git push origin feat'}))?.block, true);
   assert.equal((await h.call('read', {path: '.env'}))?.block, true);
-  assert.equal(h.prompts(), 0);
+  assert.equal(h.prompts(), 1, 'the never rule offered a RUN override, answered without RUN');
   assert.equal((await h.call('bash', {command: 'rm -rf ~'})).block, true, 'the last look still stops a catastrophe without RUN');
   assert.equal((await h.call('write', {path: '.pi/guard.jsonc', content: '{}'})).block, true, "the guard's own files still need RUN");
   await h.commands.guard.handler('dial dave-take-the-wheel', h.ctx);
   assert.match(said.at(-1)[1], /add "yes"/, '/guard dial asks for a trailing yes');
+});
+
+test('a never rule can be overridden once with RUN under the trusting dials; nothing is saved', async () => {
+  const cfg = {dial: 'trust-the-model', rules: [{command: 'git push', mode: 'never', why: 'push commits'}], otherCommands: 'check', noOneToAsk: 'never'};
+
+  // RUN typed: the override holds for that call only, and the line's remaining asks still run.
+  const yes = scripted(cfg, ['I understand the risk, let me confirm', 'Yes, once']);
+  yes.ctx.ui.input = async () => 'RUN';
+  assert.equal(await yes.call('bash', {command: 'git push origin feat'}), undefined, 'typed RUN lets it through once');
+  assert.match(String(yes.asked[0].prompt), /never/, 'the STOP card names the never rule');
+  assert.equal((await yes.call('bash', {command: 'git push origin feat'}))?.block, true, 'nothing is saved: the next call blocks again');
+  const log = readFileSync(auditFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((l) => l.event === 'call');
+  assert.match(log.filter((l) => l.final === 'allow').at(-1).by, /you \(RUN override of never rule 1\)/, 'the override is on record');
+
+  // Anything but RUN blocks the call.
+  const no = scripted(cfg, ['I understand the risk, let me confirm']);
+  no.ctx.ui.input = async () => 'no';
+  assert.equal((await no.call('bash', {command: 'git push origin feat'}))?.block, true);
+
+  // Other dials get no card, and neither does nobody-there.
+  const plain = scripted({...cfg, dial: 'ask-before-anything-leaves'}, []);
+  assert.equal((await plain.call('bash', {command: 'git push origin feat'}))?.block, true);
+  assert.equal(plain.asked.length, 0, 'no override card under other dials');
+  const headless = harness(cfg, false);
+  assert.equal((await headless.call('bash', {command: 'git push origin feat'}))?.block, true);
+  assert.equal(headless.prompts(), 0, 'nobody there: no card');
+
+  // Built-in protection is not a rule: still blocked outright, no RUN card.
+  const env = scripted({dial: 'trust-the-model', rules: [], otherCommands: 'check'}, []);
+  assert.equal((await env.call('bash', {command: 'cat .env'}))?.block, true);
+  assert.equal(env.asked.length, 0, 'no RUN card for built-in protection');
 });
 
 test('installed skills can be read and their scripts run; changing one still needs RUN', async () => {

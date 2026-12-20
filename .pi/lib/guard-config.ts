@@ -52,7 +52,7 @@ export type Config = {
 // rule: the rule that decided, if one did. hits: the parts of the command (or path) that made it decide.
 // steps: for a shell line, how each simple command in it was decided (the strictest one decides the line).
 // dynamic: why part of a shell line is only decided when it runs ($G push, eval, text piped into sh).
-export type Decision = { mode: Mode; why: string; source: string; key: string; capped?: boolean; rule?: Rule; hits?: Span[]; steps?: StepDecision[]; dynamic?: string; personOnly?: boolean; effect?: import("./guard-effects.ts").EffectFacts };
+export type Decision = { mode: Mode; why: string; source: string; key: string; capped?: boolean; rule?: Rule; hits?: Span[]; steps?: StepDecision[]; dynamic?: string; personOnly?: boolean; effect?: import("./guard-effects.ts").EffectFacts; /** Numbers of every never rule that decided or would have decided this call — the rules a typed RUN may override once. */ nevers?: number[] };
 export type StepDecision = Span & { text: string; mode: Mode; why: string; source: string; rule?: Rule; personOnly?: boolean; effect?: import("./guard-effects.ts").EffectFacts };
 /** How strict each mode is: the strictest step of a shell line decides it. */
 export const STRICTNESS: Record<Mode, number> = { allow: 0, check: 1, ask: 2, never: 3 };
