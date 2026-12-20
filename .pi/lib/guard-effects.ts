@@ -11,7 +11,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ASSIGNMENT, NOWHERE, baseWord, gitInvocation, inlineCode, jqInlineFilter, redirects, writeTargets, type Step } from "./guard-command.ts";
-import type { TouchedPath } from "./guard-paths.ts";
+import { expandHome, type TouchedPath } from "./guard-paths.ts";
 import { inSkillRoot, realish } from "./guard-protect.ts";
 
 /** The effect classes (E0–E9 of the design, plus change-out for writes outside and unknown for the rest). */
@@ -257,16 +257,19 @@ function plainCurl(argText: string[]): boolean {
 }
 
 /**
- * The scripts a `sed -i` call runs: the -e/--expression values, or the first non-flag word when none
- * is given. `undefined` when a script file (-f/--file) or an unmodeled flag leaves the script unread.
+ * The scripts a `sed -i` call runs — the -e/--expression values, or the first non-flag word when none
+ * is given — and the file operands it edits. `undefined` when a script file (-f/--file) or an
+ * unmodeled flag leaves the script unread.
  */
-function sedScripts(argText: string[]): string[] | undefined {
-  const scripts: string[] = [];
+function sedArgs(argText: string[]): { scripts: string[]; files: string[] } | undefined {
+  const scripts: string[] = [], files: string[] = [];
   let expressions = false;
   for (let i = 0; i < argText.length; i++) {
     const a = argText[i];
     if (a === "--") {
-      if (!expressions && i + 1 < argText.length) scripts.push(argText[i + 1]);
+      const rest = argText.slice(i + 1);
+      if (!expressions) { if (rest.length) scripts.push(rest[0]); files.push(...rest.slice(1)); }
+      else files.push(...rest);
       break;
     }
     if (a === "-e" || a === "--expression") {
@@ -300,8 +303,9 @@ function sedScripts(argText: string[]): string[] | undefined {
       continue;
     }
     if (!expressions && !scripts.length) scripts.push(a); // no -e: the first operand is the script
+    else files.push(a);
   }
-  return scripts.length ? scripts : undefined;
+  return scripts.length ? { scripts, files } : undefined;
 }
 
 /**
@@ -349,8 +353,9 @@ function sedScriptUnsafe(script: string): boolean {
         if (i >= n || script[i] === "\n") return true;
         i++;
       }
-      // s may carry flags to the next separator; an e or w among them runs a command or writes a file.
-      if (c === "s") while (i < n && !/[;\n}]/.test(script[i])) { if (script[i] === "e" || script[i] === "w") return true; i++; }
+      // s may carry flags to the next separator; only the GNU print/substitute flags are safe —
+      // e runs a command, w writes a file, and anything else is unmodeled.
+      if (c === "s") while (i < n && !/[;\n}]/.test(script[i])) { if (!/[gpIiMm0-9]/.test(script[i])) return true; i++; }
       continue;
     }
     if ("aic".includes(c)) { while (i < n && script[i] !== "\n") i++; continue; }       // the text runs to the line's end
@@ -608,12 +613,19 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
 
   // Looking programs: only reads, with risky flags ruled out.
   if (prog === "sed") {
-    if (argText.some((a) => /^-\w*i/.test(a))) {
+    if (argText.some((a) => /^-\w*i/.test(a) || /^--in-place(=|$)/.test(a))) {
       // sed -i edits project files like any in-place change — unless its script can run commands or
       // touch other files (e/w/W/r/R commands, s///e or s///w, or a script we could not read).
-      const scripts = sedScripts(argText);
-      if (scripts === undefined || scripts.some(sedScriptUnsafe)) return done("destroy", "change files in place with a sed -i script that can run commands or touch other files");
-      return done(pathsOut.length ? "change-out" : "change", "edit files in place with sed -i");
+      const sed = sedArgs(argText);
+      if (sed === undefined || sed.scripts.some(sedScriptUnsafe)) return done("destroy", "change files in place with a sed -i script that can run commands or touch other files");
+      // The files it edits are its operands, exist or not — pathsOut only counts reads that exist.
+      const filesOut = sed.files.some((f) => {
+        const expanded = expandHome(f);
+        // An operand still holding $ or ~ can't be resolved: where it lands is decided at run time.
+        if (expanded.includes("$") || expanded.startsWith("~")) return true;
+        return outside(path.isAbsolute(expanded) ? expanded : path.resolve(cwd, expanded));
+      });
+      return done(filesOut ? "change-out" : "change", "edit files in place with sed -i");
     }
     // Only "sed -n" is a proven looker; other forms can write through a "w" command.
     if (!argText.some((a) => a === "-n" || /^-\w*n/.test(a))) return done("unknown", "run sed (its script may write files)");
