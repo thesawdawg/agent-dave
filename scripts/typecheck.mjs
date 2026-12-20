@@ -73,9 +73,11 @@ writeFileSync(config, JSON.stringify({
     skipLibCheck: true,
     types: ['node'],
     typeRoots: [path.join(piModules, '@types')],
+    // ESM-mode resolution of a `paths`-mapped package never reads its package.json, so each
+    // entry names the declaration file first and the package dir as the fallback.
     paths: {
-      '@earendil-works/*': [path.join(piModules, '@earendil-works', '*')],
-      'typebox': [path.join(piModules, 'typebox')],
+      '@earendil-works/*': [path.join(piModules, '@earendil-works', '*', 'dist', 'index.d.ts'), path.join(piModules, '@earendil-works', '*')],
+      'typebox': [path.join(piModules, 'typebox', 'build', 'index.d.mts'), path.join(piModules, 'typebox')],
     },
   },
   include: [

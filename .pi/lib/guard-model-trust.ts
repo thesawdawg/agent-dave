@@ -14,7 +14,7 @@ export interface ReadGrant {
 const validName = (s: unknown): s is string => typeof s === "string" && !!s && !/[\s\p{Cc}\p{Cf}]/u.test(s);
 
 /** Keep distinct loopback hosts distinct. Reject credentials and query strings rather than displaying or saving them. */
-function identity(model?: ModelRef): ReadGrant | undefined {
+export function identity(model?: ModelRef): ReadGrant | undefined {
   if (!model || !validName(model.provider) || !validName(model.id) || !validName(model.baseUrl)) return;
   try {
     const url = new URL(model.baseUrl);
@@ -23,7 +23,8 @@ function identity(model?: ModelRef): ReadGrant | undefined {
   } catch { return; }
 }
 
-const key = (grant: ReadGrant) => JSON.stringify([grant.provider, grant.modelId, grant.baseUrl]);
+/** One model's identity: provider + model id + normalized endpoint. Read-isolation keys by it too. */
+export const key = (grant: ReadGrant) => JSON.stringify([grant.provider, grant.modelId, grant.baseUrl]);
 
 /** Which network the endpoint's host is on; anything unparseable counts as public. */
 const scopeOf = (baseUrl: string): HostScope => { try { return hostScope(new URL(baseUrl).hostname); } catch { return "public"; } };
