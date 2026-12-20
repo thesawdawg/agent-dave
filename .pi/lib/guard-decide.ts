@@ -93,7 +93,7 @@ function outcome(fx: EffectFacts, config: Config): { mode: Mode; why: string; so
       // A plain fetch — git fetch/ls-remote to the configured remote, or a read-only curl — runs
       // under the looser dials, but only to hosts the guard can see are public (a curl names its
       // host on the command line; git's remote is configured, so it names none and that's fine).
-      if (fx.plainFetch && !fx.localInput && (config.dial === "ask-before-anything-leaves" || trusting)
+      if (fx.plainFetch && !fx.localInput && !fx.writesOut?.length && (config.dial === "ask-before-anything-leaves" || trusting)
         && fx.hosts.every((h) => hostScope(h) === "public"))
         return { mode: "allow", why: fx.why, source: "its effect (plain fetch)" };
       return { mode: "check", why: fx.why, source }; // ask, or the judge when connected
