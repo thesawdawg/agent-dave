@@ -18,6 +18,32 @@
 
 Use [the Pi checklist](report/index.html#qa) on this branch. No real user grants were created. The shipped policy already allows many reads, so compare decision sources before and after. Recursive scans stay on the standard policy. Use a fresh session before changing providers. The next implementation step after QA is to minimize disclosures and address context changes.
 
+## Review fixes — decisions by Sawyer, 2026-12-19
+
+From the multi-agent review (`agent-report/index.html`, untracked). Branch `feat/guard-review-fixes`, off
+`feat/guard-drill`. Order: 3 → 4 → 5 → 1 → 2 → 8, checkpoint, then 6. Step 7 waits for an explicit yes.
+
+- [ ] **3 — Drill server hardening.** Whitelist feedback fields and recompute `guard` on the server; JSON-only
+  POSTs; reject foreign `Origin`/`Host`; per-start token for `lan` mode. Then commit `feedback/drill.jsonl`
+  and ignore `.dave/events.jsonl`.
+- [ ] **4 — Two loose gaps from the drill labels.** `projectCode` no longer vouches for deploy-like scripts
+  (deploy, release, publish, push, migrate): they ask. Secret-named environment values
+  (`key|token|secret|passw|credential`) are blocked (`never`); plain dumps (`env`, `printenv`) still ask you.
+- [ ] **5 — Routine friction.** Drop `otherCommands: "check"` from the shipped policies. R2: `git fetch` and
+  `git ls-remote` run. R3: `curl -X GET/HEAD` is a fetch, not a send. R4: `ssh` gets its own rule. GET-only
+  `curl` to public hosts runs under `ask-before-anything-leaves` and `trust-the-model` (no data flags, no
+  output file, no local input; loopback/private hosts still ask). Re-run the 30 drill labels as a check.
+- [ ] **1 — Never rules under the trusting dials.** A `never` rule shows a typed-`RUN` card that only you can
+  answer, for that call only; no model, saved answer or unattended run clears it. Secrets stay blocked.
+  Fix README line 77.
+- [ ] **2 — Trust eligibility.** Loopback and private IPv4 endpoints as today; a public host needs a second,
+  typed confirmation.
+- [ ] **8 — Repeatable strict type check.** `tsconfig.json` + `.pi/checks.json` entry; fix `board.ts:458` and
+  the `.mjs` declaration.
+- [ ] Checkpoint with Sawyer.
+- [ ] **6 — Codex P0.** Minimize judge and explainer disclosures; isolate context on provider change.
+- [ ] **7 — Branch tidy-up** (needs an explicit yes): `feat/guard-trusting-dials`, `docs/guard-review-page`.
+
 ## UX friction notes — qwen4, 2026-12-19
 
 Notes from the model in this session, after a probed review of the effective policy (this project's
