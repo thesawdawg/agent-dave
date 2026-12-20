@@ -410,7 +410,7 @@ if [ "${1:-}" = "--uninstall" ]; then
   fi
   prule
   pline "Left in place; delete them by hand if you want them gone:" "$BOLD"
-  prow FILES "$(tilde "$AGENT_DIR")/ guard.jsonc, AGENTS.md, guard-models.json, guard-audit.jsonl, dave.json"
+  prow FILES "$(tilde "$AGENT_DIR")/ guard.jsonc, guard.base.jsonc, AGENTS.md, guard-models.json, guard-audit.jsonl, dave.json"
   prow DAVE "$(tilde "$HERE")"
   [ -n "$factory" ] && prow FACTORY "$(tilde "$factory") and its state in ~/.dave-factory"
   # manager-dave watches every agent, not just DAVE, so it stays; this is how to take it out.
@@ -559,6 +559,7 @@ module guard.mod "THE GUARD" "Risky commands wait for your yes; secrets stay out
 mkdir -p "$AGENT_DIR"
 if [ -e "$AGENT_DIR/guard.jsonc" ]; then ok "Kept your safety policy ($(tilde "$AGENT_DIR")/guard.jsonc)"
 else sed "s|\./dave/\.pi/guard\.schema\.json|$HERE/.pi/guard.schema.json|" templates/guard.jsonc > "$AGENT_DIR/guard.jsonc" &&
+  cp templates/guard.jsonc "$AGENT_DIR/guard.base.jsonc" &&
   ok "Default safety policy for folders without their own: $(tilde "$AGENT_DIR")/guard.jsonc"; fi
 if [ ! -e "$AGENT_DIR/AGENTS.md" ]; then cp AGENTS.md "$AGENT_DIR/AGENTS.md" && ok "DAVE's instructions: $(tilde "$AGENT_DIR")/AGENTS.md (edit it to make DAVE yours)"
 elif cmp -s AGENTS.md "$AGENT_DIR/AGENTS.md"; then ok "Your AGENTS.md is already DAVE's"

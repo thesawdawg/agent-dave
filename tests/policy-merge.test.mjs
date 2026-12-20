@@ -4,10 +4,13 @@
 // at 80f6b33 (what setup installed then) and the template now.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {applyUpgrade, planUpgrade, readPolicy} from '../.pi/lib/policy-merge.ts';
+import {findBase} from '../.pi/lib/policy-base.ts';
 import {parseJsonc, validate} from '../.pi/lib/guard-config.ts';
 import {decide} from '../.pi/lib/guard-decide.ts';
+import {fileURLToPath} from 'node:url';
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
 const ruleLabel = (key) => { const k = JSON.parse(key); return (k.c ?? k.f ?? k.t ?? [k.p]).join(' / '); };
@@ -48,6 +51,20 @@ test('a three-way plan for a real user policy, and the merged file it writes', (
     assert.equal(decide(cfg, 'bash', {command: 'git push origin'}, '/tmp').mode, 'ask');
     assert.equal(decide(cfg, 'bash', {command: 'cat .env'}, '/tmp').mode, 'never');
   }
+});
+
+test('the base is remembered or recovered from template history', () => {
+  const repo = fileURLToPath(new URL('..', import.meta.url));
+  const fromFile = findBase(fixture('policy-mine-sawyer.jsonc'), repo, '/nonexistent/base.jsonc');
+  assert.equal(fromFile.from, 'history', 'no guard.base.jsonc: the closest template in git history stands in');
+  assert.ok(fromFile.base && fromFile.commit, 'a historical commit was picked');
+  // With a guard.base.jsonc beside the policy, it wins outright.
+  const dir = mkdtempSync(`${tmpdir()}/base-`);
+  const baseFile = `${dir}/guard.base.jsonc`;
+  writeFileSync(baseFile, fixture('policy-base-80f6b33.jsonc'));
+  const found = findBase(fixture('policy-mine-sawyer.jsonc'), repo, baseFile);
+  assert.equal(found.from, 'file');
+  assert.equal(found.base.text, fixture('policy-base-80f6b33.jsonc'));
 });
 
 test('with no known base, different rules conflict and user-only rules are kept', () => {
