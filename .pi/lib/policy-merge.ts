@@ -154,6 +154,88 @@ export type Choice = "mine" | "next";
 const outcomeOf = (item: Item, choices: ReadonlyMap<string, Choice>): Choice =>
   item.kind === "clean" ? "next" : item.kind === "keep" ? "mine" : choices.get(`${item.area}:${item.key}`) ?? "mine";
 
+/** How strict a mode is; taking a step down loosens the policy. */
+const STRENGTH: Record<string, number> = { never: 4, ask: 3, check: 2, allow: 1 };
+const strength = (mode: unknown): number => STRENGTH[String(mode)] ?? 0;
+/** Dials strict → trusting; moving down the list loosens. */
+const DIAL_ORDER: Record<string, number> = { "ask-before-everything": 5, "ask-before-anything-leaves": 4, "ask-before-changes": 3, "trust-the-model": 2, "dave-take-the-wheel": 1 };
+/** Settings whose value is a mode — the rest take other shapes and can't be compared this way. */
+const MODE_SETTINGS = new Set(["otherCommands", "outsideThisFolder", "readOutsideThisFolder", "projectCode", "installedSkills", "readOnlyCommands", "destructiveTools", "noOneToAsk"]);
+/** What validate() applies when the setting is absent; otherCommands/projectCode fall to the dial, which asks by default. */
+const SETTING_DEFAULT: Record<string, string> = { outsideThisFolder: "ask", readOutsideThisFolder: "ask", destructiveTools: "ask", installedSkills: "allow", readOnlyCommands: "allow", noOneToAsk: "never", otherCommands: "ask", projectCode: "ask" };
+
+/** The matcher strings a rule key carries, by kind — so a remove can be checked against adds. */
+const keyWords = (key: string): { kind: "command" | "file" | "tool" | "pattern"; word: string }[] => {
+  try {
+    const k = JSON.parse(key) as { c?: string[]; f?: string[]; t?: string[]; p?: string };
+    return [
+      ...(k.c ?? []).map((word) => ({ kind: "command" as const, word })),
+      ...(k.f ?? []).map((word) => ({ kind: "file" as const, word })),
+      ...(k.t ?? []).map((word) => ({ kind: "tool" as const, word })),
+      ...(k.p ? [{ kind: "pattern" as const, word: k.p }] : []),
+    ];
+  } catch { return []; }
+};
+
+const modeOf = (v: unknown): string => (v && typeof v === "object" ? String((v as { mode?: unknown }).mode ?? "") : "");
+
+/**
+ * The specific way applying the upstream side loosens the policy, or undefined. "Before" is base
+ * for clean items (== mine) and mine for conflicts. A removed rule loosens only on the matcher
+ * strings no added rule of equal-or-stricter mode re-covers — a matcher edit like the curl list
+ * losing "curl -X*" flags that string, not the whole rule.
+ */
+export function loosenNote(item: Item, all: readonly Item[]): string | undefined {
+  if (item.kind === "keep") return undefined;
+  const before = item.kind === "conflict" ? item.mine : item.base;
+  const after = item.next;
+  if (item.area === "rule") {
+    const bMode = modeOf(before), nMode = modeOf(after);
+    if (before === undefined && after !== undefined)
+      return nMode === "allow" ? `${describeKey("rule", item.key)} now allows by rule` : undefined;
+    if (before !== undefined && after === undefined) {
+      if (strength(bMode) < STRENGTH.check) return undefined;
+      const uncovered = keyWords(item.key).filter(({ kind, word }) =>
+        !all.some((o) => o.area === "rule" && o.kind === "clean" && o.change === "add"
+          && strength(modeOf(o.next)) >= strength(bMode)
+          && keyWords(o.key).some((w) => w.kind === kind && w.word === word)));
+      return uncovered.length
+        ? `${uncovered.map((w) => w.word).join(", ")} no longer ${bMode === "never" ? "blocks" : bMode === "check" ? "checks" : "asks"} by rule`
+        : undefined;
+    }
+    if (before !== undefined && after !== undefined && strength(nMode) < strength(bMode))
+      return `${describeKey("rule", item.key)} weakens ${bMode} → ${nMode}`;
+    return undefined;
+  }
+  if (item.key === "dial") {
+    return typeof before === "string" && typeof after === "string" && (DIAL_ORDER[after] ?? 0) < (DIAL_ORDER[before] ?? 0)
+      ? `dial moves toward ${after}` : undefined;
+  }
+  if (!MODE_SETTINGS.has(item.key)) return undefined;
+  if (after === undefined)
+    return before !== undefined && strength(before) > strength(SETTING_DEFAULT[item.key])
+      ? `${item.key} removed — falls back to the default ${SETTING_DEFAULT[item.key]}` : undefined;
+  return before !== undefined && strength(after) < strength(before) ? `${item.key} weakens ${String(before)} → ${String(after)}` : undefined;
+}
+
+/** True when applying the upstream side makes the policy less strict. */
+export const loosens = (item: Item, all: readonly Item[] = []): boolean => loosenNote(item, all) !== undefined;
+
+/** One preview line per plan item, shared by the Pi card and the terminal script. */
+export function previewLines(plan: Plan, base: PolicyDoc | undefined, choices: ReadonlyMap<string, Choice>): string[] {
+  return plan.items.map((i) => {
+    const loose = loosenNote(i, plan.items);
+    if (loose) return `loosens: ${loose}`;
+    const name = describeKey(i.area, i.key);
+    if (i.kind === "clean") return `${i.change}: ${i.area} ${name}`;
+    if (i.kind === "keep") {
+      const had = base !== undefined && (i.area === "rule" ? base.rules.some((r) => r.key === i.key) : i.key in base.settings);
+      return had ? `kept your change: ${name} stays removed/changed` : `kept your ${i.area}: ${name}`;
+    }
+    return `${choices.get(`${i.area}:${i.key}`) === "next" ? "upgrade" : "keep"}: ${i.area} ${name}`;
+  });
+}
+
 /** One top-level entry's spans: "key": value, or the same line commented out. */
 type TopEntry = { keyStart: number; valueStart: number; valueEnd: number; lineStart: number; lineEnd: number; commented: boolean };
 

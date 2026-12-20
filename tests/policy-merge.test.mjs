@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {applyUpgrade, planUpgrade, readPolicy} from '../.pi/lib/policy-merge.ts';
+import {applyUpgrade, describeKey, loosens, loosenNote, planUpgrade, readPolicy} from '../.pi/lib/policy-merge.ts';
 import {findBase} from '../.pi/lib/policy-base.ts';
 import {parseJsonc, validate} from '../.pi/lib/guard-config.ts';
 import {decide} from '../.pi/lib/guard-decide.ts';
@@ -51,6 +51,16 @@ test('a three-way plan for a real user policy, and the merged file it writes', (
     assert.equal(decide(cfg, 'bash', {command: 'git push origin'}, '/tmp').mode, 'ask');
     assert.equal(decide(cfg, 'bash', {command: 'cat .env'}, '/tmp').mode, 'never');
   }
+
+  // Loosening is flagged per matcher string: the curl list drops "curl -X*" and nothing re-covers it.
+  const name = i => describeKey(i.area, i.key);
+  const curlRemove = plan.items.find(i => i.change === 'remove' && name(i).includes('curl -X*'));
+  assert.ok(loosens(curlRemove, plan.items));
+  assert.equal(loosenNote(curlRemove, plan.items), 'curl -X* no longer asks by rule');
+  const gitAdd = plan.items.find(i => name(i).includes('git add'));
+  assert.ok(!loosens(gitAdd, plan.items), 'an added ask rule does not loosen');
+  const sshRemove = plan.items.find(i => i.change === 'remove' && name(i).includes('ssh'));
+  assert.ok(!loosens(sshRemove, plan.items), 'the ssh split re-covers every string at the same mode');
 });
 
 test('the base is remembered or recovered from template history', () => {
