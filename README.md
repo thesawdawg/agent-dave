@@ -88,6 +88,8 @@ A grant lets verified native reads and plain Bash file reads skip ordinary read 
 
 Pi saves the per-user `modelTrust` list in `~/.pi/agent/guard-models.json`. Only an exact provider, model ID and normalized HTTP(S) base URL with `trustedModel: true` qualifies. Endpoints with credentials, query strings or fragments are ineligible. Revocation affects subsequent calls. Previously read data remains in the conversation. **Start a fresh session before switching providers.** The guard checks the configured endpoint and cannot detect forwarding inside the server.
 
+Read trust is also per model. A result one model read under its grant stays out of every other model's context — the guard swaps it for a note — until you share it: switching models asks, and `/guard share` asks again on demand. Sharing is per session and recorded with the session, so a resumed conversation stays isolated too. Revoking a grant does not recall data already sent to that model.
+
 #### Legacy reviewer dials
 
 `trust-the-model` can route eligible checks to a configured reviewer. `dave-take-the-wheel` can allow unmatched operations without a review, so use it only for supervised work. Neither dial lets a model answer an explicit `ask` or override `never` — `never` rules still block, but under these two dials you may type `RUN` to override one for a single call (no model can, and nothing is saved). Secrets and the built-in protection stay blocked either way. The guard blocks unanswered questions when nobody is available.

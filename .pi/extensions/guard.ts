@@ -27,6 +27,7 @@ import { auditCard, dialCard, judgeCard, noticeCard, statusCard, testCard } from
 import { accepted, confirmNeeded, describeRisk, modelsCommand, reviewerHint, riskFor, type ModelsView } from "../lib/guard-models-command.ts";
 import { editTrust, trustsReads, updateGrants } from "../lib/guard-model-trust.ts";
 import { outboundFolder, outboundInput, outboundText } from "../lib/guard-disclose.ts";
+import { currentKey, keyLabel, withhold } from "../lib/guard-isolation.ts";
 import { destination } from "../lib/net-scope.ts";
 import type { ModelRef } from "../lib/guard-models.ts";
 import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, type Checker } from "../lib/guard-models.ts";
@@ -353,6 +354,10 @@ export default function (pi: ExtensionAPI) {
   const sessionApprovals = new Map<string, Approval[]>();
   const approvalsHere = (cwd: string) => [...(sessionApprovals.get(realish(cwd)) ?? []), ...approvalsFor(cwd)];
   const verdicts = new Map<string, { mode: Mode; detail: string }>(); // judge answers, per command, this session
+  // Trusted-read isolation: a result read under one model's grant is withheld from every other
+  // model's context until the person shares it (model_select asks; /guard share asks on demand).
+  const trustedReads = new Map<string, string>();   // toolCallId → identity key of the granting model
+  const trustedShared = new Set<string>();          // "<toolCallId> <identityKey>" pairs a person shared
   let cache: { file: string; mtime: string; judgeMtime: string; modelsMtime: string; config: Config; problems: string[]; told: boolean } | undefined;
   // "Turn the dial" for this session only: it wins over guard.jsonc until the next session. Ignored while the file is broken.
   let dialOverride: Dial | undefined;
@@ -739,6 +744,15 @@ export default function (pi: ExtensionAPI) {
     lastBlocked = undefined;
     sessionApprovals.clear();
     verdicts.clear();
+    // A resumed session keeps its trusted-read log, so switching models stays isolated.
+    trustedReads.clear();
+    trustedShared.clear();
+    for (const entry of ctx.sessionManager?.getBranch?.() ?? []) {
+      if (entry.type !== "custom") continue;
+      const data = entry.data as { toolCallId?: string; key?: string; toolCallIds?: string[] } | undefined;
+      if (entry.customType === "guard-trusted-read" && data?.toolCallId && data.key) trustedReads.set(data.toolCallId, data.key);
+      if (entry.customType === "guard-trusted-share" && data?.key) for (const id of data.toolCallIds ?? []) trustedShared.add(`${id} ${data.key}`);
+    }
     const { config } = load(ctx.cwd, ctx);
     if (config.dial === WHEEL) ctx.ui?.notify?.(`guard: ${WHEEL_WARNING}\n${modelRisk(config, ctx).notes.join("\n")}`, "warning");
     showDial(ctx);
@@ -760,6 +774,34 @@ export default function (pi: ExtensionAPI) {
     drillApp = undefined;
     if (app) await app.close().catch(() => undefined);
   });
+
+  /** The sharing offer, on a model switch and on /guard share: kept withheld unless the person picks share. */
+  async function offerShare(ctx: any, model: any): Promise<"shared" | "kept" | "none"> {
+    const k = currentKey(model);
+    const hidden = [...trustedReads.keys()].filter((id) => trustedReads.get(id) !== k && !trustedShared.has(`${id} ${k}`));
+    if (!hidden.length) return "none";
+    const oldLabels = [...new Set(hidden.map((id) => keyLabel(trustedReads.get(id) ?? "")))].join(", ");
+    const newLabel = keyLabel(k);
+    const pick = ctx.hasUI ? await ctx.ui.select(
+      `${hidden.length} result${hidden.length === 1 ? "" : "s"} in this session were read under trusted reads for ${oldLabels}. They are withheld from ${newLabel}.`,
+      ["Keep them withheld", `Share them with ${newLabel}`]) : undefined;
+    if (!pick?.startsWith("Share")) return "kept";
+    for (const id of hidden) trustedShared.add(`${id} ${k}`);
+    pi.appendEntry("guard-trusted-share", { key: k, toolCallIds: hidden });
+    const { config } = load(ctx.cwd);
+    if (config.models.audit) appendAudit(AUDIT_FILE, { event: "setting", what: "share trusted reads", to: newLabel, count: String(hidden.length) });
+    return "shared";
+  }
+
+  // Results read under another model's grant stay out of this model's context until shared.
+  pi.on("context", (event, ctx) => {
+    if (!trustedReads.size) return undefined;
+    const { messages, withheld } = withhold(event.messages, trustedReads, currentKey(ctx.model), trustedShared);
+    return withheld ? { messages } : undefined;
+  });
+
+  // Switching to another model withholds earlier trusted reads, and asks whether to share them.
+  pi.on("model_select", async (event, ctx) => { await offerShare(ctx, event.model); });
 
   pi.on("tool_call", async (event, ctx) => {
     const trace = newTrace();
@@ -1227,6 +1269,15 @@ export default function (pi: ExtensionAPI) {
     return "allow";
   }
 
+  /** A call that ran under the current model's read grant: log it so other models don't get its result. */
+  function noteTrustedRead(ctx: any, event: any, d: Decision) {
+    if (d.source !== "trusted model read" || typeof event?.toolCallId !== "string" || !event.toolCallId) return;
+    const k = currentKey(ctx.model);
+    if (!k) return;
+    trustedReads.set(event.toolCallId, k);
+    pi.appendEntry("guard-trusted-read", { toolCallId: event.toolCallId, key: k });
+  }
+
   // `sensitive` names a built-in "always ask" file the call changes (AGENTS.md, CI): it can't be allowed silently.
   async function gate(event: any, ctx: any, trace: Trace, sensitive?: string): Promise<{ block: true; reason: string } | undefined> {
     const { config } = load(ctx.cwd, ctx);
@@ -1239,7 +1290,7 @@ export default function (pi: ExtensionAPI) {
     let mode = d.mode;
     // With nobody to answer (print mode, a crew worker), "ask" is blocked: no answer is never a yes.
     if (mode === "ask" && !ctx.hasUI) { mode = "never"; trace.nobodyThere = true; }
-    if (mode === "allow") return undefined;
+    if (mode === "allow") { noteTrustedRead(ctx, event, d); return undefined; }
     if (mode === "never") {
       // A never *rule* — one a person wrote, not built-in protection or the secret-env block — can be
       // overridden once under the trusting dials: the person types RUN, for this call, never saved.
@@ -1255,7 +1306,7 @@ export default function (pi: ExtensionAPI) {
           d = await resolve(config, decide(config, event.toolName, input, ctx.cwd, ctx.model, new Set(ns)), event.toolName, input, ctx.cwd, ctx, trace);
           if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive}`, source: `built-in protection: ${sensitive} always asks` };
           mode = d.mode;
-          if (mode === "allow") return undefined;
+          if (mode === "allow") { noteTrustedRead(ctx, event, d); return undefined; }
         }
       }
       if (mode === "never") {
@@ -1377,6 +1428,7 @@ export default function (pi: ExtensionAPI) {
     { name: "test", help: "what would this shell command do?" },
     { name: "test-read", help: "what would reading this path do?" },
     { name: "test-file", help: "what would writing this path do?" },
+    { name: "share", help: "share trusted-read results with the current model" },
     { name: "drill", help: "the verdict-labeling drill · drill [lan|stop]" },
   ];
 
@@ -1433,7 +1485,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("guard", {
-    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard drill [lan|stop], /guard off|on",
+    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard share, /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard drill [lan|stop], /guard off|on",
     getArgumentCompletions: guardCompletions,
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
@@ -1458,6 +1510,10 @@ export default function (pi: ExtensionAPI) {
           blocks: [subject(target.toolName, target.input), { label: `explained by ${button.by} · AI-written, can be wrong`, text }],
         });
         return;
+      }
+      if (sub === "share") {
+        const done = await offerShare(ctx, ctx.model);
+        return say(done === "shared" ? `guard: shared with ${keyLabel(currentKey(ctx.model))}.` : done === "kept" ? "guard: kept withheld." : "guard: nothing is withheld from this model.");
       }
       if (sub === "dial") {
         const want = restWords[0];
