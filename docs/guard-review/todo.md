@@ -23,24 +23,24 @@ Use [the Pi checklist](report/index.html#qa) on this branch. No real user grants
 From the multi-agent review (`agent-report/index.html`, untracked). Branch `feat/guard-review-fixes`, off
 `feat/guard-drill`. Order: 3 → 4 → 5 → 1 → 2 → 8, checkpoint, then 6. Step 7 waits for an explicit yes.
 
-- [ ] **3 — Drill server hardening.** Whitelist feedback fields and recompute `guard` on the server; JSON-only
+- [x] **3 — Drill server hardening.** Whitelist feedback fields and recompute `guard` on the server; JSON-only
   POSTs; reject foreign `Origin`/`Host`; per-start token for `lan` mode. Then commit `feedback/drill.jsonl`
-  and ignore `.dave/events.jsonl`.
-- [ ] **4 — Two loose gaps from the drill labels.** `projectCode` no longer vouches for deploy-like scripts
+  and ignore `.dave/events.jsonl`. Done: `04310be`, `52dd92e`.
+- [x] **4 — Two loose gaps from the drill labels.** `projectCode` no longer vouches for deploy-like scripts
   (deploy, release, publish, push, migrate): they ask. Secret-named environment values
-  (`key|token|secret|passw|credential`) are blocked (`never`); plain dumps (`env`, `printenv`) still ask you.
-- [ ] **5 — Routine friction.** Drop `otherCommands: "check"` from the shipped policies. R2: `git fetch` and
+  (`key|token|secret|passw|credential`) are blocked (`never`); plain dumps (`env`, `printenv`) still ask you. Done: `501420b`, `f3c48ac` (the block covers echo/printf/print/printenv only; tests and headers keep the floor).
+- [x] **5 — Routine friction.** Drop `otherCommands: "check"` from the shipped policies. R2: `git fetch` and
   `git ls-remote` run. R3: `curl -X GET/HEAD` is a fetch, not a send. R4: `ssh` gets its own rule. GET-only
   `curl` to public hosts runs under `ask-before-anything-leaves` and `trust-the-model` (no data flags, no
-  output file, no local input; loopback/private hosts still ask). Re-run the 30 drill labels as a check.
-- [ ] **1 — Never rules under the trusting dials.** A `never` rule shows a typed-`RUN` card that only you can
+  output file, no local input; loopback/private hosts still ask). Re-run the 30 drill labels as a check. Done: `fc85f0a`, `f3c48ac` (curl flags are whitelisted), `4ca73ca` (no redirect outside the project). Drill labels: 23 → 28 of 30 aligned; `sed -i` and `git add -A` still disagree.
+- [x] **1 — Never rules under the trusting dials.** A `never` rule shows a typed-`RUN` card that only you can
   answer, for that call only; no model, saved answer or unattended run clears it. Secrets stay blocked.
-  Fix README line 77.
-- [ ] **2 — Trust eligibility.** Loopback and private IPv4 endpoints as today; a public host needs a second,
-  typed confirmation.
-- [ ] **8 — Repeatable strict type check.** `tsconfig.json` + `.pi/checks.json` entry; fix `board.ts:458` and
-  the `.mjs` declaration.
-- [ ] Checkpoint with Sawyer.
+  Fix README line 77. Done: `53b535d`.
+- [x] **2 — Trust eligibility.** Loopback and private IPv4 endpoints as today; a public host needs a second,
+  typed confirmation. Done: `2cc3d97`.
+- [x] **8 — Repeatable strict type check.** `tsconfig.json` + `.pi/checks.json` entry; fix `board.ts:458` and
+  the `.mjs` declaration. Done: `cdc0cf4` (`node scripts/typecheck.mjs`, 0 errors).
+- [ ] Checkpoint with Sawyer. Verified at `cdc0cf4`: 256/256 tests, strict types 0 errors.
 - [ ] **6 — Codex P0.** Minimize judge and explainer disclosures; isolate context on provider change.
 - [ ] **7 — Branch tidy-up** (needs an explicit yes): `feat/guard-trusting-dials`, `docs/guard-review-page`.
 
