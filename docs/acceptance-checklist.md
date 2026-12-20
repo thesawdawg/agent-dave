@@ -250,6 +250,11 @@ Needs a published release newer than the one you have installed, so run P2 onwar
 | P7 | After the upgrade, `/reload` (or restart pi), then `/dave version` | The new version; `/guard` and `/dave` still work; your model connection, policy and `AGENTS.md` are untouched | ☐ |
 | P8 | Edit a file in `~/.pi/agent/dave`, then `/dave version` and `/dave upgrade` | Shows `-dirty`, says an upgrade would have to move off your changes, and does not upgrade | ☐ |
 | P9 | In a clone: `git commit --allow-empty -m "updated stuff"` | Rejected with the format and examples; `git commit --allow-empty -m "chore: test"` is accepted | ☐ |
+| P10 | With a policy older than the template: `/guard` | A "template upgrade is waiting" line; a session-start notice says the same once | ☐ |
+| P11 | `/guard policy update`, pick **Cancel** | Nothing written: no backup file, `guard.jsonc` and `guard.base.jsonc` unchanged | ☐ |
+| P12 | `/guard policy update` → **Accept all upgrades** → **Write it** | `guard.jsonc` gains the new rules (e.g. `git add` asks), `guard.jsonc.bak-<time>` beside it, `guard.base.jsonc` equals the template; your own rules sit in a "Your rules — kept by /guard policy update" block | ☐ |
+| P13 | `/guard policy update` again | "Your policy is up to date with the template." | ☐ |
+| P14 | `node scripts/policy-update.mjs --agent-dir ~/.pi/agent --repo <checkout> --check` | Prints "up to date" (or "N upgrades waiting" when the template moved again); the same command without `--check` on a terminal offers `[a] [r] [k] [s]` and a `write? [y/N]` that needs `y` | ☐ |
 
 ## Q. Remote mode (removed 2026-11-21)
 
