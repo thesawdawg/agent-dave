@@ -120,6 +120,8 @@ test('the drill server on the LAN: the API needs the per-start token', async (t)
   const app = await startDrillServer({port: 0, host: 'lan', feedback: path.join(dir, 'drill.jsonl')});
   t.after(async () => { await app.close(); rmSync(dir, {recursive: true, force: true}); });
   assert.ok(app.token);
-  assert.equal((await fetch(`${app.url}/commands`)).status, 403);
-  assert.equal((await fetch(`${app.url}/commands`, {headers: {'x-drill-token': app.token}})).status, 200);
+  assert.match(app.url, /\?t=/, 'the loopback link carries the token so its page works');
+  const base = `http://127.0.0.1:${app.port}`;
+  assert.equal((await fetch(`${base}/commands`)).status, 403);
+  assert.equal((await fetch(`${base}/commands`, {headers: {'x-drill-token': app.token}})).status, 200);
 });

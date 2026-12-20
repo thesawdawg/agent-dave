@@ -106,9 +106,9 @@ const FETCH_PROGRAMS = new Set(["curl", "wget", "ping", "ping6", "host", "dig", 
 /** curl/wget arguments that mean "this sends data", not just "this downloads". The HTTP method
  * flags are handled separately (httpMethod): -X GET and --request=HEAD send nothing. */
 const SEND_FLAG = /^(-d\b|--data\b|--data-|--form\b|-F\b|-T\b|--upload-file\b|--upload\b|--json\b|--post|--cert\b|--key\b|--user\b|-u\b|--oauth2-bearer\b|--mail|--resolve=.*@|@\S)/i;
-/** curl flags that write a file or hand it credentials or a config: a plain fetch uses none. */
-const CURL_WRITES = /^(-[oODc](.|\b)|--output\b|--remote-name|--remote-header-name\b|--dump-header\b|--cookie-jar\b)/i;
-const CURL_CREDS = /^(-K\b|--config\b|-u\b|--user\b|-E\b|--cert\b|--key\b)/i;
+/** Short curl flags that only tune output, and the long flags that take no value. */
+const CURL_SAFE_SHORT = /^-[sSLfIivk]+$/;
+const CURL_SAFE_LONG = new Set(["--silent", "--show-error", "--location", "--fail", "--fail-with-body", "--head", "--include", "--verbose", "--insecure", "--compressed"]);
 /** Programs that install packages, change the system or gain privileges. */
 const SYSTEM_PROGRAMS = new Set(["apt", "apt-get", "aptitude", "dpkg", "dnf", "yum", "pacman", "zypper", "brew", "snap", "flatpak",
   "gem", "systemctl", "service", "launchctl", "update-rc.d", "update-alternatives", "crontab", "at", "batch", "systemd-run",
@@ -184,16 +184,21 @@ const atOrInside = (p: string, dir: string): boolean => p === dir || insideOf(p,
  */
 export function envReads(step: Step): { dump: boolean; names: string[]; keyLike: string[] } {
   let dump = false;
+  const printed: string[] = [];
   for (const v of step.variants) {
     const prog = baseWord(v[0]?.text ?? "");
     const args = v.slice(1);
     if (prog === "env" && args.every((w) => w.text.startsWith("-") || ASSIGNMENT.test(w.text))) dump = true;
-    else if (prog === "printenv") dump = true;
+    else if (prog === "printenv") {
+      dump = true;
+      // printenv NAME prints one named value, so its arguments are env names too.
+      for (const w of args) if (!w.text.startsWith("-")) printed.push(w.text);
+    }
     else if (prog === "set" && !args.length) dump = true;
     else if (["export", "declare", "typeset"].includes(prog) && (!args.length || (args.length === 1 && args[0].text === "-p"))) dump = true;
     else if (prog === "compgen" && args.some((w) => /^-[evA]$/.test(w.text))) dump = true;
   }
-  const names = [...new Set(step.variants[0].flatMap((w) => [...w.text.matchAll(ENV_NAME)].map((m) => m[1] ?? m[2])))];
+  const names = [...new Set([...step.variants[0].flatMap((w) => [...w.text.matchAll(ENV_NAME)].map((m) => m[1] ?? m[2])), ...printed])];
   return { dump, names, keyLike: names.filter((n) => KEY_LIKE.test(n)) };
 }
 
@@ -209,17 +214,44 @@ function httpMethod(argText: string[]): string | undefined {
 }
 
 /**
- * A curl that only reads: no file-writing flag (-o, --remote-name, header/cookie jars), no config
- * file or credentials, and no header that carries auth or cookies.
+ * A curl that only reads, as a whitelist: every argument is a URL operand, a vetted flag that
+ * changes nothing it sends or writes, or one of a few value flags whose value is checked here
+ * (no auth/cookie header, no @file write-out, GET/HEAD only). Anything else — a flag cluster we
+ * didn't vet, an output or credential flag — means it isn't plain and keeps the ordinary check.
  */
 function plainCurl(argText: string[]): boolean {
   for (let i = 0; i < argText.length; i++) {
     const a = argText[i];
-    if (CURL_WRITES.test(a) || CURL_CREDS.test(a)) return false;
-    const header = a === "-H" || a === "--header" ? argText[i + 1]
-      : a.startsWith("-H") && a.length > 2 ? a.slice(2)
-      : a.startsWith("--header=") ? a.slice("--header=".length) : undefined;
-    if (header !== undefined && /auth|cookie/i.test(header)) return false;
+    if (!a.startsWith("-")) continue; // a URL or other operand
+    if (CURL_SAFE_SHORT.test(a) || CURL_SAFE_LONG.has(a)) continue;
+    const eq = a.startsWith("--") ? a.indexOf("=") : -1;
+    const flag = eq > 0 ? a.slice(0, eq) : a;
+    // The flag's value: inline as --x=v, or the next word (i moves past it).
+    const value = () => (eq > 0 ? a.slice(eq + 1) : argText[++i]);
+    switch (flag) {
+      case "--url":
+        if (value() === undefined) return false;
+        break;
+      case "-H": case "--header": {
+        const v = value();
+        if (v === undefined || /auth|cookie/i.test(v)) return false;
+        break;
+      }
+      case "-A": case "--user-agent": case "-m": case "--max-time": case "--connect-timeout": case "--retry":
+        if (value() === undefined) return false;
+        break;
+      case "-w": case "--write-out": {
+        const v = value();
+        if (v === undefined || v.startsWith("@")) return false;
+        break;
+      }
+      case "-X": case "--request": {
+        const v = value();
+        if (v === undefined || !["GET", "HEAD"].includes(v.toUpperCase())) return false;
+        break;
+      }
+      default: return false;
+    }
   }
   return true;
 }
@@ -323,7 +355,10 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
   // The floor first: environment values and commands only decided at run time. Whether the step could
   // also reach the network decides who may answer it under the trusting dials (see reviewerMayClear).
   const net = SEND_PROGRAMS.has(prog) || FETCH_PROGRAMS.has(prog) || hostsOf(step).length > 0;
-  if (env.dump || env.keyLike.length) return done("env-secret", env.dump ? "print all environment values" : `print ${env.keyLike.map((n) => "$" + n).join(", ")}`, { envNames: env.dump ? ["*"] : env.names, secretEnv: env.keyLike, network: net });
+  // A key-like name is only "printed" — never-allowed — when this step's program prints its
+  // arguments. Naming a secret in a test, a header or a file keeps the ordinary env-secret floor.
+  const prints = ["echo", "printf", "print", "printenv"].includes(prog);
+  if (env.dump || env.keyLike.length) return done("env-secret", env.dump ? "print all environment values" : `print ${env.keyLike.map((n) => "$" + n).join(", ")}`, { envNames: env.dump ? ["*"] : env.names, secretEnv: prints ? env.keyLike : [], network: net });
   if (step.dynamic) return done("opaque", `run a command that's only decided when it runs (${step.dynamic})`, { network: net });
   if (mine.some((t) => /^\/proc\/[^/]+\/environ$/.test(t.abs))) return done("env-secret", "read a process's environment (/proc/*/environ)", { envNames: ["*"] });
   if (PRIVILEGE_WRAPPERS.has(wrapperProg)) return done("system", `run ${prog} with administrator rights`);
@@ -340,7 +375,9 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
   if (FETCH_PROGRAMS.has(prog)) {
     const method = httpMethod(argText);
     const sends = argText.some((a) => SEND_FLAG.test(a)) || (method !== undefined && method !== "GET" && method !== "HEAD")
-      || args.some((w) => /^[^/\s]+@/.test(w.text));
+      || args.some((w) => /^[^/\s]+@/.test(w.text))
+      // Clustered short flags hide sends: curl -sT file, -sd x, -kF f. Only for curl; wget's letters differ.
+      || (prog === "curl" && argText.some((a) => /^-[A-Za-z]{2,}$/.test(a) && /[TdF]/.test(a)));
     const facts = network(sends);
     // A GET/HEAD curl to a named host with no send, output or credential flags is a plain fetch.
     if (!sends && prog === "curl" && facts.hosts.length > 0 && plainCurl(argText)) facts.plainFetch = true;
@@ -356,8 +393,14 @@ export function effectsOf(step: Step, touched: TouchedPath[], cwd: string): Effe
     }
     // gitEffect looks at what follows the subcommand; start it at the subcommand even under -C.
     const effect = gitEffect(sub, subIndex !== undefined ? [words[0], ...words.slice(subIndex)] : words);
-    // A plain fetch or ls-remote only asks the configured remote: no host shows on the command line.
-    return done(effect === "look" && pathsOut.length ? "look-out" : effect, `git ${sub}`, ["fetch", "ls-remote"].includes(sub) ? { plainFetch: true } : {});
+    // A plain fetch or ls-remote only asks the configured remote: no host shows on the command line —
+    // unless the invocation can run something: a transport command (--upload-pack/--exec), an
+    // ext::/fd:: transport, or a global option before the subcommand that reconfigures git.
+    const subAt = subIndex ?? words.length; // unreachable when undefined: !sub returned above
+    const fetchPlain = ["fetch", "ls-remote"].includes(sub)
+      && !words.slice(subAt + 1).some((w) => /^--(upload-pack|exec)(=|$)/.test(w.text) || w.text.includes("::"))
+      && !words.slice(1, subAt).some((w) => w.text === "-c" || /^--(config-env|exec-path)/.test(w.text));
+    return done(effect === "look" && pathsOut.length ? "look-out" : effect, `git ${sub}`, fetchPlain ? { plainFetch: true } : {});
   }
   if (["npm", "yarn", "pnpm"].includes(prog)) {
     const sub = argText.find((a) => !a.startsWith("-"));
