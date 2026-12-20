@@ -32,6 +32,8 @@ export interface StatusView {
   models: { modelCheck: string; judge: string; first: string; audit: boolean };
   sessionAllowed: string[];
   sessionPatterns: string[];
+  /** A template upgrade is waiting for the user policy. */
+  upgrade?: boolean;
   problems: string[];
 }
 
@@ -42,6 +44,7 @@ export function statusCard(v: StatusView): BlockedCard {
   const settingRows: CardRow[] = v.settings.map(([what, value]) => (["allow", "ask", "never", "check"].includes(value) ? { ...modeBadge(value), text: what } : { badge: "DIAL", tone: "muted" as const, text: what, sub: value }));
   const sections: CardSection[] = [];
   if (v.problems.length) sections.push({ heading: "Fix these", rows: v.problems.map((p) => ({ badge: "FIX", tone: "warn", text: p })) });
+  if (v.upgrade) sections.push({ heading: "Policy", rows: [{ badge: "NEW", tone: "warn", text: "a template upgrade is waiting", sub: "/guard policy update" }] });
   sections.push({ heading: "Dial", rows: [{ badge: "DIAL", tone: DIAL_TONE[v.dial] ?? "info", text: v.dial, sub: `${v.dialHelp}${v.dialThisSessionOnly ? " (this session only)" : ""}` }] });
   sections.push({
     heading: `Your rules (${v.rules.length}) · first match wins, a never always wins`,

@@ -51,6 +51,15 @@ export function ruleKey(raw: Record<string, unknown>): string {
   });
 }
 
+/** A rule or setting key in a few words: "command git add", "dial". */
+export function describeKey(area: "rule" | "setting", key: string): string {
+  if (area === "setting") return key;
+  try {
+    const k = JSON.parse(key) as { c?: string[]; f?: string[]; t?: string[]; p?: string };
+    return k.c?.length ? `command ${k.c.join(", ")}` : k.f?.length ? `file ${k.f.join(", ")}` : k.t?.length ? `tool ${k.t.join(", ")}` : `pattern ${k.p ?? key}`;
+  } catch { return key; }
+}
+
 export type Item =
   | { kind: "clean"; area: "rule" | "setting"; key: string; change: "add" | "remove" | "modify"; next?: unknown; base?: unknown }
   | { kind: "conflict"; area: "rule" | "setting"; key: string; mine?: unknown; next?: unknown; base?: unknown; why: string }

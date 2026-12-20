@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, mkdirSync, rmSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, readFileSync, symlinkSync, writeFileSync} from 'node:fs';
 import {homedir, tmpdir} from 'node:os';
 import path from 'node:path';
 import {agentDir, auditFile, resetAgentDir, setJudge, setModels, setUserPolicy, setUserPolicyText} from './helpers/agent-dir.mjs';
+import {parseJsonc, validate} from '../.pi/lib/guard-config.ts';
+import {decide} from '../.pi/lib/guard-decide.ts';
 import guard from '../.pi/extensions/guard.ts';
 
 function harness(config, hasUI = false) {
@@ -1012,4 +1014,37 @@ test('an invalid compoundCommands warns and falls back to whole', async () => {
   h.ctx.ui.notify = (s) => said.push(s);
   await h.call('bash', {command: 'ls'});
   assert.ok(said.some(s => /compoundCommands: "bogus" isn't each-step or whole; using "whole"/.test(s)), said.join('\n'));
+});
+
+// /guard policy update: accept-all backs up, writes the merged policy and the new base; cancel writes nothing.
+test('policy update merges template upgrades into the user policy, or cancels clean', async () => {
+  const fixture = readFileSync(new URL('./fixtures/policy-mine-sawyer.jsonc', import.meta.url), 'utf8');
+  const template = readFileSync(new URL('../templates/guard.jsonc', import.meta.url), 'utf8');
+  const baseFile = path.join(agentDir, 'guard.base.jsonc');
+
+  // Cancel at the summary card: nothing on disk changes.
+  {
+    const h = harness(config, true);
+    setUserPolicyText(fixture);
+    h.ctx.ui.select = async () => 'Cancel';
+    await h.commands.guard.handler('policy update', h.ctx);
+    assert.equal(readFileSync(path.join(agentDir, 'guard.jsonc'), 'utf8'), fixture, 'the policy is untouched');
+    assert.ok(!readdirSync(agentDir).some(n => n.startsWith('guard.jsonc.bak-') || n === 'guard.base.jsonc'), 'no backup and no base');
+  }
+
+  // Accept all upgrades: backup + new base + the template's git add rule asking.
+  {
+    const h = harness(config, true);
+    rmSync(baseFile, {force: true}); // resetAgentDir doesn't know the base file
+    setUserPolicyText(fixture);
+    const answers = ['Accept all upgrades (mine are overridden where they conflict)', 'Write it'];
+    h.ctx.ui.select = async () => answers.shift();
+    await h.commands.guard.handler('policy update', h.ctx);
+    assert.ok(readdirSync(agentDir).some(n => n.startsWith('guard.jsonc.bak-')), 'a backup was saved');
+    assert.equal(readFileSync(baseFile, 'utf8'), template, 'the new base is the shipped template');
+    const problems = [];
+    const cfg = validate(parseJsonc(readFileSync(path.join(agentDir, 'guard.jsonc'), 'utf8')), problems);
+    assert.deepEqual(problems, []);
+    assert.equal(decide(cfg, 'bash', {command: 'git add -A'}, '/tmp').mode, 'ask', 'the template upgrade applies');
+  }
 });

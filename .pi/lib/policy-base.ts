@@ -65,3 +65,10 @@ export function findBase(userText: string, repoDir: string, baseFile: string = B
   } catch { /* no git or no history */ }
   return { from: "none" };
 }
+
+/** The commit that last touched the shipped template — the "version" an upgrade goes to. */
+export function templateVersion(repoDir: string): string {
+  try {
+    return execFileSync("git", ["-C", repoDir, "log", "-1", "--format=%h", "--", TEMPLATE], { encoding: "utf8", timeout: 10000 }).trim() || "current template";
+  } catch { return "current template"; }
+}
