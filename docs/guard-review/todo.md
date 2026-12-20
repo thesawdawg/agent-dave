@@ -41,11 +41,11 @@ Design:
 - Where: `/guard policy update` in Pi (cards). `setup.sh --update` runs the same planner in the terminal.
   `/dave upgrade` and session start say when an upgrade is waiting. Nothing changes without confirmation.
 
-- [ ] Pure planner and writer (`.pi/lib/policy-merge.ts`) with tests.
-- [ ] Base tracking: setup writes it; recover it from git history when missing.
-- [ ] `/guard policy update` cards: summary, per-conflict choice, accept all, preview, backup.
-- [ ] `scripts/policy-update.mjs` terminal flow, wired into `setup.sh --update`; notices in `/dave upgrade` and at session start.
-- [ ] README and acceptance checklist.
+- [x] Pure planner and writer (`.pi/lib/policy-merge.ts`) with tests. `9aa3bb6`; flags upgrades that loosen the policy: `a182cdc`.
+- [x] Base tracking: setup writes it; recover it from git history when missing. `39e74fe`; also scanned once per session for installs without a base file: `a182cdc`.
+- [x] `/guard policy update` cards: summary, per-conflict choice, accept all, preview, backup. `67b4c41`.
+- [x] `scripts/policy-update.mjs` terminal flow, wired into `setup.sh --update`; notices in `/dave upgrade` and at session start. `c961b8c`, `a182cdc`.
+- [x] README and acceptance checklist (P10–P14). `c961b8c`.
 - [ ] Sawyer QA and sign-off.
 
 ## Review fixes — decisions by Sawyer, 2026-12-19
