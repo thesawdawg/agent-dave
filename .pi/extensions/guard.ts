@@ -1595,7 +1595,7 @@ export default function (pi: ExtensionAPI) {
             if (drillApp) await drillApp.close();
             const app = await startDrillServer({ host: mode === "lan" ? "lan" : "loopback" });
             drillApp = app;
-            return { localUrl: app.url, lanUrls: app.lanUrls };
+            return { localUrl: app.token ? `${app.url}/?t=${app.token}` : app.url, lanUrls: app.lanUrls };
           },
           close: async () => {
             if (!drillApp) return false;

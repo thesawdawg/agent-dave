@@ -6,6 +6,7 @@
 //       loopback by default; --lan binds 0.0.0.0 and prints the private IPv4 links.
 import {createServer, type IncomingMessage, type ServerResponse} from 'node:http';
 import {existsSync, readFileSync, appendFileSync, mkdirSync} from 'node:fs';
+import {randomBytes} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {networkInterfaces} from 'node:os';
@@ -21,7 +22,7 @@ const ANSWERS = new Set(['approve', 'ask', 'part-ask', 'deny', 'deny-part']);
 
 export type DrillMode = 'local' | 'lan';
 export type DrillLinks = {localUrl: string; lanUrls: string[]};
-export type DrillApp = {url: string; lanUrls: string[]; host: string; port: number; problems: string[]; close: () => Promise<void>};
+export type DrillApp = {url: string; lanUrls: string[]; host: string; port: number; token: string | null; problems: string[]; close: () => Promise<void>};
 type DrillOptions = {port?: number; host?: DrillMode | string; feedback?: string; cwd?: string};
 type CommandRow = {command: string; tag: string; note?: string};
 
@@ -54,6 +55,36 @@ function readCommands(): CommandRow[] {
   return readFileSync(COMMANDS_FILE, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as CommandRow);
 }
 
+/** Build a feedback row from the whitelisted fields only; null when a known field is invalid. */
+function feedbackRow(body: Record<string, unknown>, guard: unknown): Record<string, unknown> | null {
+  const command = body.command;
+  if (typeof command !== 'string' || command.length < 1 || command.length > 2000) return null;
+  if (!ANSWERS.has(String(body.answer))) return null;
+  const row: Record<string, unknown> = {command, answer: body.answer};
+  for (const [key, limit] of [['tag', 64], ['note', 500]] as const) {
+    const value = body[key];
+    if (value === undefined || value === null) continue;
+    if (typeof value !== 'string' || value.length > limit) return null;
+    row[key] = value;
+  }
+  const span = body.span;
+  if (span === undefined || span === null) {
+    row.span = null;
+  } else {
+    if (typeof span !== 'object' || Array.isArray(span)) return null;
+    const {start, end} = span as Record<string, unknown>;
+    if (!Number.isInteger(start) || !Number.isInteger(end)) return null;
+    if ((start as number) < 0 || (end as number) <= (start as number) || (end as number) > command.length) return null;
+    row.span = {start, end};
+  }
+  if (body.aligned !== undefined) {
+    if (typeof body.aligned !== 'boolean') return null;
+    row.aligned = body.aligned;
+  }
+  row.guard = guard;
+  return row;
+}
+
 /** Private IPv4 addresses of this machine, for the LAN links. */
 function privateIPv4(): string[] {
   return Object.values(networkInterfaces()).flatMap((entries) => entries ?? [])
@@ -66,6 +97,8 @@ function privateIPv4(): string[] {
 export function startDrillServer({port = 8791, host = 'loopback', feedback = DEFAULT_FEEDBACK, cwd = REPO}: DrillOptions = {}): Promise<DrillApp> {
   const {config, problems} = loadConfig(cwd);
   const bind = host === 'loopback' ? '127.0.0.1' : host === 'lan' ? '0.0.0.0' : host;
+  const token = host === 'lan' ? randomBytes(16).toString('hex') : null;
+  let allowedHosts = new Set<string>();
   const send = (res: ServerResponse, status: number, type: string, body: string) => {
     res.writeHead(status, {'content-type': type});
     res.end(body);
@@ -77,29 +110,42 @@ export function startDrillServer({port = 8791, host = 'loopback', feedback = DEF
     req.on('end', () => { try { resolve(text ? JSON.parse(text) as Record<string, unknown> : {}); } catch { reject(new Error('bad json body')); } });
     req.on('error', reject);
   });
+  const jsonPost = (req: IncomingMessage) => /^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '');
   const server = createServer((req, res) => {
     (async () => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       try {
-        if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+        // DNS-rebinding guard: only answer for the names this server published.
+        const reqHost = req.headers.host ?? '';
+        if (!allowedHosts.has(reqHost)) return json(res, 403, {error: 'bad host'});
+        const origin = req.headers.origin;
+        if (origin !== undefined && origin !== `http://${reqHost}`) return json(res, 403, {error: 'bad origin'});
+        const pageGet = req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html');
+        if (token && !pageGet && req.headers['x-drill-token'] !== token) {
+          return json(res, 403, {error: 'need the drill token'});
+        }
+        if (pageGet) {
           return send(res, 200, 'text/html; charset=utf-8', readFileSync(PAGE_FILE, 'utf8'));
         }
         if (req.method === 'GET' && url.pathname === '/commands') {
           return json(res, 200, {config: {source: config.source, dial: config.dial, problems}, commands: readCommands()});
         }
         if (req.method === 'POST' && url.pathname === '/decide') {
+          if (!jsonPost(req)) return json(res, 415, {error: 'need application/json'});
           const body = await readBody(req);
           const command = typeof body.command === 'string' ? body.command : '';
           if (!command.trim()) return json(res, 400, {error: 'need a command'});
           return json(res, 200, serialize(decide(config, 'bash', {command}, cwd)));
         }
         if (req.method === 'POST' && url.pathname === '/feedback') {
+          if (!jsonPost(req)) return json(res, 415, {error: 'need application/json'});
           const body = await readBody(req);
-          if (typeof body.command !== 'string' || !ANSWERS.has(String(body.answer))) {
-            return json(res, 400, {error: 'need a command and a known answer'});
-          }
+          const command = typeof body.command === 'string' ? body.command : '';
+          // The stored guard verdict is recomputed here; the client's copy is dropped.
+          const row = feedbackRow(body, command ? serialize(decide(config, 'bash', {command}, cwd)) : null);
+          if (!row) return json(res, 400, {error: 'need a command and a known answer'});
           mkdirSync(path.dirname(feedback), {recursive: true});
-          appendFileSync(feedback, JSON.stringify({...body, ts: new Date().toISOString()}) + '\n');
+          appendFileSync(feedback, JSON.stringify({...row, ts: new Date().toISOString()}) + '\n');
           return json(res, 200, {ok: true});
         }
         if (req.method === 'GET' && url.pathname === '/feedback') {
@@ -117,11 +163,16 @@ export function startDrillServer({port = 8791, host = 'loopback', feedback = DEF
     server.listen(port, bind, () => {
       const address = server.address();
       const actualPort = typeof address === 'object' && address ? address.port : port;
+      const names = ['127.0.0.1', 'localhost'];
+      if (bind === '0.0.0.0') names.push(...privateIPv4());
+      else if (bind !== '127.0.0.1') names.push(bind);
+      allowedHosts = new Set(names.map((name) => `${name}:${actualPort}`));
       resolve({
         url: `http://127.0.0.1:${actualPort}`,
-        lanUrls: host === 'lan' ? [...new Set(privateIPv4().map((addr) => `http://${addr}:${actualPort}`))] : [],
+        lanUrls: token ? [...new Set(privateIPv4().map((addr) => `http://${addr}:${actualPort}/?t=${token}`))] : [],
         host: bind,
         port: actualPort,
+        token,
         problems,
         close: () => new Promise<void>((r) => server.close(() => r())),
       });

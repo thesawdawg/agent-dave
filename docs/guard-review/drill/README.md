@@ -12,6 +12,8 @@ This is research for the guard review; see the friction notes R1–R7 in [`../to
 From Pi: `/guard drill` (this machine) or `/guard drill lan` (the private IPv4 LAN, so a
 phone or another machine can play — every answer still saves to this machine).
 `/guard drill stop` ends it. One listener per Pi runtime; starting again restarts it.
+LAN links carry a per-start `?t=` token; API calls without it are refused, so only
+devices that saw a printed link can play.
 
 Or standalone:
 
@@ -61,6 +63,10 @@ Every answered round is appended to [`../feedback/drill.jsonl`](../feedback/dril
            "hits": [{"start": 0, "end": 2}], "steps": [{"text": "…", "mode": "…", "why": "…"}]},
  "aligned": true}
 ```
+
+Only the whitelisted fields above are stored; anything else the client sends is dropped.
+The `guard` verdict is recomputed by the server from the real engine — the page's copy is
+ignored — so a forged verdict can never reach the file.
 
 `tag` comes from the seed file `commands.jsonl`: the corpus's effect classes (`look`,
 `change`, `send`, `friction`, …). The corpus half mirrors
