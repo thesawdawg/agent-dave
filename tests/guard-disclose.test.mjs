@@ -10,6 +10,7 @@ test('helper models get secrets masked, home folded to ~, and strings cut at 400
   assert.ok(text.includes('~/x'));
   assert.equal(outboundFolder(homedir()), '~');
   assert.equal(outboundFolder('/srv' + homedir()), '/srv' + homedir(), 'not folded mid-path');
+  assert.equal(outboundText('key sk-abcdefghijklmnopqrstuv'), 'key ***', 'an all-letter key is masked too');
 
   const out = outboundInput({path: 'a', content: 'x'.repeat(1000), nested: {k: 'AKIA1234567890ABCDEF'}});
   assert.equal(out.path, 'a');
