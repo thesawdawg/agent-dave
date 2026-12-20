@@ -106,7 +106,7 @@ test('an automatic block leaves a read-only card in the transcript saying what a
 test('/guard explain explains the last blocked call with a clean, configurable model', async () => {
   const h = harness(config, true);
   setModels({explainer: 'fake/explainer'});
-  await h.call('bash', {command: 'git push origin'});
+  await h.call('bash', {command: `git push ${homedir()}/x`});
   assert.ok(h.entries[0].data.details.some(([label]) => label === 'explain'), 'the blocked card points at /guard explain');
   let asked;
   h.ctx.modelRegistry = {find: (provider, id) => ({provider, id}), hasConfiguredAuth: () => true,
@@ -116,7 +116,8 @@ test('/guard explain explains the last blocked call with a clean, configurable m
   await h.commands.guard.handler('explain', h.ctx);
   assert.deepEqual(statuses, ['explaining with fake/explainer…', undefined], 'shown while it works');
   assert.deepEqual(asked.model, {provider: 'fake', id: 'explainer'});
-  assert.ok(asked.context.messages[0].content.includes('git push origin'));
+  assert.ok(asked.context.messages[0].content.includes('git push ~/x'), 'the model is told ~, never the home path');
+  assert.ok(!asked.context.messages[0].content.includes(homedir()));
   assert.ok(h.entries.at(-1).data.blocks.some(b => b.text === 'Uploads your commits.'));
 });
 test('a never rule still blocks inside if/then, loops, ! and { }', async () => {
