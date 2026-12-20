@@ -114,7 +114,7 @@ test('/guard explain explains the last blocked call with a clean, configurable m
   const statuses = [];
   h.ctx.ui.setStatus = (key, text) => statuses.push(text);
   await h.commands.guard.handler('explain', h.ctx);
-  assert.deepEqual(statuses, ['explaining with fake/explainer…', undefined], 'shown while it works');
+  assert.deepEqual(statuses, ['explaining with fake/explainer → unknown address (public)…', undefined], 'shown while it works');
   assert.deepEqual(asked.model, {provider: 'fake', id: 'explainer'});
   assert.ok(asked.context.messages[0].content.includes('git push ~/x'), 'the model is told ~, never the home path');
   assert.ok(!asked.context.messages[0].content.includes(homedir()));
@@ -933,6 +933,7 @@ test('plain fetches and routine changes run; send flags, private hosts and outpu
 
   const {hostScope} = await import('../.pi/lib/net-scope.ts');
   assert.equal(hostScope('127.0.0.1:8080'), 'loopback');
+  assert.equal(hostScope('0.0.0.0'), 'loopback');
   assert.equal(hostScope('192.168.1.5'), 'private');
   assert.equal(hostScope('build-host'), 'private');
   assert.equal(hostScope('example.com:443'), 'public');

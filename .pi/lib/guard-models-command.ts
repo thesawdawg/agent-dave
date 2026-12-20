@@ -7,6 +7,7 @@ import { trustsReads } from "./guard-model-trust.ts";
 import type { BlockedCard } from "./blocked-card.ts";
 import type { CardRow } from "./question-card.ts";
 import { endpointCount, endpointOf, pickChecker, riskOf, WHEEL, type Confirm, type ModelRef, type ModelSettings, type Risk } from "./guard-models.ts";
+import { destination } from "./net-scope.ts";
 
 export type ModelsView = {
   settings: ModelSettings;
@@ -18,6 +19,7 @@ export type ModelsView = {
   /** Every model pi has working credentials for. */
   available: ModelRef[];
   judgeConnected: boolean;
+  judgeUrl?: string;
   file: string;
   auditFile: string;
 };
@@ -83,7 +85,7 @@ function show(view: ModelsView): ModelsResult {
     ? { badge: "OFF", tone: "muted", text: "no model reviews calls", sub: "/guard models modelCheck <provider/model> chooses one" }
     : picked.problem
       ? { badge: "NOT USED", tone: "bad", text: s.modelCheck, sub: picked.problem }
-      : { badge: "ON", tone: "good", text: s.modelCheck, sub: `${picked.independence === "different-endpoint" ? "on another address" : "on the same server as this session"} (${endpointOf(picked.checker!)})` };
+      : { badge: "ON", tone: "good", text: `${s.modelCheck} → ${destination(picked.checker!.baseUrl)}`, sub: picked.independence === "different-endpoint" ? "on another address" : "on the same server as this session" };
   const card: BlockedCard = {
     title: "guard · models", tone: toneOf(risk.level),
     lead: `Which models look at your calls. Per user, in ${view.file}. Every checker that is on must allow; the stricter answer wins.`,
@@ -92,11 +94,11 @@ function show(view: ModelsView): ModelsResult {
       { heading: "Reviewer model (trust-the-model and dave-take-the-wheel dials only)", rows: [reviewer, ...(hint ? [{ badge: "NOTE", tone: "info" as const, text: hint }] : [])] },
       { heading: "Judge and order", rows: [
         view.judgeConnected && s.judge !== "off"
-          ? { badge: "ON", tone: "good", label: "judge", text: s.judge, sub: "off · check-rules-only (where a rule says check) · on (legacy alias for check-rules-only)" }
+          ? { badge: "ON", tone: "good", label: "judge", text: `${s.judge} → ${destination(view.judgeUrl)}`, sub: "off · check-rules-only (where a rule says check) · on (legacy alias for check-rules-only)" }
           : { badge: "OFF", tone: "muted", label: "judge", text: view.judgeConnected ? "off" : `${s.judge}, but none is connected`, sub: view.judgeConnected ? "/guard models judge check-rules-only turns it back on" : "/guard judge setup connects one" },
         { badge: "SET", tone: "muted", label: "first", text: `${s.first} is asked first`, sub: "the second is skipped once the first refuses" },
         { badge: s.audit ? "ON" : "OFF", tone: s.audit ? "good" : "muted", label: "audit", text: s.audit ? `on, in ${view.auditFile}` : "off", sub: "/guard audit shows the last entries" },
-        { badge: "SET", tone: "muted", label: "explainer", text: s.explainer ?? "this session's model", sub: "the Explain button" },
+        { badge: "SET", tone: "muted", label: "explainer", text: `${s.explainer ?? "this session's model"} → ${destination((s.explainer ? view.find(s.explainer.split("/")[0] ?? "", s.explainer.split("/").slice(1).join("/")) : view.working)?.baseUrl)}`, sub: "the Explain button" },
       ] },
       { heading: "This session", rows: [{ badge: "NOW", tone: "info", text: view.working ? `${view.working.provider}/${view.working.id} (${endpointOf(view.working)})` : "no known model", sub: `dial ${view.dial} · ${endpointCount(view.available)} model address(es) connected` }, ...riskRows(risk)] },
     ],

@@ -1,6 +1,6 @@
 /** Per-user read grants. They never select, start or contact a model. */
 import type { ModelRef } from "./guard-models.ts";
-import { hostScope, type HostScope } from "./net-scope.ts";
+import { hostScope, scopeLabel, type HostScope } from "./net-scope.ts";
 
 export interface ReadGrant {
   provider: string;
@@ -63,9 +63,6 @@ interface TrustUI {
   input(title: string, placeholder: string): Promise<string | undefined>;
 }
 
-/** What the scope of an endpoint's address is called in the select list. */
-const SCOPE_LABEL: Record<HostScope, string> = { loopback: "this machine", private: "private network", public: "public" };
-
 export async function editTrust(ui: TrustUI, models: readonly ModelRef[], saved: readonly ReadGrant[]): Promise<ReadGrant | undefined> {
   const choices = new Map<string, ReadGrant>();
   for (const model of models) {
@@ -76,7 +73,7 @@ export async function editTrust(ui: TrustUI, models: readonly ModelRef[], saved:
   for (const grant of saved) if (grant.trustedModel) choices.set(key(grant), grant);
   const rows = [...choices.values()];
   if (!rows.length) throw new Error("No models with an eligible HTTP(S) endpoint. Credentials, query strings and fragments are unsupported.");
-  const labels = rows.map((g, i) => `${i + 1}. [${g.trustedModel ? "trusted" : "off"}] ${g.provider} / ${g.modelId} @ ${g.baseUrl} (${SCOPE_LABEL[scopeOf(g.baseUrl)]})`);
+  const labels = rows.map((g, i) => `${i + 1}. [${g.trustedModel ? "trusted" : "off"}] ${g.provider} / ${g.modelId} @ ${g.baseUrl} (${scopeLabel(scopeOf(g.baseUrl))})`);
   const selected = await ui.select("Model read trust · select to change · Esc cancels", labels);
   if (!selected) return;
   const g = rows[labels.indexOf(selected)];

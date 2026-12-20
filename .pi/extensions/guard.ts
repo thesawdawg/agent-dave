@@ -27,6 +27,7 @@ import { auditCard, dialCard, judgeCard, noticeCard, statusCard, testCard } from
 import { accepted, confirmNeeded, describeRisk, modelsCommand, reviewerHint, riskFor, type ModelsView } from "../lib/guard-models-command.ts";
 import { editTrust, trustsReads, updateGrants } from "../lib/guard-model-trust.ts";
 import { outboundFolder, outboundInput, outboundText } from "../lib/guard-disclose.ts";
+import { destination } from "../lib/net-scope.ts";
 import type { ModelRef } from "../lib/guard-models.ts";
 import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSettings, pickChecker, readModelSettings, saveModelSettings, type Checker } from "../lib/guard-models.ts";
 import type { TSchema } from "typebox";
@@ -427,7 +428,7 @@ export default function (pi: ExtensionAPI) {
    * What the reviewer model says about one call. It sees only the call, the folder, the rules and the policy, in a clean
    * session. An error is returned, not thrown: the caller counts it as "ask".
    */
-  async function askReviewer(config: Config, model: { provider: string; id: string }, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Answer> {
+  async function askReviewer(config: Config, model: { provider: string; id: string; baseUrl?: string }, d: Decision, toolName: string, input: Record<string, unknown>, cwd: string, ctx: any): Promise<Answer> {
     const registry = ctx.modelRegistry;
     if (!registry?.complete) return { error: "pi has no way to call a model from here" };
     const text = SHELLS.has(toolName) ? outboundText(withoutComments(String(input.command ?? ""))) : JSON.stringify(outboundInput(input), null, 2);
@@ -442,7 +443,7 @@ export default function (pi: ExtensionAPI) {
       const warming = reviewerWarming.get(by);
       if (warming) await activity.run(ctx, `${by} · loading the reviewer`, () => warming, CHECK_COLD_MS);
       const timeoutMs = reviewerLimit(by);
-      const got = await activity.run(ctx, `${by} · checking ${SHELLS.has(toolName) ? `"${brief(text)}"` : toolName}`,
+      const got = await activity.run(ctx, `${by} · checking ${SHELLS.has(toolName) ? `"${brief(text)}"` : toolName} → ${destination(model.baseUrl)}`,
         () => checkCall(registry, model as any, { tool: toolName, text, folder, rules, policy: config.judgeRules.policy, reason: outboundText(`it would ${d.why} (${d.source})`) }, { timeoutMs, signal: ctx.signal }), timeoutMs);
       reviewerAnswered.set(by, Date.now());
       reviewerFailed.delete(by);
@@ -497,7 +498,7 @@ export default function (pi: ExtensionAPI) {
     let v: Verdict | undefined = verdicts.get(cacheKey);
     if (!v) {
       const what = SHELLS.has(toolName) ? `"${brief(String(input.command ?? ""))}"` : toolName;
-      v = await activity.run(ctx, `judge ${judge.model} · checking ${what}`, () => askJudge(judge, call), judgeTimeout(judge).ms);
+      v = await activity.run(ctx, `judge ${judge.model} · checking ${what} → ${destination(judge.url)}`, () => askJudge(judge, call), judgeTimeout(judge).ms);
       if (!("error" in v)) verdicts.set(cacheKey, v);
     }
     return v;
@@ -577,7 +578,7 @@ export default function (pi: ExtensionAPI) {
     const [provider = "", ...id] = (config.models.explainer ?? "").split("/");
     const model = config.models.explainer ? registry?.find(provider, id.join("/")) : ctx.model;
     if (!registry || (!model && !config.models.explainer)) return undefined;
-    return { registry, model, by: config.models.explainer ?? `${model.provider}/${model.id}` };
+    return { registry, model, by: `${config.models.explainer ?? `${model.provider}/${model.id}`} → ${destination(model?.baseUrl)}` };
   }
   function explainButton(ctx: any, config: Config, toolName: string, input: Record<string, unknown>): ExplainButton | undefined {
     const helper = helperModel(ctx, config);
@@ -719,7 +720,7 @@ export default function (pi: ExtensionAPI) {
   /** What /guard models needs to know about this session. */
   const modelsView = (config: Config, ctx: any): ModelsView => ({
     settings: config.models, dial: config.dial, working: ctx.model, find: (provider, id) => ctx.modelRegistry?.find(provider, id),
-    available: ctx.modelRegistry?.getAvailable?.() ?? [], judgeConnected: !!config.judge, file: MODELS_FILE, auditFile: AUDIT_FILE,
+    available: ctx.modelRegistry?.getAvailable?.() ?? [], judgeConnected: !!config.judge, judgeUrl: config.judge?.url, file: MODELS_FILE, auditFile: AUDIT_FILE,
   });
   const modelRisk = (config: Config, ctx: any) => riskFor(modelsView(config, ctx), config.models);
 
