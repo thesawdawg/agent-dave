@@ -19,7 +19,7 @@ export type AuditEntry = { event: "decision" | "setting" | "call"; [key: string]
 const SECRETS = [
   /\b(?:bearer|basic)\s+[^\s"']+/gi,
   /\b(authorization|bearer|token|passw(?:or)?d|secret|api[_-]?key)(["']?\s*[=:]\s*|\s+)["']?[^\s"']+/gi,
-  /\b(gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b/g,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b/g,
 ];
 
 /** Mask secret-looking values; also used for the text sent to helper models. */
