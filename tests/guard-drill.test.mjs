@@ -7,7 +7,7 @@ import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {startDrillServer} from '../docs/guard-review/drill/server.mjs';
+import {startDrillServer} from '../docs/guard-review/drill/server.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const post = (url, body) => fetch(url, {
@@ -71,4 +71,13 @@ test('the drill server: decides with the engine and records feedback', async (t)
   // A row without a known answer is refused, not stored.
   const bad = await post(`${app.url}/feedback`, {command: 'rm notes.md', answer: 'maybe'});
   assert.equal(bad.error, 'need a command and a known answer');
+
+  // The loopback default, and the LAN host option: 0.0.0.0 with the private links alongside.
+  assert.equal(app.url.startsWith('http://127.0.0.1:'), true);
+  assert.equal(app.lanUrls.length, 0);
+  const lan = await startDrillServer({port: 0, host: 'lan', feedback: path.join(dir, 'drill.jsonl')});
+  t.after(() => lan.close());
+  assert.equal(lan.host, '0.0.0.0');
+  assert.ok(Array.isArray(lan.lanUrls));
+  for (const link of lan.lanUrls) assert.match(link, /^http:\/\/\d/);
 });

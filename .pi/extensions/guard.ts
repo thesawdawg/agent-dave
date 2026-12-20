@@ -40,6 +40,9 @@ import {
   type Config, type Decision, type Dial, type Judge, type JudgeLink, type JudgeRules, type Mode, type Rule, type StepDecision,
 } from "../lib/guard-config.ts";
 import { decide as decideCall, HARMLESS, READS, SHELLS, WRITES } from "../lib/guard-decide.ts";
+import { startDrillServer, type DrillApp } from "../../docs/guard-review/drill/server.ts";
+import { runDrillCommand } from "../lib/drill-command.ts";
+import { openWorldUrl } from "../lib/world-launch.ts";
 import {
   APPROVALS_FILE, addApproval, addEverywhere, approvalsFor, ladder, makeApproval, removeApproval,
   type Approval, type Rung,
@@ -346,6 +349,8 @@ export default function (pi: ExtensionAPI) {
   let cache: { file: string; mtime: string; judgeMtime: string; modelsMtime: string; config: Config; problems: string[]; told: boolean } | undefined;
   // "Turn the dial" for this session only: it wins over guard.jsonc until the next session. Ignored while the file is broken.
   let dialOverride: Dial | undefined;
+  // The /guard drill server: one listener per Pi runtime, like DAVE World's. Closed on session shutdown.
+  let drillApp: DrillApp | undefined;
 
   function load(cwd: string, ctx?: any): { config: Config; problems: string[] } {
     let file = path.join(cwd, CONFIG);
@@ -738,6 +743,12 @@ export default function (pi: ExtensionAPI) {
       status(`judge ${config.judge.model}: loading…`);
       void askJudge(config.judge, { tool: "bash", command: "ls", folder: ctx.cwd }, WARM_UP_MS).catch(() => undefined).finally(() => status(undefined));
     }
+  });
+
+  pi.on("session_shutdown", async () => {
+    const app = drillApp;
+    drillApp = undefined;
+    if (app) await app.close().catch(() => undefined);
   });
 
   pi.on("tool_call", async (event, ctx) => {
@@ -1337,6 +1348,7 @@ export default function (pi: ExtensionAPI) {
     { name: "test", help: "what would this shell command do?" },
     { name: "test-read", help: "what would reading this path do?" },
     { name: "test-file", help: "what would writing this path do?" },
+    { name: "drill", help: "the verdict-labeling drill · drill [lan|stop]" },
   ];
 
   /** Tab completion for /guard: the subcommand first, then the fixed words each one takes.
@@ -1369,6 +1381,7 @@ export default function (pi: ExtensionAPI) {
         { name: "explainer", help: "provider/model or off" },
       ]);
       if (done[0] === "judge") return offer([{ name: "setup", help: "connect a decision model" }, { name: "off", help: "disconnect it" }]);
+      if (done[0] === "drill") return offer([{ name: "lan", help: "serve on the LAN so other devices can play" }, { name: "stop", help: "stop the drill server" }]);
       return null;
     }
     const pair = `${done[0]} ${done[1]}`;
@@ -1391,7 +1404,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("guard", {
-    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard off|on",
+    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard drill [lan|stop], /guard off|on",
     getArgumentCompletions: guardCompletions,
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
@@ -1573,6 +1586,27 @@ export default function (pi: ExtensionAPI) {
           ].filter(Boolean) },
           steps: d.steps && d.steps.length > 1 ? d.steps.map((st) => ({ mode: st.mode, text: brief(st.text), verdict: `${stepVerdict(st)}${st.effect ? ` · ${st.effect.effect}` : ""}` })) : undefined,
         }));
+      }
+      if (sub === "drill") {
+        return runDrillCommand(restWords.join(" "), {
+          local: ctx.hasUI && ctx.mode === "tui",
+          start: async (mode) => {
+            // One listener per runtime: a mode change restarts it, like /dave-world.
+            if (drillApp) await drillApp.close();
+            const app = await startDrillServer({ host: mode === "lan" ? "lan" : "loopback" });
+            drillApp = app;
+            return { localUrl: app.url, lanUrls: app.lanUrls };
+          },
+          close: async () => {
+            if (!drillApp) return false;
+            const app = drillApp;
+            drillApp = undefined;
+            await app.close();
+            return true;
+          },
+          open: openWorldUrl,
+          notify: (text, level) => ctx.ui.notify(text, level),
+        });
       }
       show(ctx, statusCard({
         on, source: config.source, dial: config.dial, dialHelp: DIAL_HELP[config.dial], dialThisSessionOnly: !!dialOverride,

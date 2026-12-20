@@ -9,8 +9,16 @@ This is research for the guard review; see the friction notes R1–R7 in [`../to
 
 ## Run
 
+From Pi: `/guard drill` (this machine) or `/guard drill lan` (the private IPv4 LAN, so a
+phone or another machine can play — every answer still saves to this machine).
+`/guard drill stop` ends it. One listener per Pi runtime; starting again restarts it.
+
+Or standalone:
+
 ```
-node docs/guard-review/drill/server.mjs
+node docs/guard-review/drill/server.ts          # loopback
+node docs/guard-review/drill/server.ts --lan    # 0.0.0.0, prints the LAN links
+node docs/guard-review/drill/server.ts --port N
 ```
 
 Then open <http://127.0.0.1:8791>. No dependencies — the server imports the guard's own

@@ -55,7 +55,8 @@ spam for ordinary questions and skill reads), `noOneToAsk: never`, per-step judg
 
 Built on this: the drill game at `drill/README.md` (qwen4, 2026-12-19, branch `feat/guard-drill`) —
 label what the guard should do, compare against the real engine, and save the labels as feedback
-(`feedback/drill.jsonl`) for rule and pattern work.
+(`feedback/drill.jsonl`) for rule and pattern work. Run it with `/guard drill` (this machine) or
+`/guard drill lan` (private IPv4 LAN); `/guard drill stop` ends it.
 
 ## Historical plan (November 2026)
 
