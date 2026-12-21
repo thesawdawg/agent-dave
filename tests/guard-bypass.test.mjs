@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, mkdirSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {resetAgentDir} from './helpers/agent-dir.mjs';
+import {auditFile, resetAgentDir, setJudge, setModels} from './helpers/agent-dir.mjs';
 import {validate} from '../.pi/lib/guard-config.ts';
 import {decide} from '../.pi/lib/guard-decide.ts';
+import {personOnly} from '../.pi/lib/guard-effects.ts';
 import {bypassCovers, onAgentEnd, onAgentStart, onModelChange, startBypass} from '../.pi/lib/guard-bypass.ts';
 import guard from '../.pi/extensions/guard.ts';
 
@@ -52,6 +53,15 @@ test('bypassCovers: routine skips judge-path asks, asks adds explicit ask rules,
   const mixed = decide(cfg(asks), 'bash', {command: 'git add -A && ls -la'}, '/tmp');
   assert.equal(bypassCovers('asks', mixed, false), true);
   assert.equal(bypassCovers('routine', mixed, false), false, 'the git add step is an ask rule');
+  // Under a trusting dial the floor can arrive as "check" with no personOnly on the decision — the
+  // effect still marks it, and routine/asks may not cover it. `printenv HOME` is env-secret, no network.
+  const reviewableFloor = decide(cfg({dial: 'trust-the-model', rules: [], otherCommands: 'check'}), 'bash', {command: 'printenv HOME'}, '/tmp');
+  assert.equal(reviewableFloor.mode, 'check');
+  assert.equal(reviewableFloor.personOnly, undefined);
+  assert.equal(personOnly(reviewableFloor.effect), true);
+  assert.equal(bypassCovers('routine', reviewableFloor, false), false);
+  assert.equal(bypassCovers('asks', reviewableFloor, false), false);
+  assert.equal(bypassCovers('all', reviewableFloor, false), true);
 });
 
 test('bypass state: prompt ends on agent_end, armed survives to the next run, session ends on a model change', () => {
@@ -104,4 +114,22 @@ test('a prompt bypass covers calls until the run ends; a session bypass needs BY
   await s.hooks.model_select({type: 'model_select', model: modelB, previousModel: modelA, source: 'set'}, s.ctx);
   await s.call('bash', {command: 'git add -A'});
   assert.equal(asked2, 4, 'a real model switch ends the session bypass');
+});
+
+test('a covered check call never reaches the judge', async () => {
+  const h = harness({rules: [], otherCommands: 'check'}, true);
+  setJudge({url: 'http://127.0.0.1:1/v1', model: 'fake'});
+  setModels({audit: true});
+  h.ctx.ui.select = async () => 'Yes, once';
+  // Without a bypass the check-mode call consults the judge — a "decision" line lands in the audit.
+  await h.call('bash', {command: 'python3 -c "print(1)"'});
+  assert.ok(readFileSync(auditFile, 'utf8').includes('"decision"'), 'the checker ran');
+  // Under a bypass the same call is covered before resolve: no model call, no decision entry —
+  // the audit appends only the call line itself, marked with its bypass level.
+  await h.commands.guard.handler('bypass routine prompt', h.ctx);
+  const before = readFileSync(auditFile, 'utf8');
+  assert.equal(await h.call('bash', {command: 'python3 -c "print(2)"'}), undefined, 'the bypassed call runs');
+  const added = readFileSync(auditFile, 'utf8').slice(before.length);
+  assert.ok(!added.includes('"decision"'), 'no checker ran for the bypassed call');
+  assert.ok(added.includes('"bypass"'), 'the call is marked as bypassed');
 });
