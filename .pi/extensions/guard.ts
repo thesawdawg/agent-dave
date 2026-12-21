@@ -1598,7 +1598,7 @@ export default function (pi: ExtensionAPI) {
     return true;
   }
 
-  const BYPASS_LEVEL_NAMES = Object.keys(LEVEL_HELP) as BypassLevel[];
+  const BYPASS_LEVEL_NAMES: readonly BypassLevel[] = ["routine", "asks", "all"];
   const BYPASS_SCOPES: readonly { label: string; scope: BypassScope; help: string }[] = [
     { label: "This prompt", scope: "prompt", help: "ends when the current agent run does" },
     { label: "This session (type BYPASS)", scope: "session", help: "until /reload, a model switch, or /guard bypass off" },
