@@ -51,7 +51,7 @@ const coversStep = (level: BypassLevel, s: StepDecision): boolean => {
  */
 export function bypassCovers(level: BypassLevel, d: Decision, sensitive: boolean): boolean {
   if (d.mode !== "ask" && d.mode !== "check") return false;
-  if ((d.steps ?? []).some((s) => s.mode === "never")) return false;
+  if (d.nevers?.length || (d.steps ?? []).some((s) => s.mode === "never")) return false;
   if (level === "all") return true;
   if (sensitive || d.personOnly || d.capped) return false;
   if (d.rule?.mode === "ask" && level === "routine") return false;
