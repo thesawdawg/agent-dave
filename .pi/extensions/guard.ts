@@ -14,7 +14,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { yieldToLoadedCopy } from "../lib/single-copy.ts";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { askCard, hiddenCount, plainPrompt, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
+import { askCard, hiddenCount, plainPrompt, type CardContext, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
 import { baseWord, shellSteps, squash, withoutComments, type Step } from "../lib/guard-command.ts";
 import { heredocLabel, heredocPreview, leadingHeredoc } from "../lib/guard-heredoc.ts";
 import { arrayElementSource } from "../lib/jsonc-source.ts";
@@ -47,6 +47,7 @@ import { fileURLToPath } from "node:url";
 import { BASE_FILE, findBase, templateVersion } from "../lib/policy-base.ts";
 import { applyUpgrade, describeKey, loosens, planUpgrade, previewLines, readPolicy, type Choice, type Item } from "../lib/policy-merge.ts";
 import { writeUpgrade } from "../lib/policy-write.ts";
+import { bypassCovers, LEVEL_HELP, onAgentEnd, onAgentStart, onModelChange, startBypass, type BypassLevel, type BypassScope, type BypassState } from "../lib/guard-bypass.ts";
 import { startDrillServer, type DrillApp } from "../../docs/guard-review/drill/server.ts";
 import { runDrillCommand } from "../lib/drill-command.ts";
 import { openWorldUrl } from "../lib/world-launch.ts";
@@ -370,6 +371,10 @@ export default function (pi: ExtensionAPI) {
   let dialOverride: Dial | undefined;
   // The /guard drill server: one listener per Pi runtime, like DAVE World's. Closed on session shutdown.
   let drillApp: DrillApp | undefined;
+  // The bypass: asks/checks run without a card at the level the person picked. Memory only, never saved.
+  let bypass: BypassState | undefined;
+  // Whether an agent run is in flight — a prompt bypass armed while idle covers the next one.
+  let agentRunning = false;
 
   function load(cwd: string, ctx?: any): { config: Config; problems: string[] } {
     let file = path.join(cwd, CONFIG);
@@ -749,6 +754,7 @@ export default function (pi: ExtensionAPI) {
     on = true;
     dialOverride = undefined;
     lastBlocked = undefined;
+    if (bypass) endBypass(ctx, "session ended");
     sessionApprovals.clear();
     verdicts.clear();
     // A resumed session keeps its trusted-read log, so switching models stays isolated.
@@ -788,9 +794,23 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.on("session_shutdown", async () => {
+    bypass = undefined;
     const app = drillApp;
     drillApp = undefined;
     if (app) await app.close().catch(() => undefined);
+  });
+
+  // A prompt bypass ends when the run it covered does; an armed one starts covering on agent_start.
+  pi.on("agent_start", async (_event, ctx) => {
+    agentRunning = true;
+    bypass = onAgentStart(bypass);
+    showBypass(ctx);
+  });
+  pi.on("agent_end", async (_event, ctx) => {
+    agentRunning = false;
+    const next = onAgentEnd(bypass);
+    if (bypass && !next) endBypass(ctx, "the prompt finished");
+    else bypass = next;
   });
 
   /** The sharing offer, on a model switch and on /guard share: kept withheld unless the person picks share. */
@@ -819,7 +839,12 @@ export default function (pi: ExtensionAPI) {
   });
 
   // Switching to another model withholds earlier trusted reads, and asks whether to share them.
-  pi.on("model_select", async (event, ctx) => { await offerShare(ctx, event.model); });
+  pi.on("model_select", async (event, ctx) => {
+    await offerShare(ctx, event.model);
+    // A session bypass ends only when the model actually changed, not on a re-pick of the same one.
+    const switched = !event.previousModel || event.previousModel.provider !== event.model.provider || event.previousModel.id !== event.model.id;
+    if (switched && bypass && !onModelChange(bypass)) endBypass(ctx, "the model changed");
+  });
 
   pi.on("tool_call", async (event, ctx) => {
     const trace = newTrace();
@@ -1165,6 +1190,7 @@ export default function (pi: ExtensionAPI) {
       ...(savable.length ? [{ label: list.length === 1 ? "Yes, and don't ask again for: {value}" : savable.length < list.length ? "Yes, and remember the steps that can be saved" : "Yes, and don't ask again for these steps", key: "a", kind: "always" as const, ...(adjust ? { adjust } : {}) }] : []),
       { label: "No", key: "n", kind: "no", notePrompt: "why it's refused" },
       { label: MORE, key: "m", kind: "more" },
+      { label: "Bypass…", key: "b", kind: "more" },
     ];
     let full = false;
     for (;;) {
@@ -1179,6 +1205,10 @@ export default function (pi: ExtensionAPI) {
       }), { explain: button, out });
       if (choice) trace.answers.push(choice + (out.note ? ` (note: ${out.note})` : ""));
       if (choice === "Full source" || choice === "Preview") { full = !full; continue; }
+      if (choice === "Bypass…") {
+        if ((await bypassFlow(ctx, config, d, sensitive)) === "allow") { trace.bypass = bypass?.level; return undefined; }
+        continue;
+      }
       if (choice === "Yes, once") return undefined;
       if (choice?.startsWith("Yes, and")) {
         const saved = await remember(ctx, d, toolName, list, out.adjust, "project", button);
@@ -1303,6 +1333,12 @@ export default function (pi: ExtensionAPI) {
     const first = decide(config, event.toolName, input, ctx.cwd, ctx.model);
     trace.first = { layer: layerOfRule(first.rule), says: first.mode, source: first.source, why: first.why };
     if (first.steps) trace.steps = first.steps.length;
+    // A bypass runs covered ask/check calls without the judge or the card, so it is checked before
+    // either can fire. The sensitive upgrade is applied to the pre-resolve decision too, so
+    // "routine" and "asks" still stop at protected files; a never anywhere is never covered.
+    let pre = first;
+    if (sensitive && pre.mode === "allow") pre = { ...pre, mode: "ask", why: `change ${sensitive}`, source: `built-in protection: ${sensitive} always asks` };
+    if (bypass && bypassCovers(bypass.level, pre, !!sensitive)) { trace.bypass = bypass.level; noteTrustedRead(ctx, event, pre); return undefined; }
     let d = await resolve(config, first, event.toolName, input, ctx.cwd, ctx, trace);
     if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive}`, source: `built-in protection: ${sensitive} always asks` };
     let mode = d.mode;
@@ -1535,6 +1571,71 @@ export default function (pi: ExtensionAPI) {
     }
   }
 
+  /** One line for the footer and the overview card. */
+  const bypassText = (b: BypassState): string => `bypass: ${b.level} · ${b.scope === "session" ? "this session" : b.armed ? "next prompt" : "this prompt"}`;
+  /** The bypass's footer line, like the dial's; a stale ctx (replaced session) is allowed to fail. */
+  function showBypass(ctx: any): void {
+    try { ctx.ui?.setStatus?.("guard-bypass", bypass ? bypassText(bypass) : undefined); } catch { /* the session was replaced */ }
+  }
+  /** Turn bypass off, with an audit line and a reason in the notice. */
+  function endBypass(ctx: any, reason: string): void {
+    if (!bypass) return;
+    bypass = undefined;
+    showBypass(ctx);
+    try { const { config } = load(ctx.cwd); record(config, ctx, { event: "setting", what: "bypass", to: "off", reason }); } catch { /* the notice still stands */ }
+    notifyReadable(ctx, `guard: bypass off — ${reason}.`, "info");
+  }
+  /** Turn bypass on. Session scope needs the word BYPASS typed, like other risky settings; anything else cancels. */
+  async function armBypass(ctx: any, config: Config, level: BypassLevel, scope: BypassScope): Promise<boolean> {
+    if (scope === "session") {
+      const typed = await ctx.ui.input(`Type BYPASS to let ${level} calls run without asking until the session ends or the model changes. Anything else cancels.`, "");
+      if ((typed ?? "").trim() !== "BYPASS") return false;
+    }
+    bypass = startBypass(level, scope, agentRunning);
+    showBypass(ctx);
+    record(config, ctx, { event: "setting", what: "bypass", to: level, scope });
+    notifyReadable(ctx, `guard: bypass on — ${level}, ${bypass.armed ? "the next prompt" : scope === "prompt" ? "this prompt" : "this session"}. ${LEVEL_HELP[level]}.`, "warning");
+    return true;
+  }
+
+  const BYPASS_LEVEL_NAMES = Object.keys(LEVEL_HELP) as BypassLevel[];
+  const BYPASS_SCOPES: readonly { label: string; scope: BypassScope; help: string }[] = [
+    { label: "This prompt", scope: "prompt", help: "ends when the current agent run does" },
+    { label: "This session (type BYPASS)", scope: "session", help: "until /reload, a model switch, or /guard bypass off" },
+  ];
+
+  /** The two bypass cards — level, then scope — used by the ask card's Bypass… and /guard bypass. */
+  async function pickBypass(ctx: any, level: BypassLevel | undefined, scope: BypassScope | undefined): Promise<{ level: BypassLevel; scope: BypassScope } | undefined> {
+    if (!level) {
+      const picked = await askCard(ctx, approval({
+        lead: "Let which asks run without a card?", blocks: [],
+        details: BYPASS_LEVEL_NAMES.map((l) => [l, LEVEL_HELP[l]]),
+        options: [...BYPASS_LEVEL_NAMES.map((l) => ({ label: l, kind: "more" as const })), BACK],
+      }));
+      if (!picked || picked === "Back") return undefined;
+      level = picked as BypassLevel;
+    }
+    if (!scope) {
+      const picked = await askCard(ctx, approval({
+        lead: `Bypass ${level} for how long?`, blocks: [],
+        details: BYPASS_SCOPES.map((s) => [s.label, s.help]),
+        options: [...BYPASS_SCOPES.map((s) => ({ label: s.label, kind: s.scope === "session" ? "always" as const : "yes" as const })), BACK],
+      }));
+      if (!picked || picked === "Back") return undefined;
+      scope = BYPASS_SCOPES.find((s) => s.label === picked)?.scope;
+    }
+    return scope ? { level, scope } : undefined;
+  }
+
+  /** The Bypass… follow-up inside the approval card: pick, confirm, arm. "allow" when the new bypass covers this call. */
+  async function bypassFlow(ctx: any, config: Config, d: Decision, sensitive: string | undefined): Promise<"allow" | "back"> {
+    const picked = await pickBypass(ctx, undefined, undefined);
+    if (!picked || !(await armBypass(ctx, config, picked.level, picked.scope))) return "back";
+    if (bypassCovers(picked.level, d, !!sensitive)) return "allow";
+    notifyReadable(ctx, `guard: bypass is on (${picked.level}), but it doesn't cover this call — answer it as usual.`, "info");
+    return "back";
+  }
+
   /** The /guard subcommands, for tab completion and one-line help. */
   const GUARD_SUBS: readonly { name: string; help: string }[] = [
     { name: "on", help: "apply the rules again" },
@@ -1550,6 +1651,7 @@ export default function (pi: ExtensionAPI) {
     { name: "test-read", help: "what would reading this path do?" },
     { name: "test-file", help: "what would writing this path do?" },
     { name: "share", help: "share trusted-read results with the current model" },
+    { name: "bypass", help: "run asks without cards · bypass [routine|asks|all] [prompt|session] | off" },
     { name: "policy", help: "update your policy to the newest template" },
     { name: "drill", help: "the verdict-labeling drill · drill [lan|stop]" },
   ];
@@ -1585,6 +1687,12 @@ export default function (pi: ExtensionAPI) {
       ]);
       if (done[0] === "judge") return offer([{ name: "setup", help: "connect a decision model" }, { name: "off", help: "disconnect it" }]);
       if (done[0] === "policy") return offer([{ name: "update", help: "merge template upgrades into your policy" }]);
+      if (done[0] === "bypass") return offer([
+        { name: "routine", help: LEVEL_HELP.routine },
+        { name: "asks", help: LEVEL_HELP.asks },
+        { name: "all", help: LEVEL_HELP.all },
+        { name: "off", help: "turn the bypass off" },
+      ]);
       if (done[0] === "drill") return offer([{ name: "lan", help: "serve on the LAN so other devices can play" }, { name: "stop", help: "stop the drill server" }]);
       return null;
     }
@@ -1595,6 +1703,10 @@ export default function (pi: ExtensionAPI) {
       if (pair === "models audit") return offer([{ name: "on", help: "" }, { name: "off", help: "" }]);
       if (pair === "models modelCheck" || pair === "models explainer") return offer([{ name: "off", help: "" }]);
       if (done[0] === "dial" && (DIALS as readonly string[]).includes(done[1])) return offer([{ name: "save", help: "keep it in the policy file" }]);
+      if (done[0] === "bypass" && (BYPASS_LEVEL_NAMES as readonly string[]).includes(done[1])) return offer([
+        { name: "prompt", help: "until the current run ends" },
+        { name: "session", help: "until /reload or a model switch" },
+      ]);
       if (pair === "approvals remove") {
         try {
           return offer(approvalsFor(process.cwd()).flatMap((a, i) => {
@@ -1608,7 +1720,7 @@ export default function (pi: ExtensionAPI) {
   }
 
   pi.registerCommand("guard", {
-    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard share, /guard policy update, /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard drill [lan|stop], /guard off|on",
+    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard share, /guard bypass [routine|asks|all] [prompt|session] | off, /guard policy update, /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard drill [lan|stop], /guard off|on",
     getArgumentCompletions: guardCompletions,
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
@@ -1637,6 +1749,31 @@ export default function (pi: ExtensionAPI) {
       if (sub === "share") {
         const done = await offerShare(ctx, ctx.model);
         return say(done === "shared" ? `guard: shared with ${keyLabel(currentKey(ctx.model))}.` : done === "kept" ? "guard: kept withheld." : "guard: nothing is withheld from this model.");
+      }
+      if (sub === "bypass") {
+        const word = restWords[0];
+        if (word === "off") {
+          if (bypass) endBypass(ctx, "turned off");
+          else say("guard: no bypass is on.");
+          return;
+        }
+        const level = (BYPASS_LEVEL_NAMES as readonly string[]).includes(word) ? word as BypassLevel : undefined;
+        if (word && !level) return say(`guard: "${word}" isn't a bypass level: ${BYPASS_LEVEL_NAMES.join(", ")}, or off.`, "warning");
+        const scope = (restWords[1] === "prompt" || restWords[1] === "session") ? restWords[1] as BypassScope : undefined;
+        if (restWords[1] && !scope) return say(`guard: "${restWords[1]}" isn't a scope: prompt or session.`, "warning");
+        if (!ctx.hasUI) return say("guard: /guard bypass needs Pi's UI.", "warning");
+        if (!word && bypass) {
+          const choice = await askCard(ctx as CardContext, approval({
+            lead: `Bypass is on — ${bypassText(bypass)}.`, blocks: [],
+            details: [["level", LEVEL_HELP[bypass.level]], ["still applies", "never rules block; built-in protection and the RUN check still hold"]],
+            options: [{ label: "Leave it on", kind: "yes" }, { label: "Off", kind: "no" }],
+          }));
+          if (choice === "Off") endBypass(ctx, "turned off");
+          return;
+        }
+        const picked = await pickBypass(ctx, level, scope);
+        if (picked) await armBypass(ctx, config, picked.level, picked.scope);
+        return;
       }
       if (sub === "policy") {
         if (restWords[0] === "update") return policyUpdate(ctx);
@@ -1797,6 +1934,7 @@ export default function (pi: ExtensionAPI) {
             facts.runs ? `runs: ${facts.runs}` : "",
             facts.localInput ? "feeds local data to it" : "",
             d.personOnly ? "the floor: only you may allow it" : "",
+            bypass && bypassCovers(bypass.level, d, !!sensitive) ? `bypass ${bypass.level} would run this without asking` : "",
           ].filter(Boolean) },
           steps: d.steps && d.steps.length > 1 ? d.steps.map((st) => ({ mode: st.mode, text: brief(st.text), verdict: `${stepVerdict(st)}${st.effect ? ` · ${st.effect.effect}` : ""}` })) : undefined,
         }));
@@ -1840,6 +1978,7 @@ export default function (pi: ExtensionAPI) {
         sessionAllowed: (sessionApprovals.get(realish(ctx.cwd)) ?? []).map((a) => a.line ?? a.words.join(" ")),
         sessionPatterns: approvalsFor(ctx.cwd).map((a) => `${a.id}: ${a.line ?? a.words.join(" ")}`),
         upgrade: pendingUpgrade(),
+        bypass: bypass ? bypassText(bypass) : undefined,
         problems,
       }));
     },

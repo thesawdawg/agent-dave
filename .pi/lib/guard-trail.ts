@@ -29,6 +29,8 @@ export type Trace = {
   override?: string;
   /** How many steps a compound shell line had. */
   steps?: number;
+  /** The call ran under a bypass instead of asking: the level that covered it ("asks"). */
+  bypass?: string;
 };
 
 export const newTrace = (): Trace => ({ answers: [] });
@@ -80,5 +82,6 @@ export function callEntry(facts: CallFacts, trace: Trace): AuditEntry {
     ...(trace.answers.length ? { answers: trace.answers.map((a) => ({ label: a, kind: answerKind(a) })) } : {}),
     ...(trace.nobodyThere ? { nobodyThere: true } : {}),
     ...(trace.steps && trace.steps > 1 ? { steps: trace.steps } : {}),
+    ...(trace.bypass ? { bypass: trace.bypass } : {}),
   };
 }
