@@ -3,6 +3,7 @@
 // Always outside it: never rules, built-in protection, and the last-look RUN check.
 
 import type { Decision, StepDecision } from "./guard-config.ts";
+import { personOnly, type EffectFacts } from "./guard-effects.ts";
 
 export type BypassLevel = "routine" | "asks" | "all";
 export type BypassScope = "prompt" | "session";
@@ -31,29 +32,34 @@ export function onModelChange(state: BypassState | undefined): BypassState | und
 }
 
 export const LEVEL_HELP: Record<BypassLevel, string> = {
-  routine: "effect, otherCommands and judge asks run; your ask rules, the floor and protected files still ask",
-  asks: "your ask rules run too; the floor, protected files and checker-flagged calls still ask",
+  routine: "rule/effect asks and checks run without a card or a model check; your ask rules, the floor and protected files still ask",
+  asks: "your ask rules run too; the floor and protected files still ask",
   all: "everything that would ask or check runs; never rules still block, protection and RUN still hold",
 };
 
+/** The floor, decided from the effect too: under the trusting dials `decide` hands reviewable floor
+ *  calls to the checker as "check" without setting personOnly on the decision — a bypass still may not cover them. */
+const isFloor = (x: { personOnly?: boolean; effect?: EffectFacts }): boolean =>
+  !!x.personOnly || (!!x.effect && personOnly(x.effect));
+
 const coversStep = (level: BypassLevel, s: StepDecision): boolean => {
   if (s.mode !== "ask" && s.mode !== "check") return true;
-  if (s.personOnly || s.rule?.mode === "never") return false;
+  if (isFloor(s) || s.rule?.mode === "never") return false;
   if (s.rule?.mode === "ask" && level === "routine") return false;
   return true;
 };
 
 /**
  * Does the level let this decision run? Only calls that would ask or check are in play — allows
- * need nothing, and a never (mode, or any step) is never covered. Under `routine` and `asks` the
- * floor, sensitive files and capped calls stay out; `routine` also keeps explicit ask rules
- * asking. A compound line runs only when every asking or checking step is covered.
+ * need nothing, and a never (mode, or any step, or a never rule it named) is never covered. Under
+ * `routine` and `asks` the floor and sensitive files stay out; `routine` also keeps explicit ask
+ * rules asking. A compound line runs only when every asking or checking step is covered.
  */
 export function bypassCovers(level: BypassLevel, d: Decision, sensitive: boolean): boolean {
   if (d.mode !== "ask" && d.mode !== "check") return false;
   if (d.nevers?.length || (d.steps ?? []).some((s) => s.mode === "never")) return false;
   if (level === "all") return true;
-  if (sensitive || d.personOnly || d.capped) return false;
+  if (sensitive || isFloor(d)) return false;
   if (d.rule?.mode === "ask" && level === "routine") return false;
   return (d.steps ?? []).every((s) => coversStep(level, s));
 }
