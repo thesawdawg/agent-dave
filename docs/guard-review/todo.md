@@ -295,3 +295,13 @@ Each is independent; pick by value.
 - [ ] An operating system sandbox for the shell tool (no network, home read-only), which would make
   E4 safe to allow without asking.
 - [ ] Measure real ask frequency from Sawyer's `guard-audit.jsonl` to rank what phase 1 should cover first.
+
+## Bypass on the ask card (branch `feat/guard-bypass`)
+
+Sawyer, 20 Dec: an ask-card "bypass" for the current prompt or session, never a global setting.
+Decisions: three levels (`routine`, `asks`, `all`) chosen per bypass; never rules unchanged (the RUN-once card on
+trusting dials stays human-only); a session bypass also ends on a model switch; prompt scope is one tap,
+session scope needs BYPASS typed.
+
+- [x] `.pi/lib/guard-bypass.ts` + wiring: card key `b`, `/guard bypass`, footer, audit, prompt/session ends. `b88a25b`, `0cccae5`, `30ed272`, `17337c5`.
+- [ ] Sawyer: QA (acceptance checklist bypass rows) and sign-off.
