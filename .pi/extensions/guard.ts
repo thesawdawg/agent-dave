@@ -1333,14 +1333,12 @@ export default function (pi: ExtensionAPI) {
     const first = decide(config, event.toolName, input, ctx.cwd, ctx.model);
     trace.first = { layer: layerOfRule(first.rule), says: first.mode, source: first.source, why: first.why };
     if (first.steps) trace.steps = first.steps.length;
-    // A bypass runs covered ask/check calls without the judge or the card, so it is checked before
-    // either can fire. The sensitive upgrade is applied to the pre-resolve decision too, so
-    // "routine" and "asks" still stop at protected files; a never anywhere is never covered.
-    let pre = first;
-    if (sensitive && pre.mode === "allow") pre = { ...pre, mode: "ask", why: `change ${sensitive}`, source: `built-in protection: ${sensitive} always asks` };
-    if (bypass && bypassCovers(bypass.level, pre, !!sensitive)) { trace.bypass = bypass.level; noteTrustedRead(ctx, event, pre); return undefined; }
     let d = await resolve(config, first, event.toolName, input, ctx.cwd, ctx, trace);
     if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive}`, source: `built-in protection: ${sensitive} always asks` };
+    // A bypass runs covered ask/check calls without a card. It is checked after resolve because only
+    // the checkers can reveal a capped call — those still ask under routine/asks (resolve returns
+    // immediately for non-check decisions, so no model call is wasted on the rest).
+    if (bypass && bypassCovers(bypass.level, d, !!sensitive)) { trace.bypass = bypass.level; noteTrustedRead(ctx, event, d); return undefined; }
     let mode = d.mode;
     // With nobody to answer (print mode, a crew worker), "ask" is blocked: no answer is never a yes.
     if (mode === "ask" && !ctx.hasUI) { mode = "never"; trace.nobodyThere = true; }
