@@ -34,6 +34,8 @@ export interface StatusView {
   sessionPatterns: string[];
   /** A template upgrade is waiting for the user policy. */
   upgrade?: boolean;
+  /** A bypass is on, rendered as "bypass: asks · this prompt". */
+  bypass?: string;
   problems: string[];
 }
 
@@ -45,6 +47,7 @@ export function statusCard(v: StatusView): BlockedCard {
   const sections: CardSection[] = [];
   if (v.problems.length) sections.push({ heading: "Fix these", rows: v.problems.map((p) => ({ badge: "FIX", tone: "warn", text: p })) });
   if (v.upgrade) sections.push({ heading: "Policy", rows: [{ badge: "NEW", tone: "warn", text: "a template upgrade is waiting", sub: "/guard policy update" }] });
+  if (v.bypass) sections.push({ heading: "Bypass", rows: [{ badge: "ON", tone: "warn", text: v.bypass, sub: "asks run without a card; never rules, protection and RUN still hold" }] });
   sections.push({ heading: "Dial", rows: [{ badge: "DIAL", tone: DIAL_TONE[v.dial] ?? "info", text: v.dial, sub: `${v.dialHelp}${v.dialThisSessionOnly ? " (this session only)" : ""}` }] });
   sections.push({
     heading: `Your rules (${v.rules.length}) · first match wins, a never always wins`,
