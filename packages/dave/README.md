@@ -1,6 +1,6 @@
 # DAVE Core for Pi
 
-Keep a task board across sessions, switch focus without losing your next step, and record what you verified. This is a local alpha preview.
+Keep a task board across sessions, switch focus without losing your next step, and record what you verified. Guard is included as a second Pi extension. This is a local alpha preview.
 
 ## Try it
 
@@ -32,4 +32,14 @@ Use `/dave evidence <result>` for manual checks. Git lets DAVE detect changes si
 
 The `dave_task` tool can change your board. Pi includes task context and check results in model conversations. Keep secrets out of both. DAVE saves the board and events under `.dave/` and uses Pi session entries for branch history. Add `.dave/` to your project's ignore rules. Linked worktrees share the main checkout's board by default.
 
-Core uses your existing Pi configuration. It does not install Guard, manage models, launch workers, connect external accounts or configure MCP. Run `/dave config` for board settings. For npm installations, use `pi update --extensions` to update.
+Core uses your existing Pi profile. A project policy replaces your user policy. Run `/guard setup` to create a user policy, `/guard` to inspect it and `/guard test git push` to simulate a decision. A configured judge may contact its endpoint at startup. Guard checks Pi tool calls and cannot sandbox other extensions.
+
+## Configuration
+
+- `/dave config` shows effective board settings. `/dave setup config` prints the installed paths to optional configuration helpers for Node 22.18 or newer.
+- `/dave models check` contacts your configured providers. `/dave models allow`, `update` and `revoke` control changes to model files.
+- `/dave skills hide NAME` and `/dave skills show NAME` adjust the skills offered to your model.
+- The integrations helper preserves unrelated settings in `dave.json` and configures native Pi MCP entries. Review access before enabling a server. Pi can connect on reload. If you select the bundled Redmine bridge, follow the printed dependency command before reloading and check it again after updates. Existing MCP servers need no local bridge.
+- Worker settings are retained for the development tools. Core does not launch workers or publish pull requests.
+
+Use `pi update --extensions` for npm updates. You only need the separate Guard distribution if you want Guard without the board.

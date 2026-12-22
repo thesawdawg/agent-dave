@@ -1,38 +1,65 @@
 {
   "name": "pi-dave",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.2",
   "private": true,
   "type": "module",
-  "description": "DAVE Core for Pi keeps a project task board across sessions and records verification results against your working tree.",
-  "keywords": ["pi-package", "tasks", "verification"],
+  "description": "Persistent task boards, verification checks and configurable tool approvals with DAVE Core and Guard for Pi.",
+  "keywords": [
+    "pi-package",
+    "tasks",
+    "verification"
+  ],
   "pi": {
-    "extensions": ["./lib/pi-dave.ts"]
+    "extensions": [
+      "./.pi/lib/pi-dave.ts",
+      "./.pi/extensions/guard.ts"
+    ]
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*",
-    "typebox": "*"
+    "typebox": "*",
+    "@earendil-works/pi-agent-core": "*"
   },
   "files": [
     "README.md",
     "CHANGELOG.md",
-    "lib/pi-dave.ts",
-    "lib/dave-core.ts",
-    "lib/dave-verify.ts",
-    "lib/board.ts",
-    "lib/board-card.ts",
-    "lib/board-config.ts",
-    "lib/board-store.ts",
-    "lib/board-summary.ts",
-    "lib/blocked-card.ts",
-    "lib/checks.ts",
-    "lib/explanation-reader.ts",
-    "lib/prompt-section.ts",
-    "lib/question-card.ts",
-    "lib/single-copy.ts",
-    "lib/spinner.ts",
-    "lib/terminal-text.ts",
-    "lib/tree-fingerprint.ts",
-    "lib/visible.ts"
+    ".pi/lib/pi-dave.ts",
+    ".pi/lib/dave-core.ts",
+    ".pi/lib/dave-verify.ts",
+    ".pi/lib/board.ts",
+    ".pi/lib/board-card.ts",
+    ".pi/lib/board-config.ts",
+    ".pi/lib/board-store.ts",
+    ".pi/lib/board-summary.ts",
+    ".pi/lib/blocked-card.ts",
+    ".pi/lib/checks.ts",
+    ".pi/lib/explanation-reader.ts",
+    ".pi/lib/prompt-section.ts",
+    ".pi/lib/question-card.ts",
+    ".pi/lib/single-copy.ts",
+    ".pi/lib/spinner.ts",
+    ".pi/lib/terminal-text.ts",
+    ".pi/lib/tree-fingerprint.ts",
+    ".pi/lib/visible.ts",
+    ".pi/lib/connections/command.ts",
+    ".pi/lib/connections/files.ts",
+    ".pi/lib/connections/inspect.ts",
+    ".pi/lib/connections/plan.ts",
+    ".pi/lib/connections/purposes.ts",
+    ".pi/lib/connections/run.ts",
+    ".pi/lib/skill-visibility.ts",
+    ".pi/lib/mcp-server-name.mjs",
+    "scripts/configure-dave.mjs",
+    "scripts/integration-reuse.mjs",
+    "scripts/style.mjs",
+    "scripts/connect.mjs",
+    "scripts/connections.mjs",
+    "scripts/skills.mjs",
+    "skills.json",
+    "mcp/redmine/client.mjs",
+    "mcp/redmine/redmine-server.mjs",
+    "mcp/redmine/package.json",
+    "mcp/redmine/package-lock.json"
   ]
 }

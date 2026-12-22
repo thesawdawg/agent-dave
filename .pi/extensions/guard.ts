@@ -10,7 +10,7 @@
 // mode "check": the call goes to a decision model (Clef, through Ollama's System One API),
 // which answers allow, ask or never with a probability for each. See "judge" in guard.jsonc.
 // The judge has its own connection, separate from the model DAVE chats with. Set it up in pi
-// with /guard judge setup (or ./setup.sh --judge); it's saved to ~/.pi/agent/guard-judge.json.
+// with /guard judge setup. It's saved to ~/.pi/agent/guard-judge.json.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { yieldToLoadedCopy } from "../lib/single-copy.ts";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -45,6 +45,7 @@ import {
 import { decide as decideCall, HARMLESS, READS, SHELLS, WRITES } from "../lib/guard-decide.ts";
 import { fileURLToPath } from "node:url";
 import { BASE_FILE, findBase, templateVersion } from "../lib/policy-base.ts";
+import { setupPolicy } from "../lib/guard-setup.ts";
 import { applyUpgrade, describeKey, loosens, planUpgrade, previewLines, readPolicy, type Choice, type Item } from "../lib/policy-merge.ts";
 import { writeUpgrade } from "../lib/policy-write.ts";
 import { bypassCovers, LEVEL_HELP, onAgentEnd, onAgentStart, onModelChange, startBypass, type BypassLevel, type BypassScope, type BypassState } from "../lib/guard-bypass.ts";
@@ -389,7 +390,7 @@ export default function (pi: ExtensionAPI) {
       let config: Config;
       if (!mtime) {
         config = { ...FALLBACK, source: "built-in fallback" };
-        problems.push(`${CONFIG} not found and no ${USER_SOURCE}, so the guard asks before every change`);
+        problems.push(`${CONFIG} not found and no ${USER_SOURCE}, so the guard asks before every change. Use /guard setup to create your policy.`);
       } else {
         try {
           config = { ...validate(parseJsonc(readFileSync(file, "utf8")) as Record<string, unknown>, problems), source };
@@ -1412,7 +1413,7 @@ export default function (pi: ExtensionAPI) {
       const keyChoice = await ctx.ui.select("Does it need an API key?", [
         "No key (local Ollama)",
         "Read it from an environment variable",
-        "Type it here (it shows on screen; ./setup.sh --judge hides it)",
+        "Type it here (visible on screen)",
       ]);
       if (!keyChoice) return;
       let apiKey = "";
@@ -1638,6 +1639,7 @@ export default function (pi: ExtensionAPI) {
 
   /** The /guard subcommands, for tab completion and one-line help. */
   const GUARD_SUBS: readonly { name: string; help: string }[] = [
+    { name: "setup", help: "create your user policy or show how to configure it" },
     { name: "on", help: "apply the rules again" },
     { name: "off", help: "ask nothing (built-in protection stays)" },
     { name: "approvals", help: "saved approvals: list · remove <n|id> · import <file>" },
@@ -1728,6 +1730,14 @@ export default function (pi: ExtensionAPI) {
       const { config, problems } = load(ctx.cwd);
       const say = (s: string, level: "info" | "warning" = "info") => notifyReadable(ctx, s, level);
 
+      if (sub === "setup") {
+        try {
+          const result = await setupPolicy(REPO_DIR, ctx);
+          say(result);
+          showDial(ctx);
+        } catch (error) { say(`Guard setup failed. ${String(error)}`, "warning"); }
+        return;
+      }
       if (sub === "explain") {
         // /guard explain <command> explains any command; bare, the last call the guard blocked.
         const target = rest ? { toolName: "bash", input: { command: rest } as Record<string, unknown> } : lastBlocked;
@@ -1945,7 +1955,10 @@ export default function (pi: ExtensionAPI) {
           start: async (mode) => {
             // One listener per runtime: a mode change restarts it, like /dave-world.
             if (drillApp) await drillApp.close();
-            const app = await startDrillServer({ host: mode === "lan" ? "lan" : "loopback" });
+            const app = await startDrillServer({
+              host: mode === "lan" ? "lan" : "loopback", cwd: ctx.cwd,
+              feedback: path.join(AGENT_DIR, "guard-drill.jsonl"),
+            });
             drillApp = app;
             return { localUrl: app.url, lanUrls: app.lanUrls };
           },

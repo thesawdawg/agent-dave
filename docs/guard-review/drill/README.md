@@ -53,7 +53,7 @@ recorded.
 
 ## Data
 
-Every answered round is appended to [`../feedback/drill.jsonl`](../feedback/drill.jsonl):
+The Pi command saves feedback to `guard-drill.jsonl` under your Pi agent directory. When running the server directly from this checkout, each answer goes to [`../feedback/drill.jsonl`](../feedback/drill.jsonl):
 
 ```json
 {"ts": "…", "command": "…", "tag": "…", "note": "…",
