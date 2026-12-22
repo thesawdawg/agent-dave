@@ -1,0 +1,71 @@
+{
+  "name": "pi-dave-guard",
+  "version": "0.2.0-alpha.2",
+  "private": true,
+  "type": "module",
+  "description": "Review Pi tool calls, configure approval rules and inspect Guard decisions independently of DAVE's task board.",
+  "keywords": [
+    "pi-package",
+    "guard",
+    "approvals"
+  ],
+  "pi": {
+    "extensions": [
+      "./.pi/extensions/guard.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*",
+    "@earendil-works/pi-agent-core": "*"
+  },
+  "files": [
+    "README.md",
+    "CHANGELOG.md",
+    ".pi/extensions/guard.ts",
+    ".pi/guard.schema.json",
+    "templates/guard.jsonc",
+    ".pi/lib/activity.ts",
+    ".pi/lib/blocked-card.ts",
+    ".pi/lib/command-explainer.ts",
+    ".pi/lib/drill-command.ts",
+    ".pi/lib/explanation-reader.ts",
+    ".pi/lib/guard-approvals.ts",
+    ".pi/lib/guard-audit.ts",
+    ".pi/lib/guard-bypass.ts",
+    ".pi/lib/guard-cards.ts",
+    ".pi/lib/guard-command.ts",
+    ".pi/lib/guard-config.ts",
+    ".pi/lib/guard-decide.ts",
+    ".pi/lib/guard-disclose.ts",
+    ".pi/lib/guard-effects.ts",
+    ".pi/lib/guard-heredoc.ts",
+    ".pi/lib/guard-isolation.ts",
+    ".pi/lib/guard-model-trust.ts",
+    ".pi/lib/guard-models.ts",
+    ".pi/lib/guard-models-command.ts",
+    ".pi/lib/guard-paths.ts",
+    ".pi/lib/guard-pattern.ts",
+    ".pi/lib/guard-protect.ts",
+    ".pi/lib/guard-readonly.ts",
+    ".pi/lib/guard-setup.ts",
+    ".pi/lib/guard-skills.ts",
+    ".pi/lib/guard-trail.ts",
+    ".pi/lib/jsonc-source.ts",
+    ".pi/lib/model-check.ts",
+    ".pi/lib/net-scope.ts",
+    ".pi/lib/policy-base.ts",
+    ".pi/lib/policy-merge.ts",
+    ".pi/lib/policy-write.ts",
+    ".pi/lib/question-card.ts",
+    ".pi/lib/single-copy.ts",
+    ".pi/lib/spinner.ts",
+    ".pi/lib/terminal-text.ts",
+    ".pi/lib/visible.ts",
+    ".pi/lib/world-launch.ts",
+    "docs/guard-review/drill/commands.jsonl",
+    "docs/guard-review/drill/server.ts",
+    "docs/guard-review/drill/index.html"
+  ]
+}

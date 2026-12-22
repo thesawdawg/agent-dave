@@ -1,13 +1,13 @@
 # DAVE Redmine connector
 
-Run `./setup.sh --integrations`, supply the Redmine HTTPS URL and project
+Run `node scripts/configure-dave.mjs`, supply the Redmine HTTPS URL and project
 identifier, and leave the optional external bridge URL empty. Export
 `DAVE_REDMINE_API_KEY` when starting Pi. Enable REST access in Redmine and use a
 key restricted to the intended project.
 
 Pi connects through its native stdio MCP transport. The entry point is
-`mcp/redmine/redmine-server.mjs`. Setup installs its two packages (the MCP SDK and
-Zod) with `npm install --prefix mcp/redmine`; the independent REST client lives
+`mcp/redmine/redmine-server.mjs`. Install its two packages (the MCP SDK and
+Zod) with `npm ci --ignore-scripts --prefix mcp/redmine` from the package root before reloading Pi; the independent REST client lives
 beside it. No MCP adapter is needed.
 
 Tools: `list_issues` (offset, limit up to 100, open/closed/all status) and

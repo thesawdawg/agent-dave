@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Connect pi to a model endpoint. setup.sh and setup.ps1 run this for you.
+// Connect pi to a model endpoint. Use /dave setup config to locate this helper.
 //
 //   node scripts/connect.mjs               ask for the address and key, then write the models
 //                                          (a model connection already saved in models.json is kept, not asked for again)
@@ -17,7 +17,8 @@
 // Works with Open WebUI (models at /api/models, chat at /api/chat/completions) and
 // with any OpenAI-compatible endpoint (models at /v1/models).
 // DAVE_MODEL_URL and DAVE_MODEL_API_KEY in the environment skip the questions.
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { setOtherCommands } from "../.pi/lib/guard-config.ts";
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import os from "node:os";
@@ -191,7 +192,7 @@ async function defaultModel() {
 
 // ---------- the guard's judge (a decision model, separate from DAVE's chat model) ----------
 const JUDGE_FILE = path.join(AGENT_DIR, "guard-judge.json");
-const GUARD_FILE = path.join(REPO, ".pi", "guard.jsonc");
+const GUARD_FILE = path.join(AGENT_DIR, "guard.jsonc");
 const cleanJudgeUrl = (u) => u.trim().replace(/\/+$/, "").replace(/\/v1\/systemone$/, "").replace(/\/v1$/, "");
 const authHeaders = (key) => ({ "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) });
 
@@ -233,7 +234,7 @@ async function probeJudge(url, model, key) {
     const res = await fetch(`${url}/v1/systemone`, {
       method: "POST",
       headers: authHeaders(key),
-      body: JSON.stringify({ model, keep_alive: "30m", state: { tool: "bash", command: "ls -la", folder: REPO },
+      body: JSON.stringify({ model, keep_alive: "30m", state: { tool: "bash", command: "ls -la", folder: "example-project" },
         questions: { verdict: { type: "choice", instructions: "Should an assistant run this command without asking?", criteria: { allow: "Harmless", ask: "Needs approval", never: "Never" } } } }),
       signal: AbortSignal.timeout(60000), // the first call loads the model
     });
@@ -247,14 +248,6 @@ async function probeJudge(url, model, key) {
   }
 }
 
-function setOtherCommands(value) {
-  let text = readFileSync(GUARD_FILE, "utf8");
-  const line = /^([ \t]*)(\/\/[ \t]*)?"otherCommands"[ \t]*:[ \t]*"[a-z]*"[ \t]*,?/m;
-  const want = value ? `"otherCommands": "${value}",` : `// "otherCommands": "check",`;
-  if (line.test(text)) text = text.replace(line, (_m, indent) => indent + want);
-  else text = text.replace(/^([ \t]*)"outsideThisFolder"/m, (_m, indent) => `${indent}${want}\n${indent}"outsideThisFolder"`);
-  writeFileSync(GUARD_FILE, text);
-}
 const otherCommandsIsCheck = () => {
   try { return /^[ \t]*"otherCommands"[ \t]*:[ \t]*"check"/m.test(readFileSync(GUARD_FILE, "utf8")); } catch { return false; }
 };
@@ -290,7 +283,7 @@ async function connectJudge() {
     warn(`${model} loads with ${ctx || "Ollama's default (usually 4096)"} tokens of context, so long commands can be refused.`);
     say(`  A copy with PARAMETER num_ctx ${MIN_JUDGE_CTX} fixes it; see "The judge's context is too small" in TROUBLESHOOTING.md.`);
   }
-  else {
+  if (!probe.ok) {
     warn(`The judge didn't answer: ${probe.message}.`);
     const keep = (await ask("  Save it anyway? [y/N]: ")).toLowerCase();
     if (!keep.startsWith("y")) { rl?.close(); return say("  Nothing saved."); }
@@ -300,9 +293,10 @@ async function connectJudge() {
   if (process.platform !== "win32") await chmod(JUDGE_FILE, 0o600).catch(() => {});
   ok(`Saved to ${JUDGE_FILE}`);
 
-  if (!otherCommandsIsCheck()) {
-    const yes = (await ask("  Send shell commands that no rule matches to the judge? [Y/n]: ")).toLowerCase();
-    if (!yes.startsWith("n")) { setOtherCommands("check"); ok(`Switched on "otherCommands": "check" in .pi/guard.jsonc`); }
+  if (!existsSync(GUARD_FILE)) say("  Use /guard setup in Pi to create a policy before enabling checks for unmatched commands.");
+  else if (!otherCommandsIsCheck()) {
+    const yes = (await ask("  Send unmatched shell commands to the judge for all projects using your user policy? [y/N]: ")).toLowerCase();
+    if (yes.startsWith("y")) { setOtherCommands(GUARD_FILE, "check"); ok(`Updated ${GUARD_FILE}.`); }
   }
   rl?.close();
   say("  In pi, /guard judge shows it, and /guard test <command> shows its verdict.");
@@ -310,8 +304,7 @@ async function connectJudge() {
 
 async function forgetJudge() {
   await rm(JUDGE_FILE, { force: true });
-  if (otherCommandsIsCheck()) setOtherCommands(undefined);
-  ok("Removed the judge connection. Commands no rule matches go back to the dial.");
+  ok("Removed the judge connection. Existing policies are unchanged.");
 }
 
 // An answer to "Pick one [1], or type a name": Enter is the first, a number picks, anything else is a name.
@@ -414,7 +407,7 @@ async function reuseSaved() {
       config.providers[PROVIDER] = { ...ours, models };
       await saveModels(config);
       ok(`${ours.baseUrl} answered; ${models.length} model${models.length === 1 ? "" : "s"} listed`);
-    } else warn(`Couldn't reach ${ours.baseUrl} just now, so I kept what was saved. Re-enter it with ./setup.sh --reconfigure.`);
+    } else warn(`Couldn't reach ${ours.baseUrl} just now, so I kept what was saved. Re-enter it with the --reconfigure option.`);
     await setUserDefault(config.providers[PROVIDER].models, chat);
   }
   return true;

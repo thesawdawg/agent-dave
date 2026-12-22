@@ -4,14 +4,17 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync} from 'n
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {stageCore} from '../scripts/pack-core.mjs';
+import {stageCore, stageGuard} from '../scripts/pack-core.mjs';
+import {agentDir} from './helpers/agent-dir.mjs';
 
-test('isolated pi-dave loads just the board and checks, and requires approval without Guard', async () => {
+test('the board entry works independently and always asks before running checks', async () => {
   const pkg = stageCore();
   const manifest = JSON.parse(readFileSync(path.join(pkg, 'package.json')));
   assert.equal(manifest.name, 'pi-dave');
   assert.ok(manifest.keywords.includes('pi-package'));
-  assert.equal(manifest.pi.extensions.length, 1);
+  assert.equal(manifest.pi.extensions.length, 2);
+  assert.ok(manifest.files.every(file => !file.endsWith('.ts')));
+  assert.doesNotMatch(readFileSync(path.join(pkg, 'scripts/connect.mjs'), 'utf8'), /from ["'][^"']+\.ts["']/);
   assert.ok(!existsSync(path.join(pkg, 'AGENTS.md')));
   const {default: load} = await import(pathToFileURL(path.join(pkg, manifest.pi.extensions[0])));
   const cwd = mkdtempSync(path.join(tmpdir(), 'pi-dave-test-'));
@@ -45,4 +48,36 @@ test('isolated pi-dave loads just the board and checks, and requires approval wi
   await run();
   assert.match(board().evidence[0], /exit 0/);
   await hooks.session_shutdown({}, ctx);
+});
+
+test('Guard works standalone, creates policy only on approval and registers once alongside Core', async () => {
+  const commands = [], hooks = [];
+  const pi = {
+    registerTool() {}, registerEntryRenderer() {}, appendEntry() {},
+    registerCommand(name, command) { commands.push({name, command}); },
+    on(name, fn) { if (name === 'tool_call') hooks.push(fn); },
+  };
+  for (const dir of [stageGuard(), stageCore()]) {
+    const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json')));
+    if (pkg.name === 'pi-dave-guard') assert.equal(pkg.pi.extensions.length, 1);
+    const entry = pkg.pi.extensions.find(file => file.endsWith('/guard.js'));
+    const {default: guard} = await import(pathToFileURL(path.join(dir, entry)));
+    guard(pi);
+  }
+  assert.deepEqual(commands.map(cmd => cmd.name), ['guard']);
+  assert.equal(hooks.length, 1);
+  const ctx = {cwd: mkdtempSync(path.join(tmpdir(), 'guard-package-')), hasUI: true,
+    ui: {notify() {}, confirm: async () => false}};
+  const setup = () => commands[0].command.handler('setup', ctx);
+  const policy = path.join(agentDir, 'guard.jsonc');
+  await setup();
+  assert.equal(existsSync(policy), false);
+  ctx.ui.confirm = async () => true;
+  await setup();
+  assert.equal(readFileSync(policy, 'utf8'), readFileSync(path.join(agentDir, 'guard.base.jsonc'), 'utf8'));
+  const custom = '{"rules":[{"command":"git push","mode":"never"}]}';
+  writeFileSync(policy, custom);
+  await setup();
+  assert.equal(readFileSync(policy, 'utf8'), custom);
+  assert.equal((await hooks[0]({toolName: 'bash', input: {command: 'git push'}}, ctx)).block, true);
 });

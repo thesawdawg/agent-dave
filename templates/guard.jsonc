@@ -15,7 +15,7 @@
 // catastrophic commands (rm -rf ~, deleting C:\Windows, formatting a disk ...) stops again and
 // runs only if you type RUN.
 {
-  "$schema": "./dave/.pi/guard.schema.json",
+  "$schema": "./guard.schema.json",
 
   // What happens when no rule below matches. The settings:
   //   "ask-before-everything"       ask before every tool call, even reading a file
@@ -146,7 +146,7 @@
   // connection, separate from the model DAVE chats with. Connect it in pi with
   //   /guard judge setup     asks for the address, an optional API key and the model, tests it,
   //                          and saves them to ~/.pi/agent/guard-judge.json (outside this repo)
-  // or from a terminal: ./setup.sh --judge (Windows: setup.ps1 -Judge), which hides the key as you type.
+  // DAVE Core also provides a terminal helper for hidden input. See /dave setup config.
   // It needs a System One endpoint, e.g. Ollama 0.35.1+ with ollama pull clef:27b (POST <url>/v1/systemone).
   // Until a judge is connected, "check" asks you instead.
   "judge": {

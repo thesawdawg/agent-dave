@@ -91,7 +91,7 @@ export async function configure(env = process.env) {
     const githubUrl = read ? serviceUrl(await ask('DAVE_GITHUB_MCP_URL', 'GitHub read-only service URL', old.github?.mcpUrl || 'https://api.githubcopilot.com/mcp/', "GitHub's own read-only service. Press Enter to keep the default; change it only for GitHub Enterprise.")) : '';
     // Part 2: the repository that holds your own copy of DAVE, for draft update pull requests.
     const repository = await ask('DAVE_GITHUB_REPOSITORY', 'Your copy of DAVE as owner/repository (blank to skip)', old.github?.repository || '', maintainHelp());
-    if (repository && !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('GitHub repository must be owner/repository, for example thesawdawg/agent-dave.');
+    if (repository && !/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('GitHub repository must be owner/repository.');
     const base = repository ? await ask('DAVE_GITHUB_BASE', 'Branch for draft pull requests', old.github?.base || 'main', 'The branch I open draft pull requests against. Press Enter for main unless your copy uses another default branch.') : String(old.github?.base || 'main');
     if (!base || /[\s~^:?*\[\\]/.test(base) || base.includes('..') || base.startsWith('-')) throw new Error('Invalid base branch.');
     // Part 3: Redmine — reuse an existing MCP entry (consent), set up DAVE's own connector, or leave off.
@@ -118,7 +118,7 @@ export async function configure(env = process.env) {
       } else if (!pick) pick = String(old.redmine?.existingServer || '');
       if (!pick) throw new Error('Reusing a Redmine MCP needs its exact server ID: set DAVE_REDMINE_EXISTING_MCP or answer the prompt.');
       if (DAVE_MCP_BUILT_INS.includes(pick) || !isReusableMcpServer(servers, pick))
-        throw new Error('Selected MCP entry is missing, disabled, or not reusable in mcp.json — pick another with ./setup.sh --integrations or choose skip.');
+        throw new Error('Selected MCP entry is missing, disabled, or not reusable in mcp.json — rerun configuration to pick another or choose skip.');
       // Only the same previously-selected server carries its project forward; switching means asking fresh.
       project = await ask('DAVE_REDMINE_PROJECT', 'Redmine project identifier', old.redmine?.existingServer === pick ? old.redmine?.project || '' : '');
       existingServer = pick;
@@ -161,7 +161,7 @@ export async function configure(env = process.env) {
     note(tokens.length ? `No tokens were saved. For a service you turned on, export ${tokens.join(' / ')} before you start pi.` : 'No tokens were saved.');
     if (mode === 'existing')
       note(isReusableMcpServer(servers, existingServer) ? `Redmine: existing MCP selected (check /mcp in Pi)` : 'Redmine: selected MCP entry missing or disabled');
-    if (redmineUrl && !redmineMcp) note('Built-in read-only Redmine bridge configured. Its packages are installed next.');
+    if (redmineUrl && !redmineMcp) note(`Before reloading Pi, install the bridge dependencies with npm ci --ignore-scripts --prefix "${fileURLToPath(new URL('../mcp/redmine/', import.meta.url))}"`);
     note('Nothing was connected or started. Reload pi (/reload) after changing settings.');
   } finally { reader?.close(); }
 }

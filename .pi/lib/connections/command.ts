@@ -24,7 +24,7 @@ export async function modelsCommand(words: string[], ui: CommandUi, dir: string 
   }
   if (sub === "check") {
     const g = await gather(dir, { probe });
-    ui.notify(Object.keys(g.models.providers).length ? renderCheck(g).join("\n") : "No model providers in models.json yet. Run setup.sh first.", "info");
+    ui.notify(Object.keys(g.models.providers).length ? renderCheck(g).join("\n") : "No model providers in models.json yet. See /dave setup config.", "info");
     return;
   }
   if (sub !== "update") { ui.notify(`Usage: ${USAGE}`, "warning"); return; }

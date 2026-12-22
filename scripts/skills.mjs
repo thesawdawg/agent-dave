@@ -19,7 +19,7 @@ import {fileURLToPath} from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = JSON.parse(readFileSync(path.join(root, "skills.json"), "utf8"));
-const bundled = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).pi.skills.map(p => path.basename(p));
+const bundled = (JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).pi.skills ?? []).map(p => path.basename(p));
 const agent = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), ".pi/agent");
 const PI_DIR = path.join(agent, "skills");
 const SHARED_DIR = path.join(homedir(), ".agents/skills");

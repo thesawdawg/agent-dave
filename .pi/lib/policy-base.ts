@@ -51,6 +51,7 @@ export function findBase(userText: string, repoDir: string, baseFile: string = B
       return { base, from: "file" };
     } catch { /* an unreadable base falls through to history */ }
   }
+  if (!existsSync(path.join(repoDir, ".git"))) return {from: "none"};
   try {
     const commits = execFileSync("git", ["-C", repoDir, "log", "--format=%H", "--", TEMPLATE], { encoding: "utf8", timeout: 10000 }).trim().split("\n").filter(Boolean);
     let best: { doc: PolicyDoc; commit: string; score: number } | undefined;
@@ -68,6 +69,10 @@ export function findBase(userText: string, repoDir: string, baseFile: string = B
 
 /** The commit that last touched the shipped template — the "version" an upgrade goes to. */
 export function templateVersion(repoDir: string): string {
+  if (!existsSync(path.join(repoDir, ".git"))) {
+    const pkg = JSON.parse(readFileSync(path.join(repoDir, "package.json"), "utf8")) as {version: string};
+    return pkg.version;
+  }
   try {
     return execFileSync("git", ["-C", repoDir, "log", "-1", "--format=%h", "--", TEMPLATE], { encoding: "utf8", timeout: 10000 }).trim() || "current template";
   } catch { return "current template"; }

@@ -4,7 +4,7 @@
 //   node scripts/connections.mjs check [--probe]    read-only report, every provider (nothing is written)
 //   node scripts/connections.mjs update [--probe] [--dry-run] [--yes]
 //                                                   show the changes, ask, back up, then edit models.json and settings.json
-//   node scripts/connections.mjs setup [--ask]      setup.sh's step: applies the saved answer (default: not allowed) and updates;
+//   node scripts/connections.mjs setup [--ask]      applies the saved answer (default: not allowed) and updates;
 //                                                   --ask asks again (setup's E key), DAVE_ALLOW_CONFIG_EDITS=yes|no answers it
 //   node scripts/connections.mjs allow | revoke     give or take back that permission
 //
@@ -40,7 +40,7 @@ async function confirm(question, def) {
 
 async function check() {
   const g = await gather(dir, {probe: flag('--probe')});
-  if (!Object.keys(g.models.providers).length) return say('No model providers in models.json yet. Run setup.sh first.');
+  if (!Object.keys(g.models.providers).length) return say('No model providers in models.json yet. See /dave setup config.');
   renderCheck(g).forEach(l => say(l));
 }
 
