@@ -1,5 +1,9 @@
 # DAVE Guard
 
+## [0.2.0-alpha.7]
+
+Version aligned with Core. Standalone Guard behavior is unchanged.
+
 ## [0.2.0-alpha.6]
 
 Version aligned with Core. Standalone Guard behavior is unchanged.
