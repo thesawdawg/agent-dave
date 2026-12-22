@@ -7,17 +7,11 @@ Build both previews with `node scripts/pack-core.mjs`. It stages reviewed files,
 
 ## Releasing pi-dave to npm
 
-`.github/workflows/release-pi-dave.yml` checks and builds the package, then stages it on npm. A staged version is not public
-until a maintainer approves it with 2FA. The workflow signs in through npm trusted publishing, so there is no npm token to store.
+Merging a new version to `main` releases it. `.github/workflows/release-pi-dave.yml` checks and builds the package, stages it on
+npm, then tags the commit `pi-dave-vX.Y.Z`. A staged version is not public until a maintainer approves it with 2FA. The workflow signs in through npm trusted publishing, so there is no npm token to store.
 
-1. Set the new version in `packages/dave/package.json` and `packages/guard/package.json`, add both changelog entries, commit and push.
-2. Tag that commit and push the tag. It must match the package version.
-
-   ```bash
-   git tag -a pi-dave-v0.2.0-alpha.7 -m "pi-dave 0.2.0-alpha.7"
-   git push origin pi-dave-v0.2.0-alpha.7
-   ```
-
+1. In a pull request, set the new version in `packages/dave/package.json` and `packages/guard/package.json` and add both changelog entries.
+2. Merge it when you are ready to release. Merges that keep a released version do nothing.
 3. When the workflow passes, compare the SHA-256 in its summary with the staged file, then approve it on npmjs.com or here.
 
    ```bash
@@ -26,7 +20,10 @@ until a maintainer approves it with 2FA. The workflow signs in through npm trust
    npm stage approve <stage-id>
    ```
 
-Every version is tagged `latest` while there is no stable release. Once there is one, change `--tag` in the workflow so that
+If a run fails before staging, nothing is tagged. Merge a fix and the same version is tried again. A tag means the version was
+staged, so if you reject it on npm, move on to the next version number. A manual run from the Actions tab only checks and builds.
+
+Every version gets npm's `latest` tag while there is no stable release. Once there is one, change `--tag` in the workflow so that
 alphas stop replacing it. The `vX.Y.Z` tags below belong to the development checkout and do not start this workflow.
 
 ### One-time npm setup

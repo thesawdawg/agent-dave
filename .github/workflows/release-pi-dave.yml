@@ -1,11 +1,12 @@
-# Checks pi-dave and stages it on npm. A maintainer then approves it with 2FA, so nothing here can make a version public.
+# When main has a new pi-dave version, checks it, stages it on npm and tags the commit.
+# A maintainer then approves it with 2FA, so nothing here can make a version public.
 # Setup and release steps: docs/versioning.md
 name: Release pi-dave
 
 on:
   push:
-    tags: ['pi-dave-v*']
-  # A manual run does the checks and builds the package without staging it.
+    branches: [main]
+  # A manual run does the checks and builds the package without staging or tagging it.
   workflow_dispatch:
 
 permissions: {}
@@ -19,7 +20,49 @@ defaults:
     shell: bash
 
 jobs:
+  # Runs on every push to main, so a release that failed is retried by the merge that fixes it.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look for a version that is not released yet
+        id: plan
+        run: |
+          version=$(jq -r .version packages/dave/package.json)
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Unexpected package version: $version"
+            exit 1
+          fi
+          tag="pi-dave-v$version"
+          tagged=$(git ls-remote --tags origin "refs/tags/$tag")
+          published=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/pi-dave/$version")
+          if [ "$published" != 200 ] && [ "$published" != 404 ]; then
+            echo "::error::npm answered $published for pi-dave $version"
+            exit 1
+          fi
+          release=false
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            reason="Manual run: check and build only."
+          elif [ -n "$tagged" ] || [ "$published" = 200 ]; then
+            reason="pi-dave $version is already tagged or on npm. Nothing to release."
+          else
+            release=true
+            reason="Releasing pi-dave $version."
+          fi
+          echo "$reason" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "release=$release"; echo "tag=$tag"; } >> "$GITHUB_OUTPUT"
+
   check:
+    needs: plan
+    if: needs.plan.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -33,14 +76,6 @@ jobs:
         with:
           node-version: 26.13.1
           package-manager-cache: false
-      - name: Match the tag to the package version
-        if: github.ref_type == 'tag'
-        run: |
-          version=$(node -p "require('./packages/dave/package.json').version")
-          if [ "$GITHUB_REF_NAME" != "pi-dave-v$version" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package version $version"
-            exit 1
-          fi
       - name: Install pinned check tools
         run: |
           npm ci --prefix .github/ci --ignore-scripts --no-audit --no-fund
@@ -60,8 +95,8 @@ jobs:
 
   # Only this job can sign in to npm. It runs no repository code and installs nothing.
   stage:
-    if: github.ref_type == 'tag'
-    needs: check
+    needs: [plan, check]
+    if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -79,3 +114,19 @@ jobs:
         run: |
           npm stage publish ./release/pi-dave-*.tgz --tag latest --access public
           echo "Staged. Approve it on npmjs.com or with: npm stage approve <stage-id>" >> "$GITHUB_STEP_SUMMARY"
+
+  # Runs only after staging succeeds, so a failed release leaves no tag and the same version can be retried.
+  tag:
+    needs: [plan, stage]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the staged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" --silent
+          echo "Tagged $GITHUB_SHA as $TAG." >> "$GITHUB_STEP_SUMMARY"
