@@ -1,4 +1,4 @@
-/** Source installation of DAVE, with all integrations enabled. */
+/** Development entry point for DAVE, with all integrations enabled. */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import type { TSchema } from 'typebox';
 import { readFileSync, mkdirSync, existsSync, copyFileSync } from 'node:fs';
@@ -13,7 +13,6 @@ import { reviewerArgs } from '../lib/reviewer.ts';
 import { registerCore } from '../lib/dave-core.ts';
 import { publishPendingBoard } from '../lib/board-store.ts';
 import { ensureInbox, processInbox, readFactoryKey, readSignoffKey } from '../lib/board-inbox.ts';
-import { askCard } from '../lib/question-card.ts';
 import { notifyReadable, renderToolResult } from '../lib/terminal-text.ts';
 import { modelsCommand } from '../lib/connections/command.ts';
 import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, type SkillEntry } from '../lib/skill-visibility.ts';
@@ -26,9 +25,6 @@ import { cveCommand } from '../lib/cve-command.ts';
 import { cveStartup, cveTrackerCommand, type TrackerDeps } from '../lib/cve-tracker-command.ts';
 import { isPiMcpServerName } from '../lib/mcp-server-name.mjs';
 import { yieldToLoadedCopy } from '../lib/single-copy.ts';
-import { compareSemver, formatSemver } from '../lib/version.ts';
-import { installedVersion, latestRelease, runCommand, whatsNew } from '../lib/version-check.ts';
-import { updateAvailable, upgradeResultCard, versionCard, type VersionReport } from '../lib/version-card.ts';
 
 const execAtlasFile = promisify(execFile);
 
@@ -51,29 +47,7 @@ export default function dave(pi: ExtensionAPI): void {
 
   /** Skill names the model is told about, refreshed each prompt, for `skills hide` completion. */
   let skillNames: string[] = [];
-  /** Where this copy of DAVE lives (the package folder), for its version and its setup script. */
   const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-  /** What is installed, what the newest release is, and what changed in between. Only ever run because the user typed /dave version or upgrade. */
-  const checkVersion = async (): Promise<VersionReport> => {
-    const installed = await installedVersion(packageRoot);
-    const latest = await latestRelease(packageRoot, installed.isGit);
-    const newer = 'latest' in latest && compareSemver(latest.latest, installed.version) > 0 ? latest.latest : undefined;
-    return {installed, latest, news: newer ? await whatsNew(packageRoot, installed.version, newer) : []};
-  };
-  const upgrade = async (ctx: ExtensionContext): Promise<void> => {
-    const report = await checkVersion();
-    const newer = updateAvailable(report);
-    if (!newer) return show(ctx, versionCard(report));
-    const tag = `v${formatSemver(newer)}`;
-    if (!report.installed.isGit || report.installed.dirty || report.installed.ahead) return show(ctx, versionCard(report));
-    const card = versionCard(report);
-    const picked = await askCard(ctx as unknown as Parameters<typeof askCard>[0], {...card, tone: card.tone ?? 'ask', options: [{label: `Upgrade to ${tag} now`, kind: 'yes'}, {label: 'Not now', kind: 'no'}], escHint: 'not now'});
-    if (picked !== `Upgrade to ${tag} now`) return;
-    try {
-      const output = await runCommand('env', [`DAVE_REF=${tag}`, 'sh', path.join(packageRoot, 'setup.sh'), '--update'], packageRoot);
-      show(ctx, upgradeResultCard(true, tag, output));
-    } catch (error) { show(ctx, upgradeResultCard(false, tag, error instanceof Error ? error.message : String(error))); }
-  };
   const worldServer = new WorldServer(path.join(packageRoot, 'world'));
   const world = (args: string, ctx: ExtensionContext) => runWorldCommand(args, {
     local: ctx.hasUI && ctx.mode === 'tui',
@@ -198,8 +172,8 @@ export default function dave(pi: ExtensionAPI): void {
       return `Integration settings (data, not permission grants): ${JSON.stringify(integrations)}${reuseBinding}\n`;
     },
     commands: [
-      {name: 'version', help: 'installed version and what is new'},
-      {name: 'upgrade', help: 'upgrade to the newest release'},
+      {name: 'version', help: 'show the local version'},
+      {name: 'upgrade', help: 'show Pi update guidance'},
       {name: 'world', help: 'open the project workshop on this machine'},
       {name: 'repos', help: 'local GitHub repo atlas · repos [OWNER] | map | explain | private | lab'},
       {name: 'models', help: 'model connections · check | update | allow | revoke'},
@@ -257,8 +231,10 @@ export default function dave(pi: ExtensionAPI): void {
       return null;
     },
     async handle(action, words, ctx) {
-      if (action === 'version') show(ctx, versionCard(await checkVersion()));
-      else if (action === 'upgrade') await upgrade(ctx);
+      if (action === 'version' || action === 'upgrade') {
+        const manifest = JSON.parse(readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as {version: string};
+        notifyReadable(ctx, `DAVE development checkout ${manifest.version}. For npm installations run pi update --extensions.`);
+      }
       else if (action === 'models') await modelsCommand(words, {
         confirm: (title, body) => ctx.ui.confirm(title, body),
         notify: (text, level) => notifyReadable(ctx, text, level),
@@ -301,7 +277,7 @@ export default function dave(pi: ExtensionAPI): void {
       else if (action === 'skills') notifyReadable(ctx, skillsCommand(words, (ctx.getSystemPromptOptions() as {skills?: SkillEntry[]}).skills ?? []));
     },
   });
-  const {board, apply, show} = core;
+  const {board, apply} = core;
 
   pi.registerTool({
     name: 'dave_review', label: 'DAVE reviewer',

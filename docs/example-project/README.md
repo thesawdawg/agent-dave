@@ -18,7 +18,7 @@ fixes it step by step on the task board.
 | `.pi/settings.json` | Project settings for pi | Loading DAVE's extensions into a project outside the DAVE folder |
 | `.pi/guard.jsonc` | A complete, self-contained safety policy | Allow rules for the project's own checks, asks for commit, install, push, delete and send |
 | `.pi/checks.json` | The reviewed check profile that `dave_check` runs | Argv lists for `verify` and `afterEdit`; protected so the model cannot edit it |
-| `.pi/mcp.json` | MCP servers for this project | Just `fetch`; integrations such as Redmine are set up per user by `./setup.sh --integrations` |
+| `.pi/mcp.json` | MCP servers for this project | Just `fetch`; integrations such as Redmine are set up per user by `node scripts/configure-dave.mjs` |
 | `.pi/skills/ledger-checks/SKILL.md` | A project skill | Which `dave_task` call to make at each step, and this project's definition of done |
 | `.pi/prompts/fix-bug.md`, `handoff.md` | Prompt templates, run as `/fix-bug …` and `/handoff` | Turning a repeatable routine into a command |
 | `.pi/agents/reviewer.md`, `handoff-writer.md` | Worker definitions (need [pi-subagents](https://pi.dev/packages/pi-subagents)) | Scoping a worker to the tools its job needs |

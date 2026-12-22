@@ -1,13 +1,15 @@
 # Versions, releases and commits
 
 DAVE uses [semver](https://semver.org) (`MAJOR.MINOR.PATCH`) and [Conventional Commits](https://www.conventionalcommits.org).
-The version lives in `package.json`; every version is a git tag `vX.Y.Z`; `CHANGELOG.md` says what changed.
+Package versions live in `packages/dave/package.json` and `packages/guard/package.json`. The two previews currently use the same version so that Core ships the matching Guard. Each has a changelog. The root manifest and tag tooling below track the development checkout separately.
+
+Build both previews with `node scripts/pack-core.mjs`. It stages reviewed files, converts TypeScript to JavaScript for Node and checks each npm archive against the manifest. Verify the archives in isolated Pi profiles before publishing. The metadata directories alone lack runtime files. Both manifests remain private pending review.
 
 ## Commit messages
 
 `type(scope): description`, first line at most 100 characters, types `feat fix docs style refactor perf test build ci chore revert`.
 Add `!` after the type (or a `BREAKING CHANGE:` line in the body) for a breaking change. A `commit-msg` hook rejects anything else;
-`./setup.sh` turns it on in a clone (`git config core.hooksPath .githooks`). Merge, revert and fixup messages git writes itself pass.
+enable it in a clone with `git config core.hooksPath .githooks`. Merge, revert and fixup messages git writes itself pass.
 The same format works with commitizen (`cz commit`, `cz bump`) if you prefer it; nothing here needs it.
 
 ## What bumps the version
@@ -36,17 +38,13 @@ the package version goes up. Make a GitHub Release by hand for major versions on
 
 ## What users see
 
-- `/dave version` compares the installed version with the newest `vX.Y.Z` tag on GitHub (read with `git ls-remote`, no token) and lists what is new.
-  It runs only when typed. If GitHub can't be read (private repo, offline) it says why and stops.
-- `/dave upgrade` shows the same, asks, then runs `setup.sh --update`, which moves the install to the newest tag.
-- The installed version reads `0.2.0`, `0.2.0+4` (4 commits past its tag) or `0.2.0+4-dirty` (and edited), so a changed copy is never mistaken for a release.
-- `install.sh` and `setup.sh --update` use the newest tag. `DAVE_REF=<tag or branch>` picks another; `DAVE_REF=main` follows main.
+`/dave version` reads the installed manifest offline. `/dave upgrade` shows Pi's update command. For an unpinned npm installation, use `pi update --extensions`, restart Pi, then check `/guard policy update`. Local preview directories stay in place until replaced.
 
 ## Version 1.0.0
 
 Not before all of these are true, each done by a user from the command line or terminal UI alone:
 
 1. **Installs cleanly:** the one-line install works on a fresh machine (checklist N).
-2. **Updates cleanly:** `/dave upgrade` from the previous release leaves everything working (checklist P).
+2. **Updates cleanly:** `pi update --extensions` from the previous release leaves everything working (checklist P).
 3. **Passes security checks:** the guard, secrets protection and approval checklists (sections C to E, K, M) pass, and the gaps listed in the roadmap are closed or accepted.
 4. **Performs Sawyer's own set of tasks:** the personal task list, to be written down here before 1.0.0 is cut: _(Sawyer to add)_.

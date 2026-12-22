@@ -4,19 +4,28 @@
 
 Every part of DAVE is a plain file in this repo. Open the folder in VS Code and you can read, and change, all of him.
 
-## Preview DAVE Core for Pi
+## Pi packages
 
-The [standalone package](packages/dave/README.md) includes the board, handoffs and verification. The existing setup scripts still install the full DAVE environment. Guard and the integrations remain in that installation while we prepare separate packages.
+| Local preview | What it loads |
+|---|---|
+| [pi-dave](packages/dave/README.md) | Task board, verification, configuration helpers and Guard |
+| [pi-dave-guard](packages/guard/README.md) | Guard alone, including policy setup and the practice drill |
 
-Run `node scripts/pack-core.mjs` to build an offline npm archive in a new temporary directory. The script stages only the files listed in [the package manifest](packages/dave/package.json) plus the manifest itself. The adjacent `package/` folder is ready for Pi. The metadata folder in this checkout has no runtime files.
+Install [Pi](https://pi.dev) separately. Both packages are private previews. Build them locally from this checkout with Node 22.18+ and npm. The build uses Node’s experimental type stripping API to emit JavaScript for npm installations.
 
-To try Core with a fresh board, open an empty scratch directory and run the following with your generated package path. This disables other extensions, including Guard, for that invocation. Use `/dave setup` to start.
+```sh
+node scripts/pack-core.mjs
+```
+
+Each archive has its own temporary directory with a staged `package/` folder beside it. Use the path for **one** package. To preview in an empty scratch project without other extensions, skills or MCP servers, run
 
 ```sh
 pi --offline --no-mcp --no-extensions --no-skills -e /absolute/path/to/package
 ```
 
-The preview stays private until the npm name, license and archive contents have been reviewed.
+This still uses your Pi account configuration. Use a fresh `PI_CODING_AGENT_DIR` for a separate profile. For a persistent local installation, unpack the selected archive to a stable directory and run `pi install /absolute/path/to/package`. Check `pi list` for old source installations before switching. Loading two copies makes the second one stand aside.
+
+Run `/guard setup` to review policy defaults and `/dave setup` to start using the board. `/dave setup config` prints configuration commands for your installation. Pi manages npm updates through `pi update --extensions`. The former installers now exit with migration instructions.
 
 ## Coding DAVE
 
@@ -40,11 +49,13 @@ Queued ideas do not count. Use `/dave handoff <next action>` to update a handoff
 The same actions are available through `dave_task`. For `switch` and `resume`, pass
 the goal or ID as `value` and the optional outgoing next action as `handoff`.
 
-## The parts
+## The parts in this development checkout
+
+The checkout also contains features under development for optional packages, including World, Repo Atlas, CVE tracking, workers and Android support.
 
 | Robot part | What it is | File |
 |---|---|---|
-| Power supply | The model endpoint | `~/.pi/agent/models.json`, written by `setup.sh` from your endpoint's model list |
+| Power supply | The model endpoint | `~/.pi/agent/models.json`, written by `scripts/connect.mjs` from your endpoint's model list |
 | Brain | Which model, and how hard it thinks | `.pi/settings.json` |
 | ID badge | Who DAVE is and how he works | `AGENTS.md` |
 | Hands | Built-in tools: read, write, edit, bash | built into pi |
@@ -58,17 +69,17 @@ the goal or ID as `value` and the optional outgoing next action as `handoff`.
 | Remote mode | Moved to [manager-dave](https://github.com/thesawdawg/manager-dave): phone control of every agent session on the machine, DAVE included | manager-dave remote control (planned) |
 | Repo atlas | A local browser page of a GitHub owner's repositories (`/dave repos`) | `.pi/lib/repo-atlas*.ts`, page in `repo-atlas/` |
 | Model connections | Check that models exist, tag them by purpose and keep the default valid (asks first) | `scripts/connections.mjs`, see [docs/connections.md](docs/connections.md) |
-| General skills | One copy in agent-skills, installed in setup (asks first); hide any from the model with `/dave skills hide` | `skills.json`, `scripts/skills.mjs`, see [docs/skills.md](docs/skills.md) |
+| General skills | One copy in agent-skills, installed on request; hide any from the model with `/dave skills hide` | `skills.json`, `scripts/skills.mjs`, see [docs/skills.md](docs/skills.md) |
 
 ### Skills
-Every installed skill is listed in the model's prompt on every request, which a small local model pays for each time. DAVE keeps one copy of the general skills, in [thesawdawg/agent-skills](https://github.com/thesawdawg/agent-skills), installs the recommended ones in setup (after asking), and lets you hide any from the model with `/dave skills hide NAME`: see [docs/skills.md](docs/skills.md). Skills that only some projects need live in [skill-packs/](skill-packs/README.md) (the 14 AWS skills are there, off by default) and are switched on in `.pi/settings.json`.
+Every installed skill is listed in the model's prompt on every request, which a small local model pays for each time. DAVE keeps one copy of the general skills, in [thesawdawg/agent-skills](https://github.com/thesawdawg/agent-skills), offers the recommended ones through the skills helper, and lets you hide any from the model with `/dave skills hide NAME`: see [docs/skills.md](docs/skills.md). Skills that only some projects need live in [skill-packs/](skill-packs/README.md) (the 14 AWS skills are there, off by default) and are switched on in `.pi/settings.json`.
 
 Skills are folders in `.pi/skills/`, each with a `SKILL.md` DAVE opens only when a task needs it. To write your own, follow the [skill designer guide](docs/skill-designer.md): a folder in `.pi/skills/` with one `SKILL.md`.
 
 ### MCP servers
 - **fetch** reads any web page ([mcp-server-fetch](https://pypi.org/project/mcp-server-fetch/)).
-- **dave-redmine** (optional) reads Redmine issues. Setup adds it when you run `./setup.sh --integrations`. See [its README](mcp/redmine/README.md).
-  Or **reuse a server you already have**: `./setup.sh --integrations` can bind an existing Redmine-capable MCP entry instead of adding DAVE's own — it lists server names only, you confirm which entry reads the intended instance/project (`DAVE_REDMINE_EXISTING_MCP=<server ID>` for unattended), setup never starts or tests it, touches nothing in the entry, and prompts for no new credential. A missing, disabled or invalid selection is refused before anything is written; the launcher's summary shows `existing MCP selected (check /mcp in Pi)` or `selected MCP entry missing, disabled, or invalid` (configuration only — live access is never probed). The binding is *session guidance*: DAVE uses only the selected server and reports the gap rather than falling back, which is not transport-level enforcement nor permission to connect or write. Reload pi (`/reload`) for it to take effect.
+- **dave-redmine** (optional) reads Redmine issues. Setup adds it when you run `node scripts/configure-dave.mjs`. See [its README](mcp/redmine/README.md).
+  Or **reuse a server you already have**: `node scripts/configure-dave.mjs` can bind an existing Redmine-capable MCP entry instead of adding DAVE's own — it lists server names only, you confirm which entry reads the intended instance/project (`DAVE_REDMINE_EXISTING_MCP=<server ID>` for unattended), setup never starts or tests it, touches nothing in the entry, and prompts for no new credential. A missing, disabled or invalid selection is refused before anything is written; the launcher's summary shows `existing MCP selected (check /mcp in Pi)` or `selected MCP entry missing, disabled, or invalid` (configuration only — live access is never probed). The binding is *session guidance*: DAVE uses only the selected server and reports the gap rather than falling back, which is not transport-level enforcement nor permission to connect or write. Reload pi (`/reload`) for it to take effect.
 
   Pi loads MCP servers natively. Setup does not connect to them, but Pi connects to enabled servers at session startup. Use `/mcp` to confirm the effective entry and its configuration source; a trusted project's `.pi/mcp.json` can override a user-level entry with the same name. Hiding tools limits model access, not startup connections.
 
@@ -134,9 +145,9 @@ Rules catch what you expected. For everything else, the guard can ask a **decisi
 The judge has **its own connection**, separate from the model DAVE chats with. Connect it either way:
 
 - **In pi:** `/guard judge setup` asks for the address (default `http://localhost:11434`), an optional API key (none, an environment variable, or typed), and the model; it lists the decision models it finds there. It tests the judge, saves the connection to `~/.pi/agent/guard-judge.json` (outside the repo, readable only by you), and offers to send commands no rule matches to it (`"otherCommands": "check"`).
-- **From a terminal:** `./setup.sh --judge` (Windows: `setup.ps1 -Judge`) asks the same questions and hides the key as you type.
+- **From a terminal:** `node scripts/connect.mjs --judge` asks the same questions and hides the key as you type.
 
-Then `/guard judge` checks that it answers, `/guard test python3 -c "import os; os.remove('notes.md')"` shows its verdict and probabilities, and `/guard judge off` (or `./setup.sh --forget-judge`) disconnects it.
+Then `/guard judge` checks that it answers, `/guard test python3 -c "import os; os.remove('notes.md')"` shows its verdict and probabilities, and `/guard judge off` (or `node scripts/connect.mjs --forget-judge`) disconnects it.
 
 - **Needs** a System One endpoint, such as Ollama 0.35.1 or newer with `ollama pull clef:27b` (or the smaller `clef-flash`). The guard calls `POST <address>/v1/systemone`; Open WebUI and plain chat endpoints don't serve it. Give the model 16384 tokens of context (Ollama's default is 4096, and the call can't change it); [TROUBLESHOOTING.md](TROUBLESHOOTING.md#the-judges-context-is-too-small) shows the two-line Modelfile.
 - **Fails safe:** an `allow` under `allowAt` (80% by default) becomes ask, and if the judge is down or slow, `ifUnavailable` (ask by default) decides. A loaded judge gets `timeoutMs` (8 s) to answer; when its model has to load first (the first call, or the first after 30 idle minutes), it gets `coldStartMs` (30 s). The guard also starts loading it in the background when a session starts, and lets that load run up to 5 minutes, since Ollama throws away a load that's cut short. With no judge connected, `check` just asks you.
@@ -171,7 +182,7 @@ When one prompt or one session keeps hitting approval cards you already trust, *
 Pick a level, then a scope. A covered call skips the card *and* the model check entirely — the judge and reviewer are never called; the rules alone decide what a bypass may cover. `routine` runs rule/effect asks and checks; your own `ask` rules, the floor and protected files still ask. `asks` runs your ask rules too; the floor and protected files still ask. `all` runs everything that would ask or check. **This prompt** ends when the current agent run does (turned on while idle, it covers the next run); **this session** needs `BYPASS` typed and ends on `/reload`, a model switch, or `/guard bypass off`. Whatever the level, `never` rules still block, built-in protection (secrets, read-only code, guard files needing `RUN`) still holds, and the last-look `RUN` check still runs — a bypass never answers those. A compound command runs only when every asking step is covered; a bypassed call lands in the audit log marked with its level. The footer and `/guard` show `bypass: <level> · <scope>` while it's on.
 
 #### Updating your safety policy
-Setup writes `~/.pi/agent/guard.jsonc` once and never rewrites it, so a new DAVE release can bring a newer [template](templates/guard.jsonc) than the one your policy came from. `/guard policy update` merges them three ways — your file, the shipped template, and the version yours started from (remembered in `~/.pi/agent/guard.base.jsonc`, or matched from the template's history when it's missing). Template changes apply cleanly; rules and settings you changed are kept; where both sides changed the same thing it asks you one at a time, or you can accept all upgrades or keep all yours from the summary card. Your own rules are kept in a marked block, your comments travel with them, and a backup (`guard.jsonc.bak-<time>`) is saved before anything is written — nothing changes without a final **Write it**. `setup.sh --update` runs the same merge in the terminal, or just reports what's waiting when there's no terminal (after `/dave upgrade`); a session that opens with an upgrade waiting says so once, and `/guard` shows it.
+`/guard setup` writes `~/.pi/agent/guard.jsonc` once and never rewrites it, so a new DAVE release can bring a newer [template](templates/guard.jsonc) than the one your policy came from. `/guard policy update` merges them three ways — your file, the shipped template, and the version yours started from (remembered in `~/.pi/agent/guard.base.jsonc`, or matched from the template's history when it's missing). Template changes apply cleanly; rules and settings you changed are kept; where both sides changed the same thing it asks you one at a time, or you can accept all upgrades or keep all yours from the summary card. Your own rules are kept in a marked block, your comments travel with them, and a backup (`guard.jsonc.bak-<time>`) is saved before anything is written — nothing changes without a final **Write it**. Use `/guard policy update` after upgrading to review the changes.
 
 Want it tighter? Each of these is enforced by pi, not by the model:
 
@@ -233,92 +244,21 @@ Deprecated in favour of `/dave cve`; removed in the next version. Human-run comm
 ### When something goes wrong
 **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)** has quick fixes for setup, keys, MCP servers and the guard.
 
-## You'll need
+## Configuring a development checkout
 
-- **Linux or macOS:** `git` and `curl` (and `xz` on Linux). Most machines have them.
-- **VS Code.** On macOS and Windows, setup installs it for you if it's missing, with no admin password. On Linux it needs an administrator (`sudo snap install code --classic` on Ubuntu), so setup tells you if it's missing.
-- **Windows:** PowerShell (built in). `git` helps for cloning; without it, download the repo as a ZIP from GitHub.
-- **A model for DAVE to think with:** a model on your own computer through Ollama, or any OpenAI-compatible endpoint and its API key. [Build your own DAVE](docs/build-your-own.md) covers both.
+Run the same helpers directly from the repository root. They use the Pi agent directory and preserve existing settings for other providers.
 
-Setup installs everything else in your home folder, with no sudo or administrator password: [pi](https://pi.dev) (with its own Node.js), [uv](https://docs.astral.sh/uv/) for the fetch server, and, on Windows, a private copy of Git Bash for pi.
-
-## Install (Linux and macOS)
-
-`setup.sh` is the one installer. It puts DAVE in your user-level pi, so it works in **every** project folder. Two ways to start it, same result:
-
-- **Already cloned?** `git clone git@github.com:thesawdawg/agent-dave && cd agent-dave && ./setup.sh`
-- **Nothing yet?** One command downloads DAVE and runs that same `setup.sh` (`install.sh` only does the download):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/thesawdawg/agent-dave/main/install.sh | sh
-```
-
-To read the script before it runs (a good habit with any `curl | sh`):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/thesawdawg/agent-dave/main/install.sh -o install.sh
-less install.sh && sh install.sh
-```
-
-The one-liner tells you what it will do and asks to continue (`DAVE_YES=1` skips the question). It downloads DAVE into `~/.pi/agent/dave` (`DAVE_REF=<tag>` picks a version, `DAVE_DIR` another folder; it needs `git` and `curl`) and runs `setup.sh` there.
-
-`setup.sh` runs like DAVE booting, and everything it prints sits in a box. A **BIOS** screen comes first: the machine, a power-on self test of the tools setup needs, and where the log goes. Then each **module** loads in its own panel. The panel says what the module lets DAVE do (**ENABLES**), what it changes on your machine (**WRITES**) and what else it needs (**NEEDS**), and its questions are asked inside it. Then a **CONFIG** table shows what the module has set on this machine next to its default (cyan where they differ), and a line says what came online, or what was left out and how to load it later.
-
-Setup asks only for what has no saved value and no safe default (the model endpoint on a first install, whether to install the skills); everything else keeps what you saved, or takes the default. Panels are compact, so each fits a laptop screen: the header names and counts the module, the CONFIG divider names its file, and the countdown runs in the bottom edge (under 32 rows, descriptions are cut to one line). On a terminal, each module stays on screen for 3.5 seconds, counted from when it has finished, with keys to take control:
-
-| Key | What it does |
+| Goal | Command |
 |---|---|
-| **E** | edit the module: its own questions, with the current values as defaults (the endpoint, a judge, model upkeep, skills, the GitHub/Redmine questions, loading the factory or Mission control, manager-dave's hooks) |
-| **F** | open its settings file in `$VISUAL` / `$EDITOR` (nano or vi otherwise). It is backed up first, and a change that no longer parses is pointed out with the command to put the old copy back |
-| **P** | pause, until P or Enter |
-| **Enter** | go on now |
+| Model endpoint | `node scripts/connect.mjs --reconfigure` |
+| Remove the saved endpoint | `node scripts/connect.mjs --forget-key` |
+| Judge connection | `node scripts/connect.mjs --judge` |
+| GitHub, Redmine and worker limits | `node scripts/configure-dave.mjs` |
+| Shared skills | `node scripts/skills.mjs check` then `node scripts/skills.mjs install` |
+| Configure an existing Factory checkout | `node /path/to/dave-factory/bin/dave-factory-build.mjs configure-worker skill-packs/worker --if-needed` |
+| Inspect existing manager-dave hooks | `mdave hooks status` |
 
-After an edit the CONFIG table is shown again and the countdown starts over. `DAVE_SETUP_DWELL=<seconds>` changes the time (`0` turns it off), and without a terminal setup never waits. The header counts the modules and shows a bar that lights up cyan as they come online (yellow when one needs a look, grey when one was left out). Slow commands run behind a spinner, and their full output goes to `~/.local/state/dave/setup.log`, which setup shows from when one fails.
-
-1. **runtime.mod, kernel.mod, webeyes.mod:** install Node.js, pi and uv into your home folder if they're missing (no sudo).
-2. **core.mod:** adds this folder to pi as a package, which loads DAVE's extensions and its `dave`, `coding-task` and `android-files` skills in every project.
-3. **guard.mod:** puts a default safety policy in `~/.pi/agent/guard.jsonc` and DAVE's instructions in `~/.pi/agent/AGENTS.md`, **only if you don't already have them** (if you have an `AGENTS.md`, DAVE's is saved beside it as `AGENTS.dave.md`).
-4. **brain.mod:** asks for your model endpoint and sets a default model.
-5. **repair.mod:** whether DAVE may keep your model list accurate and tagged (default no; **E** asks).
-6. **skills.mod:** checks the skill folders pi reads for clashes, then offers the recommended skills once (a no is remembered), installed as plain folders in the shared `~/.agents/skills` ([details](docs/skills.md)).
-7. **links.mod:** the optional GitHub and Redmine integrations and helper limits, kept as saved or off by default (**E** asks the questions) (the Redmine connector's packages are downloaded only if you turn Redmine on).
-8. **factory.mod** (off by default; **E** loads it): [DAVE Factory](https://github.com/thesawdawg/dave-factory), a second pi package with Dependabot review and merge, tool-builder projects and an 8-bit view of the work. It is cloned into `~/.pi/agent/dave-factory`, or `DAVE_FACTORY_DIR=<path>` uses a copy you already have. Its foreman and world need Node.js 24 or newer.
-9. **control.mod** (off by default, **E** loads it; Linux only, needs tmux): [manager-dave](https://github.com/thesawdawg/manager-dave), one dashboard and phone workspace for every agent session on the machine. It installs from PyPI once manager-dave 1.0 is released there; until then it is cloned over SSH into `~/.pi/agent/manager-dave` (`MDAVE_DIR=<path>` uses your copy) and installed with `uv tool install`. It then shows which agent files its hooks would go in (`mdave hooks status`) and asks before adding them; once it is installed, **E** offers the hooks again.
-10. ends on the **SYSTEM READY** status screen: every module, its state, what it does, and how it is set up or how to load it. Print it again any time with `node scripts/setup-report.mjs` (`--long` adds what each module does).
-
-Load a module later with `./setup.sh --integrations`, `--factory` or `--manager`. Unattended, `DAVE_FACTORY=1`, `DAVE_MANAGER=1` and `DAVE_MANAGER_HOOKS=1` (or `0`) answer the questions. `--update` also updates the copies setup downloaded, and `--uninstall` removes DAVE Factory from pi too (manager-dave stays, since it watches every agent; it says how to remove it).
-
-Then `cd` into any project and run `pi`. A project's own `.pi/guard.jsonc` replaces the default policy entirely (they are never merged); copy `~/.pi/agent/guard.jsonc` into the project to start from it. Update with `~/.pi/agent/dave/setup.sh --update`, remove with `~/.pi/agent/dave/setup.sh --uninstall` (your policy, instructions, notes and model settings stay). GitHub, Redmine, the judge, DAVE Factory and manager-dave are optional: `~/.pi/agent/dave/setup.sh --integrations`, `--judge`, `--factory` and `--manager`.
-
-### Versions and updates
-
-DAVE has [real versions](docs/versioning.md): every release is a `vX.Y.Z` tag, and [CHANGELOG.md](CHANGELOG.md) says what changed and why it matters. In pi, `/dave version` shows what you have and whether GitHub has something newer, with what is new; `/dave upgrade` asks, then updates. Nothing checks in the background. Commit messages follow Conventional Commits, and a hook checks them in a clone.
-
-Running setup again keeps the model connection you already saved (`./setup.sh --reconfigure` asks again).
-
-## Working on DAVE itself
-
-Linux or macOS: `./setup.sh --dev` does everything above, plus commit-message checks and a DAVE profile in VS Code (it opens this folder there at the end).
-
-## Windows
-
-Windows (PowerShell) has its own script, which still works inside this folder only and does not yet have the account-wide steps above:
-
-```powershell
-git clone git@github.com:thesawdawg/agent-dave
-cd agent-dave
-powershell -ExecutionPolicy Bypass -File setup.ps1
-```
-
-Setup asks for the model endpoint's address (press Enter for a local Ollama, `http://localhost:11434`) and your key (press Enter for a local endpoint), checks them, reads the list of models the endpoint offers, and saves the connection in `~/.pi/agent/models.json` (readable only by you; other providers in that file are kept). It never starts pi. As its last step, it opens this folder in VS Code, in its own profile called DAVE: no extensions, and VS Code's built-in AI chat turned off, so DAVE is the only AI in the window. Your usual VS Code setup isn't touched; switch profiles from the gear icon at the bottom left. Then run this in VS Code's terminal (Ctrl + `):
-
-```bash
-pi
-```
-
-Say yes when pi asks to trust the folder; that lets it load `.pi/`. If VS Code didn't open, open it yourself with `code ~/agent-dave` (or File > Open Folder).
-
-Setup is safe to run again. On a shared machine, remove your key when you're done: `./setup.sh --forget-key` (Windows: `powershell -ExecutionPolicy Bypass -File setup.ps1 -ForgetKey`).
+Configure Pi, editors and other tools independently. Personal instructions stay in your own `AGENTS.md`.
 
 ## Docs
 
@@ -335,14 +275,13 @@ Also in `docs/`:
 - **[pi-cli-reference.md](docs/pi-cli-reference.md):** every `pi` command and option.
 
 
-Configure coding integrations with `./setup.sh --integrations` (also included in
-normal setup). It asks for GitHub and Redmine settings and writes personal native
+Configure coding integrations with `node scripts/configure-dave.mjs`. It asks for GitHub and Redmine settings and writes personal native
 Pi MCP configuration without saving tokens. See the
 [setup variables and current limitations](docs/dave-implementation.md#personal-integration-setup).
 
 DAVE also provides `dave_review`, `dave_implement` (isolated Git worktrees), and
 `dave_publish_update` (approved draft PRs via GitHub API). Hub installation is
-opt-in with `DAVE_HUB_VERSION=<reviewed-version> ./setup.sh --hub`. See the
+opt-in with `DAVE_HUB_VERSION=<reviewed-version> node scripts/setup-hub.mjs`. See the
 [completion notes](docs/dave-implementation.md#completion-pass--user-testing-deferred)
 for scope and user-testing requirements. These latest additions are untested.
 
