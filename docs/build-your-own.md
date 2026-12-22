@@ -1,26 +1,8 @@
 # Build your own DAVE
 
-DAVE runs on your own computer. You need two things: this repo, and a model for DAVE to think with. This guide covers both, then what to change first.
-
 ## 1. Get DAVE
 
-Linux or macOS:
-
-```bash
-git clone git@github.com:thesawdawg/agent-dave && cd agent-dave && ./setup.sh
-```
-
-Windows (PowerShell):
-
-```powershell
-git clone git@github.com:thesawdawg/agent-dave
-cd agent-dave
-powershell -ExecutionPolicy Bypass -File setup.ps1
-```
-
-Setup installs pi (with its own Node.js) and uv in your home folder, with no administrator password. Then it asks for a **model endpoint address** (the default is a local Ollama) and a **key**. Pick one of the two options below before you run it.
-
-Setup is safe to run again. Run it any time you switch to a different model address.
+Follow [the Pi package instructions](../README.md#pi-packages). Core uses your existing Pi models. To add an endpoint, run `/dave setup config` and use the printed model configuration command in your terminal. From a development checkout the equivalent is `node scripts/connect.mjs --reconfigure`.
 
 ## 2. Pick a brain
 
@@ -60,13 +42,7 @@ pi also supports many hosted providers directly. See [pi's provider docs](https:
 
 ## 3. Start DAVE
 
-Setup opens DAVE's folder in VS Code as its last step, in a clean profile called DAVE (no extensions, built-in AI chat off). If it isn't open, run `code ~/agent-dave`. Then, in VS Code's terminal (Ctrl + `):
-
-```bash
-pi
-```
-
-Say yes when pi asks to trust the folder; that lets it load `.pi/`, where DAVE's settings, skills, MCP servers and guard live. Then say hello, and check `/model` shows the brain you picked.
+Start Pi in a trusted project. Run `/model` to choose your model, `/guard setup` to configure approvals and `/dave setup` to start your first task.
 
 Something not working? See [TROUBLESHOOTING.md](../TROUBLESHOOTING.md).
 
@@ -93,4 +69,4 @@ More to read:
 - Only install skills, extensions and packages you've read. They can tell DAVE to run commands or change files.
 - Keep student, patron and other private records out of any AI tool your institution hasn't approved for them.
 - Use git as your undo button: commit before you let DAVE change a lot of files.
-- On a shared computer, remove your key when you're done: `./setup.sh --forget-key` (Windows: `setup.ps1 -ForgetKey`).
+- On a shared computer, remove your key when you're done: use the printed `connect.mjs` path with `--forget-key`.

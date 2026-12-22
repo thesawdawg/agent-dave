@@ -56,8 +56,8 @@ Native configuration reference: https://pi.dev/docs/latest/mcp
 
 ## Personal integration setup
 
-Run `./setup.sh --integrations` to configure coding services without rerunning
-installers or model setup. Normal `./setup.sh` also includes this step.
+Run `node scripts/configure-dave.mjs` to configure coding services without rerunning
+installers or model setup.
 Settings go to `$PI_CODING_AGENT_DIR/dave.json` (default `~/.pi/agent/dave.json`),
 with native MCP entries merged into the adjacent `mcp.json`. Files are private
 (mode 0600); tokens are never collected or saved. DAVE loads the repository,
@@ -169,7 +169,7 @@ installation, model runs or publication were performed for this pass.
   content identities allow duplicate-PR reuse; conflicting existing branch trees
   are never overwritten. It does not install or activate packages. Supplied
   verification is a user/model record, not independently executed proof.
-- `.pi/baseline.json` declares the Pi pin and native transport. `./setup.sh --hub`
+- `.pi/baseline.json` declares the Pi pin and native transport. `node scripts/setup-hub.mjs`
   installs exact Pi/Hub versions into `.dave/tools`, with strict npm peer checks
   and lifecycle scripts disabled. Set `DAVE_HUB_VERSION` or `baseline.hub` to a
   reviewed compatible version; no compatible Hub pin has been verified yet.

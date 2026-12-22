@@ -10,7 +10,7 @@ DAVE no longer carries copies of the general skills. They live in
 
 | Group | Skills | Installed by |
 |---|---|---|
-| `recommended` | accessibility-audit, code-review, dependabot-validator, dogfood, memory, ollama-delegate, pr-grill-me, rest-graphql-debug, system-one | `setup.sh` step 8, after asking |
+| `recommended` | accessibility-audit, code-review, dependabot-validator, dogfood, memory, ollama-delegate, pr-grill-me, rest-graphql-debug, system-one | `node scripts/skills.mjs install` after approval |
 | `extras` | commit-documentor, cloudflare-temporary-deploy | `node scripts/skills.mjs install extras` |
 | `planning` | ideator, constructor, datasecurer, app-design | `node scripts/skills.mjs install planning` |
 
