@@ -20,14 +20,16 @@ Use `/dave resume <id>` to return to a paused task. Tab completion offers task I
 
 ## Setup dashboard
 
-Open `/dave setup` again at any time. Use the arrow keys and Enter to choose a section. Esc backs out of the current menu. Changes are saved as you make them. Opening the dashboard reads local settings without starting services, probing providers or running checks.
+Open `/dave setup` again at any time. The terminal shows up to five choices at once. Scroll with the arrow keys or Page Up and Page Down. Enter opens the selected section. Esc returns to the previous menu with your selection preserved. Reports stay open until you press Enter or Esc.
+
+Opening the dashboard reads local settings without starting services, probing providers or running checks. Each change takes effect when you make it.
 
 | Shortcut | What you can do |
 |---|---|
 | `/dave setup guided` | Walk through the four first-run steps. Skip any you already completed. |
 | `/dave setup status` | Print a read-only summary. Headless sessions get this view automatically. |
 | `/dave setup task` | Start a task or view the active one. |
-| `/dave setup guard` | Create a personal policy after review or see how to adjust an existing one. |
+| `/dave setup guard` | Create a personal policy or review the active rules, approval level, reviewer settings and user policy updates. Choose whether to change the level for this session or save it in the indicated policy. |
 | `/dave setup models` | Select a model for this session or manage permission for reviewed model file updates. |
 | `/dave setup board` | See the board location and default priority, or change the project's soft limit on open tasks. |
 | `/dave setup checks` | Review a profile or create a starter for Node or Python. Existing profiles stay intact. |

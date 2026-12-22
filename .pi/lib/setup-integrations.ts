@@ -3,6 +3,7 @@ import type {ExtensionContext} from '@earendil-works/pi-coding-agent';
 import {mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
+import {setupChoice} from './setup-menu.ts';
 import {agentDir} from './connections/files.ts';
 import {githubServer, ownsRedmine, readJson, redmineCandidates, saveJson} from '../../scripts/integration-settings.mjs';
 
@@ -55,14 +56,14 @@ export async function setupIntegrations(ctx: ExtensionContext, helper: string): 
   const git = github.mcpUrl ? 'Disable DAVE GitHub access' : 'Configure GitHub read-only access';
   const advanced = 'Custom endpoints, Redmine bridge and worker limits';
   const options = [reuse, ...(redmine.existingServer || redmine.url ? [forget] : []), git, advanced, 'Back'];
-  const selected = await ctx.ui.select('Personal integrations · setup never starts a server', options);
+  const selected = await setupChoice(ctx, 'Personal integrations · setup never starts a server', options);
   let review: string;
   if (selected === advanced) return helper;
   if (selected === reuse || selected === forget) {
     let id = '';
     if (selected === reuse) {
       if (!candidates.length) return `No reusable servers in your Pi profile.\n${helper}`;
-      const pick = await ctx.ui.select('Choose the server that serves your Redmine project', candidates);
+      const pick = await setupChoice(ctx, 'Choose the server that serves your Redmine project', candidates);
       if (!pick || !candidates.includes(pick)) return '';
       id = pick;
     }

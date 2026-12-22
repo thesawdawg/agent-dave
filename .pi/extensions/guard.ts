@@ -11,7 +11,7 @@
 // which answers allow, ask or never with a probability for each. See "judge" in guard.jsonc.
 // The judge has its own connection, separate from the model DAVE chats with. Set it up in pi
 // with /guard judge setup. It's saved to ~/.pi/agent/guard-judge.json.
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { yieldToLoadedCopy } from "../lib/single-copy.ts";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { askCard, hiddenCount, plainPrompt, type CardContext, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
@@ -45,7 +45,8 @@ import {
 import { decide as decideCall, HARMLESS, READS, SHELLS, WRITES } from "../lib/guard-decide.ts";
 import { fileURLToPath } from "node:url";
 import { BASE_FILE, findBase, templateVersion } from "../lib/policy-base.ts";
-import { setupPolicy } from "../lib/guard-setup.ts";
+import { setupDetails } from "../lib/setup-menu.ts";
+import { guardMenu, registerGuardSetup, setupPolicy } from "../lib/guard-setup.ts";
 import { applyUpgrade, describeKey, loosens, planUpgrade, previewLines, readPolicy, type Choice, type Item } from "../lib/policy-merge.ts";
 import { writeUpgrade } from "../lib/policy-write.ts";
 import { bypassCovers, LEVEL_HELP, onAgentEnd, onAgentStart, onModelChange, startBypass, type BypassLevel, type BypassScope, type BypassState } from "../lib/guard-bypass.ts";
@@ -1000,13 +1001,19 @@ export default function (pi: ExtensionAPI) {
     }), { explain });
     if (!picked) return undefined;
     if (picked === "Back") return "back";
-    const dial = picked as Dial;
+    return confirmDial(ctx, config, picked as Dial, false, explain);
+  }
+
+  // Setup and the approval card must use the same risk warnings, typed confirmations and audit log.
+  async function confirmDial(ctx: ExtensionContext, config: Config, dial: Dial, setup: boolean, explain?: ExplainButton): Promise<"changed" | "back" | undefined> {
+    const question = (card: Parameters<typeof approval>[0]): QuestionCard => setup
+      ? {...approval(card), title: "Guard · approval level", escHint: "keep current level"} : approval(card);
     const view = modelsView(config, ctx);
     const after = riskFor(view, config.models, dial);
     let needed = confirmNeeded(riskFor(view, config.models), after);
     if (dial === WHEEL && (needed === "none" || needed === "enter")) needed = "yes";
     if (needed === "yes" || needed === "RUN") {
-      const sure = await askCard(ctx, approval({
+      const sure = await askCard(ctx, question({
         tone: "danger", lead: dial === WHEEL ? "Let DAVE take the wheel?" : `Let a model review calls under ${dial}?`, blocks: [],
         note: [dial === WHEEL ? WHEEL_WARNING : "", describeRisk(after), reviewerHint(view, dial)].filter(Boolean).join("\n\n"),
         options: [{ label: needed === "RUN" ? "Continue, then type RUN" : "Yes, I accept this", kind: "yes" }, BACK],
@@ -1015,7 +1022,7 @@ export default function (pi: ExtensionAPI) {
       if (sure === "Back") return "back";
       if (needed === "RUN" && ((await ctx.ui.input("Type RUN to accept this setting. Anything else closes this card and keeps the current dial.", "")) || "").trim() !== "RUN") return undefined;
     }
-    const scope = await askCard(ctx, approval({
+    const scope = await askCard(ctx, question({
       lead: `Set the dial to ${dial}?`,
       blocks: [],
       details: [["effect", DIAL_HELP[dial]]],
@@ -1023,9 +1030,22 @@ export default function (pi: ExtensionAPI) {
     }), { explain });
     if (!scope) return undefined;
     if (scope === "Back") return "back";
+    if (setup) {
+      const current = load(ctx.cwd).config;
+      if (current.source !== config.source || current.dial !== config.dial || current.models !== config.models) {
+        await setupDetails(ctx, "Guard", "Settings changed. Review the current policy before trying again.");
+        return;
+      }
+    }
     if (scope.startsWith("Save in ")) {
       try { setDial(effectiveFile(ctx.cwd), dial); dialOverride = undefined; cache = undefined; }
-      catch (err) { notifyReadable(ctx, `guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}); using it for this session only.`, "warning"); dialOverride = dial; }
+      catch (err) {
+        if (setup) {
+          await setupDetails(ctx, "Guard", "Could not save this level. Check the policy format and file permissions.");
+          return;
+        }
+        notifyReadable(ctx, `guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}); using it for this session only.`, "warning"); dialOverride = dial;
+      }
     } else dialOverride = dial;
     verdicts.clear();
     record(config, ctx, { event: "setting", what: "dial", from: config.dial, to: dial, scope: scope === "This session" ? "session" : "saved", level: after.level });
@@ -1486,8 +1506,9 @@ export default function (pi: ExtensionAPI) {
   }
 
   /** /guard policy update: merge the user policy onto the newest template, all confirmed first. */
-  async function policyUpdate(ctx: any): Promise<void> {
-    const say = (s: string, level: "info" | "warning" = "info") => notifyReadable(ctx, s, level);
+  async function policyUpdate(ctx: ExtensionContext, setup = false): Promise<void> {
+    const say = (s: string, level: "info" | "warning" = "info") =>
+      setup ? setupDetails(ctx, "Guard · policy update", s) : notifyReadable(ctx, s, level);
     if (!ctx.hasUI) return say("guard: run /guard policy update interactively in Pi.", "warning");
     if (mtimeOf(USER_CONFIG) < 0) return say(`guard: there is no ${USER_SOURCE} to update.`, "warning");
     const mine = readPolicy(readFileSync(USER_CONFIG, "utf8"));
@@ -1720,6 +1741,15 @@ export default function (pi: ExtensionAPI) {
     }
     return null;
   }
+
+  registerGuardSetup(pi, ctx => guardMenu(ctx, REPO_DIR, {
+    current() {
+      const { config, problems } = load(ctx.cwd);
+      return {config, session: !!dialOverride, active: !on ? "off" : bypass ? bypassText(bypass) : "on", warnings: problems.length};
+    },
+    async change(config, dial) { await confirmDial(ctx, config, dial, true); },
+    update: () => policyUpdate(ctx, true),
+  }));
 
   pi.registerCommand("guard", {
     description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard share, /guard bypass [routine|asks|all] [prompt|session] | off, /guard policy update, /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard drill [lan|stop], /guard off|on",

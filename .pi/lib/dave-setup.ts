@@ -8,7 +8,10 @@ import {loadProfile, PROFILE_FILE} from './checks.ts';
 import {modelsCommand} from './connections/command.ts';
 import {readConsent} from './connections/files.ts';
 import {policyFiles} from './guard-config.ts';
-import {setupPolicy} from './guard-setup.ts';
+import {openGuardSetup} from './guard-setup.ts';
+import {setupChoice, setupDetails} from './setup-menu.ts';
+import {boardCard} from './board-card.ts';
+import {plainPrompt} from './question-card.ts';
 import {integrationStatus, setupIntegrations} from './setup-integrations.ts';
 import {readHidden, skillsCommand, type SkillEntry} from './skill-visibility.ts';
 import {notifyReadable} from './terminal-text.ts';
@@ -97,18 +100,18 @@ async function models(pi: ExtensionAPI, ctx: Context): Promise<void> {
   const change = editing ? 'Revoke model file edits' : 'Allow reviewed model file edits';
   const choose = 'Choose a model for this session';
   const configure = 'Connect a provider or judge in a terminal';
-  const pick = await ctx.ui.select('Pi models · local catalog', [choose, change, configure, 'Back']);
-  if (pick === configure) return notifyReadable(ctx, configurationGuide());
+  const pick = await setupChoice(ctx, 'Pi models · local catalog', [choose, change, configure, 'Back']);
+  if (pick === configure) return setupDetails(ctx, 'Model connections', configurationGuide());
   if (pick === choose) {
     const available = ctx.modelRegistry.getAvailable();
-    if (!available.length) return notifyReadable(ctx, 'No available models. Use /login or /dave setup config.');
+    if (!available.length) return setupDetails(ctx, 'Pi models', 'No available models. Use /login or /dave setup config.');
     const names = available.map(modelLabel);
-    const selected = await ctx.ui.select('Session model', names);
+    const selected = await setupChoice(ctx, 'Session model', names);
     if (!selected) return;
     const model = available[names.indexOf(selected)];
     if (!model || !await ctx.ui.confirm('Switch Pi model?',
       `Use ${selected} for this session. Pi checks its configured credentials. Future prompts can share conversation history and task context with this provider.`)) return;
-    if (!await pi.setModel(model)) return notifyReadable(ctx, 'Pi could not select that model. Check /login.', 'warning');
+    if (!await pi.setModel(model)) return setupDetails(ctx, 'Pi models', 'Pi could not select that model. Check /login.');
     notifyReadable(ctx, `Selected ${selected}.`);
   } else if (pick === change) {
     if (!await ctx.ui.confirm(change + '?', editing
@@ -125,9 +128,9 @@ async function skills(ctx: Context): Promise<void> {
   const loaded = loadedSkills(ctx);
   const hidden = readHidden();
   const names = [...new Set([...loaded.map(s => s.name), ...hidden])].sort();
-  if (!names.length) return notifyReadable(ctx, 'No skills found. See /dave setup config for shared skills.');
+  if (!names.length) return setupDetails(ctx, 'Skills', 'No skills found. See /dave setup config for shared skills.');
   const options = names.map(name => `${hidden.includes(name) ? 'Show' : 'Hide'}  ${label(name)}`);
-  const choice = await ctx.ui.select('Skills in model prompts · /skill:NAME stays available', options);
+  const choice = await setupChoice(ctx, 'Skills in model prompts · /skill:NAME stays available', options);
   if (!choice) return;
   const index = options.indexOf(choice);
   if (index < 0 || !await ctx.ui.confirm(choice + '?', 'Save this preference in your personal dave.json for all projects. It takes effect on the next prompt.')) return;
@@ -139,13 +142,13 @@ async function checks(ctx: Context, project: Project): Promise<void> {
   const file = path.join(ctx.cwd, PROFILE_FILE);
   const {profile, problem} = loadProfile(ctx.cwd);
   if (problem || (!profile && existsSync(file)))
-    return notifyReadable(ctx, 'Repair .pi/checks.json before running checks. The existing file was left intact.', 'warning');
+    return setupDetails(ctx, 'Project checks', 'Repair .pi/checks.json before running checks. The existing file was left intact.');
   if (profile) {
     const mode = project.checks === 'confirm' ? 'Core asks before each run and skips afterEdit.' :
       `This checkout also runs ${profile.afterEdit.length} afterEdit checks automatically.`;
-    notifyReadable(ctx, [
+    await setupDetails(ctx, 'Project checks', [
       `${PROFILE_FILE} · ${profile.verify.length} verification checks · timeout ${profile.timeoutMs / 1000}s`,
-      ...profile.verify.map(check => label(check.name)), mode,
+      ...profile.verify.map((check, index) => `${index + 1}. ${label(check.name)}`), mode,
       'Review the commands in the file before using /dave check. Output may reach your model.',
     ].join('\n'));
     return;
@@ -155,10 +158,10 @@ async function checks(ctx: Context, project: Project): Promise<void> {
     {name: 'Node tests', argv: ['node', '--test']},
     {name: 'Python unittest', argv: ['python', '-m', 'unittest', 'discover']},
   ];
-  const pick = await ctx.ui.select(`No ${PROFILE_FILE} · choose a starter or keep manual evidence`,
+  const pick = await setupChoice(ctx, `No ${PROFILE_FILE} · choose a starter or keep manual evidence`,
     ['Keep manual evidence', ...presets.map(check => check.name)]);
   const check = presets.find(item => item.name === pick);
-  if (!check) { if (pick) notifyReadable(ctx, manual); return; }
+  if (!check) { if (pick) await setupDetails(ctx, 'Manual evidence', manual); return; }
   const text = JSON.stringify({verify: [check]}, null, 2) + '\n';
   const when = project.checks === 'confirm' ? 'Core asks before running it.' : 'The model can run this check without another prompt.';
   if (!await ctx.ui.confirm('Create project checks?',
@@ -174,7 +177,10 @@ async function openSection(key: string, pi: ExtensionAPI, ctx: Context, project:
   const {state, config} = project.board;
   switch (key) {
     case 'task': {
-      if (state.task) return project.show('status');
+      if (state.task) {
+        const card = boardCard(state, {action: 'status'});
+        return setupDetails(ctx, 'Task board', plainPrompt({...card, tone: card.tone ?? 'info'}));
+      }
       const goal = (await ctx.ui.input('Task goal · saved in .dave/ and shared with your model', 'Leave blank to skip'))?.trim();
       if (!goal) return;
       await project.apply('start', goal);
@@ -192,20 +198,16 @@ async function openSection(key: string, pi: ExtensionAPI, ctx: Context, project:
       project.show('limit');
       return;
     }
-    case 'guard':
-      if (!pi.getCommands?.().some(command => command.name === 'guard'))
-        return notifyReadable(ctx, 'The /guard command is unavailable. Enable the Guard extension in Pi and reload.', 'warning');
-      return notifyReadable(ctx, await setupPolicy(packageRoot, ctx));
+    case 'guard': return openGuardSetup(pi, ctx, packageRoot);
     case 'checks': return checks(ctx, project);
     case 'models': return models(pi, ctx);
     case 'skills': return skills(ctx);
     case 'integrations': {
       const message = await setupIntegrations(ctx, configurationGuide());
-      if (message) notifyReadable(ctx, message);
+      if (message) await setupDetails(ctx, 'Integrations', message);
       return;
     }
-    case 'config': return notifyReadable(ctx, configurationGuide());
-    case 'help': return notifyReadable(ctx, guide);
+    case 'config': return setupDetails(ctx, 'Terminal commands', configurationGuide());
   }
 }
 
@@ -219,7 +221,7 @@ async function guided(pi: ExtensionAPI, ctx: Context, project: Project): Promise
       'Task context is shared with your model. Keep secrets out of tasks and add .dave/ to your project ignore rules.'],
   ];
   for (const [index, [key, action, detail]] of steps.entries()) {
-    const pick = await ctx.ui.select(`DAVE setup · ${index + 1}/${steps.length}\n${detail}`, [action, 'Skip', 'Finish here']);
+    const pick = await setupChoice(ctx, `DAVE setup · ${index + 1}/${steps.length}\n${detail}`, [action, 'Skip', 'Finish here']);
     if (pick === 'Skip') continue;
     if (pick !== action) return;
     await openSection(key, pi, ctx, project);
@@ -235,8 +237,10 @@ export async function runSetup(pi: ExtensionAPI, ctx: Context, words: string[], 
   if (words.length > 1 || (section && !setupSections.some(item => item.name === section))) {
     return notifyReadable(ctx, `Use /dave setup [${setupSections.map(item => item.name).join(' | ')}]`, 'warning');
   }
-  if (section === 'help' || section === 'config') return openSection(section, pi, ctx, project);
-  const title = 'DAVE setup · choose a section · Esc to close';
+  if (section === 'help') return notifyReadable(ctx, guide);
+  if (section === 'config') return notifyReadable(ctx, configurationGuide());
+  const title = 'DAVE setup';
+  let focus = 0;
   const start = 'Guided setup   Guard, model, checks and task';
   do {
     let key = section;
@@ -244,10 +248,13 @@ export async function runSetup(pi: ExtensionAPI, ctx: Context, words: string[], 
       const rows = await dashboard(pi, ctx, project);
       const options = rows.map(row => row.title);
       if (!ctx.hasUI || section === 'status') {
-        notifyReadable(ctx, ['DAVE setup', ...options, '', guide].join('\n'));
+        const hint = section === 'status' ? 'Use /dave setup <section> to open it or /dave setup help for the workflow.' : guide;
+        notifyReadable(ctx, ['DAVE setup', ...options, '', hint].join('\n'));
         return;
       }
-      const choice = await ctx.ui.select(title, [start, ...options, 'Done']);
+      const menu = [start, ...options, 'Done'];
+      const choice = await setupChoice(ctx, title, menu, focus);
+      if (choice) focus = menu.indexOf(choice);
       key = choice === start ? 'guided' : rows.find(row => row.title === choice)?.key ?? '';
     }
     if (!key) return;
@@ -257,7 +264,7 @@ export async function runSetup(pi: ExtensionAPI, ctx: Context, words: string[], 
     } catch (error) {
       // Provider errors and JSON parse errors may contain credentials. Only board errors are shown directly.
       if (key === 'task' || key === 'board') throw error;
-      notifyReadable(ctx, `Could not complete ${key} setup. Check the settings files and permissions before retrying.`, 'warning');
+      await setupDetails(ctx, 'DAVE setup', `Could not complete ${key} setup. Check the settings files and permissions before retrying.`);
     }
   } while (!section);
 }

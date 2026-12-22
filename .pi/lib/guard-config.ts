@@ -2,6 +2,7 @@
 // the decision logic works on, extracted from .pi/extensions/guard.ts so both are readable alone.
 import { readFileSync, statSync, writeFileSync, mkdirSync, chmodSync, rmSync } from "node:fs";
 import os from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { globRe, type Span } from "./guard-command.ts";
 import { validPattern, type GuardPattern } from "./guard-pattern.ts";
@@ -286,8 +287,22 @@ export function toolMatches(pattern: string, name: string): boolean {
 
 // Switch "dial" and "otherCommands" in guard.jsonc, keeping its comments.
 export function setDial(file: string, dial: Dial): void {
-  const text = readFileSync(file, "utf8").replace(/^([ \t]*)"dial"[ \t]*:[ \t]*"[a-z-]*"/m, `$1"dial": "${dial}"`);
-  writeFileSync(file, /"dial"[ \t]*:/.test(text) ? text : text.replace(/\{/, `{\n  "dial": "${dial}",`));
+  const text = readFileSync(file, "utf8");
+  const before = parseJsonc(text) as Record<string, unknown>;
+  if (before.dial === dial) return;
+  // A policy can occupy one line. Verify that a match was a real top-level setting
+  // before writing, since comments and nested objects can also contain "dial".
+  const expected = {...before, dial};
+  const pattern = Object.hasOwn(before, "dial") ? /"dial"\s*:\s*"[a-z-]*"/g : /\{/g;
+  for (const match of text.matchAll(pattern)) {
+    const value = match[0] === "{" ? `{\n  "dial": "${dial}",` : `"dial": "${dial}"`;
+    const next = text.slice(0, match.index) + value + text.slice(match.index + match[0].length);
+    try { if (!isDeepStrictEqual(parseJsonc(next), expected)) continue; }
+    catch { continue; }
+    writeFileSync(file, next);
+    return;
+  }
+  throw new Error("Could not locate the approval level in the policy. The file was left intact.");
 }
 
 export function setOtherCommands(file: string, value: Mode | undefined): void {

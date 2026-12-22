@@ -1,5 +1,10 @@
 # DAVE Core
 
+## [0.2.0-alpha.4]
+
+- Show up to five setup choices in the terminal, keep reports open and restore the selected row on return.
+- Open Guard settings from the dashboard for existing project and user policies.
+
 ## [0.2.0-alpha.3]
 
 - Add the `/dave setup` dashboard, a skippable guided tour and read-only status.
