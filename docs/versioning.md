@@ -3,7 +3,44 @@
 DAVE uses [semver](https://semver.org) (`MAJOR.MINOR.PATCH`) and [Conventional Commits](https://www.conventionalcommits.org).
 Package versions live in `packages/dave/package.json` and `packages/guard/package.json`. The two previews currently use the same version so that Core ships the matching Guard. Each has a changelog. The root manifest and tag tooling below track the development checkout separately.
 
-Build both previews with `node scripts/pack-core.mjs`. It stages reviewed files, converts TypeScript to JavaScript for Node and checks each npm archive against the manifest. Verify the archives in isolated Pi profiles before publishing. Publish the reviewed Core tarball. The metadata directories alone lack runtime files. Standalone Guard remains private for a separate release.
+Build both previews with `node scripts/pack-core.mjs`. It stages reviewed files, converts TypeScript to JavaScript for Node and checks each npm archive against the manifest. Verify the archives in isolated Pi profiles before publishing. Release Core as described in [Releasing pi-dave to npm](#releasing-pi-dave-to-npm). The metadata directories alone lack runtime files. Standalone Guard remains private for a separate release.
+
+## Releasing pi-dave to npm
+
+`.github/workflows/release-pi-dave.yml` checks and builds the package, then stages it on npm. A staged version is not public
+until a maintainer approves it with 2FA. The workflow signs in through npm trusted publishing, so there is no npm token to store.
+
+1. Set the new version in `packages/dave/package.json` and `packages/guard/package.json`, add both changelog entries, commit and push.
+2. Tag that commit and push the tag. It must match the package version.
+
+   ```bash
+   git tag -a pi-dave-v0.2.0-alpha.7 -m "pi-dave 0.2.0-alpha.7"
+   git push origin pi-dave-v0.2.0-alpha.7
+   ```
+
+3. When the workflow passes, compare the SHA-256 in its summary with the staged file, then approve it on npmjs.com or here.
+
+   ```bash
+   npm stage list pi-dave
+   npm stage download <stage-id>
+   npm stage approve <stage-id>
+   ```
+
+Every version is tagged `latest` while there is no stable release. Once there is one, change `--tag` in the workflow so that
+alphas stop replacing it. The `vX.Y.Z` tags below belong to the development checkout and do not start this workflow.
+
+### One-time npm setup
+
+Do this once the workflow is on GitHub and you are ready to release. npm drops the connection if its first publish does not succeed within two days.
+
+```bash
+npm trust github pi-dave --file release-pi-dave.yml --repo thesawdawg/agent-dave --allow-stage-publish
+```
+
+After the first release works, choose **Require two-factor authentication and disallow tokens** under the package's
+**Settings → Publishing access** on npmjs.com.
+
+The check tools are pinned in `.github/ci`. Update that Pi version when DAVE starts to depend on a newer one.
 
 ## Commit messages
 

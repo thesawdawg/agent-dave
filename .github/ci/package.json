@@ -1,0 +1,10 @@
+{
+  "name": "agent-dave-ci",
+  "private": true,
+  "description": "Pinned tools for release checks. Kept apart so installing DAVE never pulls them in.",
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

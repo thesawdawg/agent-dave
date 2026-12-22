@@ -4,7 +4,8 @@
  * borrows a tsc (the repo's node_modules/.bin, PATH, or the newest npx cache) and points
  * module resolution at the installed Pi release's own node_modules — where
  * @earendil-works/*, typebox and @types/node already live — via a temporary tsconfig,
- * instead of symlinking packages into the repo.
+ * instead of symlinking packages into the repo. With no Pi release installed (the release
+ * workflow), it uses the repo's node_modules.
  */
 import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
@@ -41,12 +42,11 @@ function findTsc() {
 
 function findPiModules() {
   const releases = path.join(home, '.pi', 'agent', 'install', 'releases');
-  if (!existsSync(releases)) return;
-  const dirs = readdirSync(releases, {withFileTypes: true}).filter(d => d.isDirectory()).map(d => d.name).sort(cmpVer);
-  for (let i = dirs.length - 1; i >= 0; i--) {
-    const nm = path.join(releases, dirs[i], 'node_modules');
-    if (existsSync(path.join(nm, '@earendil-works', 'pi-coding-agent')) && existsSync(path.join(nm, '@types', 'node'))) return nm;
-  }
+  const installed = existsSync(releases)
+    ? readdirSync(releases, {withFileTypes: true}).filter(d => d.isDirectory()).map(d => d.name).sort(cmpVer).reverse()
+    : [];
+  return [...installed.map(name => path.join(releases, name, 'node_modules')), path.join(repo, 'node_modules')]
+    .find(nm => existsSync(path.join(nm, '@earendil-works', 'pi-coding-agent')) && existsSync(path.join(nm, '@types', 'node')));
 }
 
 const tsc = findTsc();
@@ -56,7 +56,7 @@ if (!tsc) {
 }
 const piModules = findPiModules();
 if (!piModules) {
-  console.error('strict types: no installed Pi release found under ~/.pi/agent/install/releases');
+  console.error('strict types: no Pi release found under ~/.pi/agent/install/releases or in the repo node_modules');
   process.exit(2);
 }
 

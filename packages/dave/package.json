@@ -7,6 +7,11 @@
     "name": "thesawdawg",
     "url": "https://github.com/thesawdawg"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thesawdawg/agent-dave.git",
+    "directory": "packages/dave"
+  },
   "description": "Persistent task boards, verification checks and configurable tool approvals with DAVE Core and Guard for Pi.",
   "keywords": [
     "pi-package",
