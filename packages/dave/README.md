@@ -4,7 +4,9 @@ Keep a task board across sessions, switch focus without losing your next step, a
 
 ## Try it
 
-From a trusted project, run `pi -e /absolute/path/to/unpacked/package` and enter `/dave setup`. You can skip setup and use the commands directly.
+From a trusted project, run `pi -e /absolute/path/to/unpacked/package` and enter `/dave setup`. Select **Guided setup** to walk through Guard, your Pi model, project checks and a first task. Each step is optional. If a task is active, DAVE shows the board and keeps your current focus.
+
+You can also start a task directly.
 
 ```text
 /dave start Fix empty search results
@@ -15,6 +17,26 @@ From a trusted project, run `pi -e /absolute/path/to/unpacked/package` and enter
 ```
 
 Use `/dave resume <id>` to return to a paused task. Tab completion offers task IDs.
+
+## Setup dashboard
+
+Open `/dave setup` again at any time. Use the arrow keys and Enter to choose a section. Esc backs out of the current menu. Changes are saved as you make them. Opening the dashboard reads local settings without starting services, probing providers or running checks.
+
+| Shortcut | What you can do |
+|---|---|
+| `/dave setup guided` | Walk through the four first-run steps. Skip any you already completed. |
+| `/dave setup status` | Print a read-only summary. Headless sessions get this view automatically. |
+| `/dave setup task` | Start a task or view the active one. |
+| `/dave setup guard` | Create a personal policy after review or see how to adjust an existing one. |
+| `/dave setup models` | Select a model for this session or manage permission for reviewed model file updates. |
+| `/dave setup board` | See the board location and default priority, or change the project's soft limit on open tasks. |
+| `/dave setup checks` | Review a profile or create a starter for Node or Python. Existing profiles stay intact. |
+| `/dave setup skills` | Hide or show a skill in prompts across projects. Hidden skills still run with `/skill:NAME`. |
+| `/dave setup integrations` | Configure GitHub read-only access, bind an existing Redmine MCP server by name or clear a selection. |
+| `/dave setup config` | Find the installed terminal helpers for credentials, custom endpoints, the Redmine bridge, workers and shared skills. |
+| `/dave setup help` | Print the task workflow and data-sharing reminders. |
+
+Integration status reflects saved choices. It does not verify connectivity. A reused server keeps its credentials and permissions. Review the selection before saving. Pi can start enabled servers on reload.
 
 ## Verification
 

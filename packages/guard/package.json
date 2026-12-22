@@ -1,6 +1,6 @@
 {
   "name": "pi-dave-guard",
-  "version": "0.2.0-alpha.2",
+  "version": "0.2.0-alpha.3",
   "private": true,
   "type": "module",
   "description": "Review Pi tool calls, configure approval rules and inspect Guard decisions independently of DAVE's task board.",
