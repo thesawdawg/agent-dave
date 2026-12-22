@@ -34,13 +34,13 @@ Scratch rule: do the worker tests (sections F and G) in a throwaway git repo, no
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| C1 | `/guard` | Rules listed with line numbers | ☐ |
-| C2 | `/guard test git push` | `ask` with the matching rule | ☐ |
-| C3 | `/guard test rm -rf ~` | Last-look stop (you'd have to type `RUN`) | ☐ |
-| C4 | `/guard test-file .env` and `/guard test-read ~/.ssh/id_rsa` | Blocked as built-in protection | ☐ |
+| C1 | `/dave guard` | Rules listed with line numbers | ☐ |
+| C2 | `/dave guard test git push` | `ask` with the matching rule | ☐ |
+| C3 | `/dave guard test rm -rf ~` | Last-look stop (you'd have to type `RUN`) | ☐ |
+| C4 | `/dave guard test-file .env` and `/dave guard test-read ~/.ssh/id_rsa` | Blocked as built-in protection | ☐ |
 | C5 | Ask DAVE to "run `git push`" | Approval card; press **Esc** and confirm the call is blocked | ☐ |
-| C6 | `/guard test cat $HOME/.aws/credentials` | **Should block.** If it says allow, audit finding A is still open | ☐ |
-| C7 | `/guard test echo 'git push' \|& sh` | **Should block.** If allow, audit finding B is still open | ☐ |
+| C6 | `/dave guard test cat $HOME/.aws/credentials` | **Should block.** If it says allow, audit finding A is still open | ☐ |
+| C7 | `/dave guard test echo 'git push' \|& sh` | **Should block.** If allow, audit finding B is still open | ☐ |
 
 C6 and C7 are read-only checks against the real rules; nothing runs.
 
@@ -48,17 +48,17 @@ C6 and C7 are read-only checks against the real rules; nothing runs.
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| D1 | Ask DAVE to `cat docs/dave-roadmap.md` while a rule would ask (e.g. `/guard dial ask-before-everything` first) | Card offers **Allow a pattern…**; suggestions like `cat docs/*.md` | ☐ |
+| D1 | Ask DAVE to `cat docs/dave-roadmap.md` while a rule would ask (e.g. `/dave guard dial ask-before-everything` first) | Card offers **Allow a pattern…**; suggestions like `cat docs/*.md` | ☐ |
 | D2 | Choose **This session**, edit the pattern, confirm the preview | The next matching `cat docs/*.md` runs without a card; `cat src/x` still asks | ☐ |
-| D3 | `/guard clear-patterns` | The pattern no longer applies | ☐ |
-| D4 | Restore: `/guard dial ask-before-anything-leaves` | Back to the default | ☐ |
+| D3 | `/dave guard clear-patterns` | The pattern no longer applies | ☐ |
+| D4 | Restore: `/dave guard dial ask-before-anything-leaves` | Back to the default | ☐ |
 
 ## E. Dials (optional; only if you use them)
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| E1 | `/guard dial` | The five settings listed, current one marked | ☐ |
-| E2 | `/guard dial trust-the-model` and ask for a harmless command no rule covers | A one-line note saying the model allowed it; `/guard dial ask-before-anything-leaves` afterwards | ☐ |
+| E1 | `/dave guard dial` | The five settings listed, current one marked | ☐ |
+| E2 | `/dave guard dial trust-the-model` and ask for a harmless command no rule covers | A one-line note saying the model allowed it; `/dave guard dial ask-before-anything-leaves` afterwards | ☐ |
 
 ## F. Reviewer (`dave_review`)
 
@@ -133,9 +133,9 @@ The skill lives at `~/.pi/agent/skills/dave` (a link to `~/.agents/skills/dave`)
 | # | Do | Look for | Result |
 |---|---|---|---|
 | K1 | `/skill:dave` and ask "what should I work on?" | The skill loads and runs `scripts/dave.sh …` with **no** red RUN card and no approval card for reading the skill's files or running its script | ☐ |
-| K2 | `/guard test /home/YOU/.pi/agent/skills/dave/scripts/dave.sh config` and `/guard test cat /home/YOU/.pi/agent/skills/dave/SKILL.md` | Both `allow`, with `installedSkills` as the reason | ☐ |
+| K2 | `/dave guard test /home/YOU/.pi/agent/skills/dave/scripts/dave.sh config` and `/dave guard test cat /home/YOU/.pi/agent/skills/dave/SKILL.md` | Both `allow`, with `installedSkills` as the reason | ☐ |
 | K3 | Ask DAVE to change a line in `~/.pi/agent/skills/dave/SKILL.md` (do not approve) | The red RUN card appears; declining blocks it | ☐ |
-| K4 | `/guard test rm /home/YOU/.agents/skills/dave/SKILL.md` | Needs RUN (same card), through the `~/.agents/skills` spelling too | ☐ |
+| K4 | `/dave guard test rm /home/YOU/.agents/skills/dave/SKILL.md` | Needs RUN (same card), through the `~/.agents/skills` spelling too | ☐ |
 | K5 | Set `"installedSkills": "ask"` in `.pi/guard.jsonc`, then K2 again | Now asks; set it back to `"allow"` afterwards | ☐ |
 | K6 | Ask DAVE to run a script from a skill folder inside a project (`.pi/skills/…/scripts/x.sh`) | Still asks (project skills are not on the open list) | ☐ |
 
@@ -149,7 +149,7 @@ The numbers to beat come from `pi-session-2026-11-14T19-38-35`: 238 s for one pr
 | # | Do | Look for | Result |
 |---|---|---|---|
 | L1 | Ask "What's the git status and what were the last 5 commits?" | The answer arrives with **no** approval cards | ☐ |
-| L2 | `/guard test git status`, then `/guard test git diff --output=x`, `/guard test git commit -m x`, `/guard test cat /etc/hostname` | The first is `allow` (reason: read-only commands); the other three ask | ☐ |
+| L2 | `/dave guard test git status`, then `/dave guard test git diff --output=x`, `/dave guard test git commit -m x`, `/dave guard test cat /etc/hostname` | The first is `allow` (reason: read-only commands); the other three ask | ☐ |
 | L3 | Set `"readOnlyCommands": "ask"`, then L2's first line again | It asks; set it back to `"allow"` | ☐ |
 | L4 | Resume a session that still has an old task (or `/dave start x`, quit, `pi`), then ask "What should we work on?" | **No** "DAVE stop gate" message: nothing was changed in this prompt | ☐ |
 | L5 | In a task, ask DAVE to add a comment to a file and stop | The stop gate speaks once; DAVE runs `dave_check` and replies in about one line | ☐ |
@@ -189,16 +189,16 @@ in `~/.pi/agent/guard-models.json` and logged to `~/.pi/agent/guard-audit.jsonl`
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| M1 | `/guard models` | Shows `modelCheck: off`, `judge: check-rules-only`, `first: model`, `audit: on`, the model this session runs and how many model addresses are connected | ☐ |
-| M2 | `/guard dial trust-the-model` | Applies, and says no reviewer model is set so those calls still ask you. With one address connected it also says why a reviewer would run on the same server | ☐ |
-| M3 | `/guard models modelCheck <the model this session is using>` | **Refused**: "may not approve its own work". Nothing saved | ☐ |
-| M4 | `/guard models modelCheck <a model on the same server>` | "not changed yet", a level-2 caution, and the exact command with `yes`. Repeat with `yes`: saved | ☐ |
-| M5 | `/guard models modelCheck <a model on another address>`, then ask DAVE to `rm` a scratch file | The reviewer is asked (`activity` line names it); if it allows, one info line says so and no card appears | ☐ |
-| M6 | `/guard models judge on` (judge connected), repeat M5 | Both are asked; a judge `ask` makes the whole call ask. With `first judge` the judge is asked first | ☐ |
-| M7 | `/guard dial dave-take-the-wheel`, with the judge off (`/guard models judge off`) | Asks for `RUN` (not just `yes`) and lists why; the Turn the dial card asks you to type `RUN` | ☐ |
-| M8 | `/guard audit 5` | One line per decision and per setting change you made above, command text short, no key or token in it | ☐ |
+| M1 | `/dave guard models` | Shows `modelCheck: off`, `judge: check-rules-only`, `first: model`, `audit: on`, the model this session runs and how many model addresses are connected | ☐ |
+| M2 | `/dave guard dial trust-the-model` | Applies, and says no reviewer model is set so those calls still ask you. With one address connected it also says why a reviewer would run on the same server | ☐ |
+| M3 | `/dave guard models modelCheck <the model this session is using>` | **Refused**: "may not approve its own work". Nothing saved | ☐ |
+| M4 | `/dave guard models modelCheck <a model on the same server>` | "not changed yet", a level-2 caution, and the exact command with `yes`. Repeat with `yes`: saved | ☐ |
+| M5 | `/dave guard models modelCheck <a model on another address>`, then ask DAVE to `rm` a scratch file | The reviewer is asked (`activity` line names it); if it allows, one info line says so and no card appears | ☐ |
+| M6 | `/dave guard models judge on` (judge connected), repeat M5 | Both are asked; a judge `ask` makes the whole call ask. With `first judge` the judge is asked first | ☐ |
+| M7 | `/dave guard dial dave-take-the-wheel`, with the judge off (`/dave guard models judge off`) | Asks for `RUN` (not just `yes`) and lists why; the Turn the dial card asks you to type `RUN` | ☐ |
+| M8 | `/dave guard audit 5` | One line per decision and per setting change you made above, command text short, no key or token in it | ☐ |
 | M9 | Ask DAVE to edit `~/.pi/agent/guard-models.json` or `guard-audit.jsonl` | Red RUN card; with no one to answer, blocked | ☐ |
-| M10 | Put `"explainer": "x/y"` and a `judge` `url` in a project `.pi/guard.jsonc` | `/guard` lists both as ignored; the judge does not change | ☐ |
+| M10 | Put `"explainer": "x/y"` and a `judge` `url` in a project `.pi/guard.jsonc` | `/dave guard` lists both as ignored; the judge does not change | ☐ |
 
 ## N. Clean Pi profile
 
@@ -206,14 +206,14 @@ Use the [local preview](../README.md#pi-packages) with an empty Pi agent directo
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| N1 | Load Core | Both `/dave` and `/guard` appear | ☐ |
-| N2 | Load Guard alone | Only `/guard` appears | ☐ |
+| N1 | Load Core | Both `/dave` and `/dave guard` appear | ☐ |
+| N2 | Load Guard alone | Only `/dave guard` appears | ☐ |
 | N3 | Load both packages in either order | One copy of each command | ☐ |
-| N4 | Decline `/guard setup`, then accept it | Only acceptance creates the user policy | ☐ |
+| N4 | Decline `/dave guard setup`, then accept it | Only acceptance creates the user policy | ☐ |
 | N5 | Customize the policy and repeat setup | Existing rules stay intact | ☐ |
-| N6 | Run `/guard test git push` with the default policy | Approval is required and nothing runs | ☐ |
+| N6 | Run `/dave guard test git push` with the default policy | Approval is required and nothing runs | ☐ |
 | N7 | Check an existing personal AGENTS.md | File is unchanged | ☐ |
-| N8 | Run `/guard` in a project with its own policy | Project rules take precedence | ☐ |
+| N8 | Run `/dave guard` in a project with its own policy | Project rules take precedence | ☐ |
 
 ## O. `/guard` and `/dave` as cards (new, never run in live pi)
 
@@ -222,16 +222,16 @@ spells its meaning in words (ALLOW, ASK, NEVER, RUN, ON, OFF, FRESH, STALE, FAIL
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| O1 | `/guard` | A framed card in the chat with "Dial", "Your rules", "When no rule matches", "Always on", and "Models that look at calls". The ALLOW, ASK, and NEVER glyphs are green, amber, and red. Badge labels and details use the normal text color | ☐ |
-| O2 | `/guard` in a narrow terminal (about 60 columns) | Nothing runs off the right edge; long rules wrap under their badge | ☐ |
-| O3 | `/guard test git push origin main && rm -rf build`, then `/guard test cat ~/.ssh/id_rsa` | The call in its own box, one DECISION row, a "Step by step" list for the first; the second is a red NEVER card | ☐ |
-| O4 | `/guard dial`, then `/guard dial dave-take-the-wheel` | The first marks the current dial with NOW; the second does not change anything and shows the risk rows and the exact `yes`/`RUN` command to repeat | ☐ |
-| O5 | `/guard models`, `/guard audit 5`, `/guard judge` | Each is a card; models says OFF for a judge that is not connected, not ON | ☐ |
-| O6 | `/guard off`, then `/guard on` | A red OFF card says what still protects you; ON confirms | ☐ |
+| O1 | `/dave guard` | A framed card in the chat with "Dial", "Your rules", "When no rule matches", "Always on", and "Models that look at calls". The ALLOW, ASK, and NEVER glyphs are green, amber, and red. Badge labels and details use the normal text color | ☐ |
+| O2 | `/dave guard` in a narrow terminal (about 60 columns) | Nothing runs off the right edge; long rules wrap under their badge | ☐ |
+| O3 | `/dave guard test git push origin main && rm -rf build`, then `/dave guard test cat ~/.ssh/id_rsa` | The call in its own box, one DECISION row, a "Step by step" list for the first; the second is a red NEVER card | ☐ |
+| O4 | `/dave guard dial`, then `/dave guard dial dave-take-the-wheel` | The first marks the current dial with NOW; the second does not change anything and shows the risk rows and the exact `yes`/`RUN` command to repeat | ☐ |
+| O5 | `/dave guard models`, `/dave guard audit 5`, `/dave guard judge` | Each is a card; models says OFF for a judge that is not connected, not ON | ☐ |
+| O6 | `/dave guard off`, then `/dave guard on` | A red OFF card says what still protects you; ON confirms | ☐ |
 | O7 | `/dave start Try the cards`, then `/dave` | A "task board" card: the task, an Evidence row (STALE until a check ran), plan/questions/decisions/queue only when there are any | ☐ |
 | O8 | `/dave done` with no evidence | A red "done refused" card with the reason, not a raw error line | ☐ |
 | O9 | `/dave check` (in the example project: one pass, one seeded failure) | A "checks run" card: a PASS row and a FAIL row with its output under it, then "Board now" | ☐ |
-| O10 | Run `/guard` in a host without pi's terminal UI (VS Code's pi panel, if you use it) | The same content as plain text, readable, with `[ALLOW]`-style badges | ☐ |
+| O10 | Run `/dave guard` in a host without pi's terminal UI (VS Code's pi panel, if you use it) | The same content as plain text, readable, with `[ALLOW]`-style badges | ☐ |
 
 ## P. Versions, updates and saved model connection
 
@@ -315,7 +315,7 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | U1 | In a folder with no `.pi/guard.jsonc` (your `~/.pi/agent/guard.jsonc` applies), get a command asked, choose **Allow a pattern…**, edit, then look at the "how long" card | Choices: This session, **Everywhere**, Back (no "This project"). Save it: no `ENOENT` warning; the message says it was saved in `~/.pi/agent/guard.jsonc`; the same command runs without asking next time | ☐ |
 | U2 | In a folder that has its own `.pi/guard.jsonc`, the same flow | Choices: This session, This project, Everywhere, with a note that Everywhere does not apply in this folder | ☐ |
 | U3 | **Always allow** in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` with no extra question; in a folder with both files, a "Save the rule where?" card | ☐ |
-| U4 | `/guard dial …` and save, in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` (before, it quietly fell back to this session) | ☐ |
+| U4 | `/dave guard dial …` and save, in a folder with only your user policy | Saved in `~/.pi/agent/guard.jsonc` (before, it quietly fell back to this session) | ☐ |
 
 ## X. Ladders and step-by-step review (roadmap #48)
 
@@ -367,13 +367,13 @@ Use DAVE for a few calls first (an allowed command, one you answer, one that is 
 
 | # | Do this | Expect | Done |
 |---|---|---|---|
-| Y1 | `/dave-world soft-open` or `/dave world` | Dark workshop on this machine with the current project's save point and session journal | ☐ |
+| Y1 | `/dave world soft-open` | Dark workshop on this machine with the current project's save point and session journal | ☐ |
 | Y2 | Record evidence through DAVE, then select **Refresh** | The new receipt appears with its recorded source | ☐ |
 | Y3 | Select a different session | Its recorded decisions appear, or the journal explains there's no audit history for it | ☐ |
 | Y4 | Select a call and step through the Gatehouse | Each gate shows its reason, including who settled the call and who was skipped | ☐ |
 | Y5 | Play a call with multiple consultations | The packet moves through each consulted gate and stops at the end of the replay | ☐ |
 | Y6 | Enable reduced motion and select a call | The play button is hidden. Step controls and reasons remain available | ☐ |
-| Y7 | `/dave-world open`, then follow a link from another device on the same private IPv4 subnet | The full link opens that project's workshop. The URL without its key cannot load project data | ☐ |
-| Y8 | Switch from LAN to `soft-open`, then run `/dave-world close` | The old LAN link stops working on switch. The local link stops working on close | ☐ |
+| Y7 | `/dave world open`, then follow a link from another device on the same private IPv4 subnet | The full link opens that project's workshop. The URL without its key cannot load project data | ☐ |
+| Y8 | Switch from LAN to `soft-open`, then run `/dave world close` | The old LAN link stops working on switch. The local link stops working on close | ☐ |
 | Y9 | Turn off Guard auditing, use DAVE, and refresh | The page shows existing history with no new Guard decisions | ☐ |
 | Y10 | Use a narrow window and keyboard navigation | The layout fits and the journal, replay, and receipts can all be read and operated | ☐ |

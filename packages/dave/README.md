@@ -56,7 +56,9 @@ Use `/dave evidence <result>` for manual checks. Git lets DAVE detect changes si
 
 The `dave_task` tool can change your board. Pi includes task context and check results in model conversations. Keep secrets out of both. DAVE saves the board and events under `.dave/` and uses Pi session entries for branch history. Add `.dave/` to your project's ignore rules. Linked worktrees share the main checkout's board by default.
 
-Core uses your existing Pi profile. A project policy replaces your user policy. Run `/guard setup` to create a user policy, `/guard` to inspect it and `/guard test git push` to simulate a decision. A configured judge may contact its endpoint at startup. Guard checks Pi tool calls and cannot sandbox other extensions.
+Type `/dave ` and press Tab to browse DAVE commands. Type `/dave guard ` and press Tab to browse Guard commands.
+
+Core uses your existing Pi profile. A project policy replaces your user policy. Run `/dave guard setup` to create a user policy, `/dave guard` to inspect it and `/dave guard test git push` to simulate a decision. A configured judge may contact its endpoint at startup. Guard checks Pi tool calls and cannot sandbox other extensions.
 
 ## Configuration
 

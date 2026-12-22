@@ -34,7 +34,7 @@ const waiting = plan.items.filter(i => i.kind !== 'keep');
 const conflicts = plan.items.filter(i => i.kind === 'conflict');
 const cleans = waiting.length - conflicts.length;
 if (!waiting.length) { console.log('guard policy: up to date'); process.exit(0); }
-console.log(`guard policy: ${waiting.length} upgrades waiting (${conflicts.length} conflicts); run /guard policy update in pi`);
+console.log(`guard policy: ${waiting.length} upgrades waiting (${conflicts.length} conflicts); run /dave guard policy update in Pi (standalone Guard: /guard policy update)`);
 if (checkOnly) process.exit(0);
 
 // A conflict's side as it would appear in the file: the rule's source, or the setting's value.

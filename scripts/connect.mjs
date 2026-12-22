@@ -293,13 +293,13 @@ async function connectJudge() {
   if (process.platform !== "win32") await chmod(JUDGE_FILE, 0o600).catch(() => {});
   ok(`Saved to ${JUDGE_FILE}`);
 
-  if (!existsSync(GUARD_FILE)) say("  Use /guard setup in Pi to create a policy before enabling checks for unmatched commands.");
+  if (!existsSync(GUARD_FILE)) say("  Use /dave guard setup in Pi to create a policy before enabling checks for unmatched commands.");
   else if (!otherCommandsIsCheck()) {
     const yes = (await ask("  Send unmatched shell commands to the judge for all projects using your user policy? [y/N]: ")).toLowerCase();
     if (yes.startsWith("y")) { setOtherCommands(GUARD_FILE, "check"); ok(`Updated ${GUARD_FILE}.`); }
   }
   rl?.close();
-  say("  In pi, /guard judge shows it, and /guard test <command> shows its verdict.");
+  say("  In pi, /dave guard judge shows it, and /dave guard test <command> shows its verdict.");
 }
 
 async function forgetJudge() {

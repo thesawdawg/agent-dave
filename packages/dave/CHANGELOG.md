@@ -1,5 +1,9 @@
 # DAVE Core
 
+## [0.2.0-alpha.5]
+
+- Group Guard under `/dave guard` and keep DAVE as the single root command.
+
 ## [0.2.0-alpha.4]
 
 - Show up to five setup choices in the terminal, keep reports open and restore the selected row on return.

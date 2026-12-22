@@ -16,10 +16,10 @@ export type DrillCommand = {
   notify: (text: string, level?: 'info' | 'warning' | 'error') => void;
 };
 
-export async function runDrillCommand(args: string, env: DrillCommand): Promise<void> {
+export async function runDrillCommand(args: string, env: DrillCommand, slash = "/guard"): Promise<void> {
   const action = args.trim() || 'open';
   if (!DRILL_ACTIONS.some((item) => item.value === action)) {
-    env.notify('Usage: /guard drill [open | lan | stop]', 'warning');
+    env.notify(`Usage: ${slash} drill [open | lan | stop]`, 'warning');
     return;
   }
   if (action === 'stop') {
@@ -27,7 +27,7 @@ export async function runDrillCommand(args: string, env: DrillCommand): Promise<
     return;
   }
   if (!env.local) {
-    env.notify('Run /guard drill from a local Pi terminal.', 'warning');
+    env.notify(`Run ${slash} drill from a local Pi terminal.`, 'warning');
     return;
   }
   try {
@@ -40,7 +40,7 @@ export async function runDrillCommand(args: string, env: DrillCommand): Promise<
         : 'The guard drill is open on this machine only.',
       `${opened ? 'On this machine' : 'Open in your browser'}: ${links.localUrl}`,
       ...(mode === 'lan' ? links.lanUrls : []),
-      '/guard drill stop to end it.',
+      `${slash} drill stop to end it.`,
     ];
     env.notify(lines.join('\n'));
   } catch (error) {

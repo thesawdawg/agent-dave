@@ -18,7 +18,7 @@ type WorldCommand = {
 export async function runWorldCommand(args: string, env: WorldCommand): Promise<void> {
   const action = args.trim() || 'soft-open';
   if (!WORLD_ACTIONS.some(item => item.value === action)) {
-    env.notify('Usage: /dave-world [open | start | soft-open | close]', 'warning');
+    env.notify('Usage: /dave world [open | start | soft-open | close]', 'warning');
     return;
   }
   if (action === 'close') {
@@ -37,7 +37,7 @@ export async function runWorldCommand(args: string, env: WorldCommand): Promise<
       mode === 'local' ? 'DAVE World is open on this machine only.' : 'DAVE World is open on your private IPv4 LAN. The links grant read access over HTTP.',
       `${opened ? 'On this machine' : 'Open in your browser'}: ${links.localUrl}`,
       ...links.lanUrls,
-      'Use /dave-world close to stop serving.',
+      'Use /dave world close to stop serving.',
     ];
     env.notify(lines.join('\n'));
   } catch (error) {

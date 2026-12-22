@@ -12,6 +12,7 @@
 // The judge has its own connection, separate from the model DAVE chats with. Set it up in pi
 // with /guard judge setup. It's saved to ~/.pi/agent/guard-judge.json.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { registerDaveCommandGroup, type DaveCommandGroup } from "../lib/dave-command-groups.ts";
 import { yieldToLoadedCopy } from "../lib/single-copy.ts";
 import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { askCard, hiddenCount, plainPrompt, type CardContext, type CardOption, type CodeBlock, type ExplainButton, type QuestionCard } from "../lib/question-card.ts";
@@ -166,8 +167,8 @@ async function askJudge(judge: Judge, call: Record<string, unknown>, maxMs?: num
     if (!res.ok) {
       const err = (await res.json().catch(() => ({})))?.error;
       const said = typeof err === "string" ? err : String(err?.message || "");
-      if (res.status === 404) return { error: `the judge doesn't have ${judge.model} (ollama pull ${judge.model}, or /guard judge setup)` };
-      if (res.status === 401 || res.status === 403) return { error: "the judge didn't accept its API key (/guard judge setup)" };
+      if (res.status === 404) return { error: `the judge doesn't have ${judge.model}. Pull it in Ollama or open Guard judge setup.` };
+      if (res.status === 401 || res.status === 403) return { error: "the judge didn't accept its API key. Review the key in Guard judge setup." };
       if (res.status === 413) return { error: "the call is too long for the judge to read" };
       if (/context length/i.test(said)) return { error: "the call is longer than the judge's context (num_ctx); see \"The judge's context is too small\" in TROUBLESHOOTING.md" };
       return { error: `the judge answered ${res.status}${said ? `: ${said.slice(0, 120)}` : ""}` };
@@ -339,6 +340,7 @@ async function decisionModels(url: string, apiKey: string): Promise<string[]> {
 
 export default function (pi: ExtensionAPI) {
   if (yieldToLoadedCopy(pi, "guard", import.meta.url)) return;
+  let slash = "/guard";
   // Every automatic block leaves a read-only card in the transcript, so the user sees it too.
   const appendCard = blockedCards(pi, "guard-blocked");
   /** Show a card for a /guard command: in the transcript when there is a terminal UI, else as a plain-text notice. */
@@ -354,7 +356,7 @@ export default function (pi: ExtensionAPI) {
   let lastBlocked: { toolName: string; input: Record<string, unknown> } | undefined;
   const showBlocked = (ctx: any, toolName: string, input: Record<string, unknown>, card: BlockedCard) => {
     lastBlocked = { toolName, input };
-    appendCard(ctx, { ...card, details: [...(card.details ?? []), ["explain", "/guard explain: what this call actually does, from a clean session"]] });
+    appendCard(ctx, { ...card, details: [...(card.details ?? []), ["explain", `${slash} explain: what this call actually does, from a clean session`]] });
   };
 
   // /guard off skips rules and the judge until /guard on or a new session; the last look still runs.
@@ -391,7 +393,7 @@ export default function (pi: ExtensionAPI) {
       let config: Config;
       if (!mtime) {
         config = { ...FALLBACK, source: "built-in fallback" };
-        problems.push(`${CONFIG} not found and no ${USER_SOURCE}, so the guard asks before every change. Use /guard setup to create your policy.`);
+        problems.push(`${CONFIG} not found and no ${USER_SOURCE}, so the guard asks before every change. Use ${slash} setup to create your policy.`);
       } else {
         try {
           config = { ...validate(parseJsonc(readFileSync(file, "utf8")) as Record<string, unknown>, problems), source };
@@ -529,9 +531,10 @@ export default function (pi: ExtensionAPI) {
     const trusting = isTrusting(config.dial);
     const picked = reviewer(config, ctx);
     const order = checkersFor({ settings: config.models, dial: config.dial, viaCheckRule: true, modelUsable: !!picked.checker, judgeConnected: !!config.judge });
-    const why = trusting && picked.problem ? `; reviewer model: ${picked.problem}` : trusting && config.models.modelCheck === "off" ? `; no reviewer model is set (/guard models modelCheck)` : "";
+    const why = trusting && picked.problem ? `; reviewer model: ${picked.problem}` : trusting && config.models.modelCheck === "off" ? `; no reviewer model is set (${slash} models modelCheck)` : "";
     if (!order.length) {
-      return { ...d, mode: "ask", source: `${d.source}${why}; ${config.judge ? "the judge is turned off (/guard models judge)" : "no judge connected (/guard judge setup)"}` };
+      const reason = config.judge ? `the judge is turned off (${slash} models judge)` : `no judge connected (${slash} judge setup)`;
+      return { ...d, mode: "ask", source: `${d.source}${why}; ${reason}` };
     }
     const checks: { by: Checker; who: string; verdict: Mode | "error"; detail: string }[] = [];
     let capped = false;
@@ -753,6 +756,7 @@ export default function (pi: ExtensionAPI) {
   };
 
   pi.on("session_start", async (_event, ctx) => {
+    slash = bindCommand() ? "/dave guard" : "/guard";
     on = true;
     dialOverride = undefined;
     lastBlocked = undefined;
@@ -770,14 +774,14 @@ export default function (pi: ExtensionAPI) {
     }
     const { config } = load(ctx.cwd, ctx);
     if (config.dial === WHEEL) ctx.ui?.notify?.(`guard: ${WHEEL_WARNING}\n${modelRisk(config, ctx).notes.join("\n")}`, "warning");
-    if (pendingUpgrade()) ctx.ui?.notify?.("guard: a policy upgrade is waiting: /guard policy update", "info");
+    if (pendingUpgrade()) ctx.ui?.notify?.(`guard: a policy upgrade is waiting: ${slash} policy update`, "info");
     // No base file: scan the template's history once, after startup — never on the hot path.
     if (!baseScanned && mtimeOf(BASE_FILE) < 0) {
       baseScanned = true;
       setTimeout(() => {
         try {
           const found = findBase(readFileSync(USER_CONFIG, "utf8"), REPO_DIR);
-          if (found.base) { scannedBase = found.base; if (pendingUpgrade()) ctx.ui?.notify?.("guard: a policy upgrade is waiting: /guard policy update", "info"); }
+          if (found.base) { scannedBase = found.base; if (pendingUpgrade()) ctx.ui?.notify?.(`guard: a policy upgrade is waiting: ${slash} policy update`, "info"); }
         } catch { /* a deferred check stays quiet */ }
       }, 0);
     }
@@ -1015,7 +1019,7 @@ export default function (pi: ExtensionAPI) {
     if (needed === "yes" || needed === "RUN") {
       const sure = await askCard(ctx, question({
         tone: "danger", lead: dial === WHEEL ? "Let DAVE take the wheel?" : `Let a model review calls under ${dial}?`, blocks: [],
-        note: [dial === WHEEL ? WHEEL_WARNING : "", describeRisk(after), reviewerHint(view, dial)].filter(Boolean).join("\n\n"),
+        note: [dial === WHEEL ? WHEEL_WARNING : "", describeRisk(after), reviewerHint(view, dial, slash)].filter(Boolean).join("\n\n"),
         options: [{ label: needed === "RUN" ? "Continue, then type RUN" : "Yes, I accept this", kind: "yes" }, BACK],
       }), { explain });
       if (!sure) return undefined;
@@ -1049,7 +1053,7 @@ export default function (pi: ExtensionAPI) {
     } else dialOverride = dial;
     verdicts.clear();
     record(config, ctx, { event: "setting", what: "dial", from: config.dial, to: dial, scope: scope === "This session" ? "session" : "saved", level: after.level });
-    notifyReadable(ctx, `guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${savedWhere(ctx.cwd)})`}.${dial === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}${reviewerHint(view, dial) ? `\n${reviewerHint(view, dial)}` : ""}`, dial === "dave-take-the-wheel" ? "warning" : "info");
+    notifyReadable(ctx, `guard: dial is now ${dial}${scope === "This session" ? " for this session" : ` (saved in ${savedWhere(ctx.cwd)})`}.${dial === "dave-take-the-wheel" ? `\n${WHEEL_WARNING}` : ""}${reviewerHint(view, dial, slash) ? `\n${reviewerHint(view, dial, slash)}` : ""}`, dial === "dave-take-the-wheel" ? "warning" : "info");
     showDial(ctx);
     return "changed";
   }
@@ -1474,19 +1478,19 @@ export default function (pi: ExtensionAPI) {
         ...(ctxWarning ? [{ badge: "NOTE", tone: "warn" as const, text: ctxWarning }] : []),
         { badge: "SAVED", tone: "good", text: `${JUDGE_FILE}, outside this repo`, sub: "DAVE's own model connection is unchanged" },
         { badge: routed ? "ON" : "OFF", tone: routed ? "good" as const : "muted" as const, text: routed ? `commands no rule matches now go to the judge ("otherCommands": "check")` : `the judge decides only where a rule says "mode": "check"` },
-      ], `Try: /guard test python3 -c "import os; os.remove('notes.md')"`));
+      ], `Try: ${slash} test python3 -c "import os; os.remove('notes.md')"`));
     }
 
     // /guard judge: status and a live check
     const { config } = load(ctx.cwd);
-    if (!config.judge) return show(ctx, judgeCard({ connected: false }));
+    if (!config.judge) return show(ctx, judgeCard({ connected: false }, slash));
     say(`Checking ${config.judge.model} at ${config.judge.url} …`);
     const result = await probe(config.judge);
     return show(ctx, judgeCard({
       connected: true, model: config.judge.model, url: config.judge.url, withKey: !!config.judge.apiKey, from: config.judge.from,
       answered: result.slice(2), failed: result.startsWith("✗"),
       settings: `otherCommands: ${config.otherCommands ?? "not set (the dial decides)"} · allow only at ${Math.round(config.judge.allowAt * 100)}%+ · if unreachable: ${config.judge.ifUnavailable} · strictest verdict: ${config.judge.maxVerdict}`,
-    }));
+    }, slash));
   }
 
   // Installs without a guard.base.jsonc get one chance at a history match, deferred off session
@@ -1509,7 +1513,7 @@ export default function (pi: ExtensionAPI) {
   async function policyUpdate(ctx: ExtensionContext, setup = false): Promise<void> {
     const say = (s: string, level: "info" | "warning" = "info") =>
       setup ? setupDetails(ctx, "Guard · policy update", s) : notifyReadable(ctx, s, level);
-    if (!ctx.hasUI) return say("guard: run /guard policy update interactively in Pi.", "warning");
+    if (!ctx.hasUI) return say(`guard: run ${slash} policy update interactively in Pi.`, "warning");
     if (mtimeOf(USER_CONFIG) < 0) return say(`guard: there is no ${USER_SOURCE} to update.`, "warning");
     const mine = readPolicy(readFileSync(USER_CONFIG, "utf8"));
     const next = readPolicy(readFileSync(TEMPLATE_FILE, "utf8"));
@@ -1623,7 +1627,7 @@ export default function (pi: ExtensionAPI) {
   const BYPASS_LEVEL_NAMES: readonly BypassLevel[] = ["routine", "asks", "all"];
   const BYPASS_SCOPES: readonly { label: string; scope: BypassScope; help: string }[] = [
     { label: "This prompt", scope: "prompt", help: "ends when the current agent run does" },
-    { label: "This session (type BYPASS)", scope: "session", help: "until /reload, a model switch, or /guard bypass off" },
+    { label: "This session (type BYPASS)", scope: "session", help: "until /reload, a model switch, or you turn bypass off" },
   ];
 
   /** The two bypass cards — level, then scope — used by the ask card's Bypass… and /guard bypass. */
@@ -1749,10 +1753,11 @@ export default function (pi: ExtensionAPI) {
     },
     async change(config, dial) { await confirmDial(ctx, config, dial, true); },
     update: () => policyUpdate(ctx, true),
+    slash,
   }));
 
-  pi.registerCommand("guard", {
-    description: "Safety interlock: show rules, /guard approvals [remove|import], /guard explain [cmd], /guard clear-approvals, /guard dial [setting [save]], /guard models [trust|setting value], /guard share, /guard bypass [routine|asks|all] [prompt|session] | off, /guard policy update, /guard audit [n], /guard test <cmd>, /guard test-read|test-file <path>, /guard judge [setup|off], /guard drill [lan|stop], /guard off|on",
+  const command: DaveCommandGroup = {
+    description: "Guard rules, approvals, models and audit",
     getArgumentCompletions: guardCompletions,
     handler: async (args, ctx) => {
       const [sub, ...restWords] = (args || "").trim().split(/\s+/);
@@ -1762,7 +1767,7 @@ export default function (pi: ExtensionAPI) {
 
       if (sub === "setup") {
         try {
-          const result = await setupPolicy(REPO_DIR, ctx);
+          const result = await setupPolicy(REPO_DIR, ctx, slash);
           say(result);
           showDial(ctx);
         } catch (error) { say(`Guard setup failed. ${String(error)}`, "warning"); }
@@ -1771,9 +1776,9 @@ export default function (pi: ExtensionAPI) {
       if (sub === "explain") {
         // /guard explain <command> explains any command; bare, the last call the guard blocked.
         const target = rest ? { toolName: "bash", input: { command: rest } as Record<string, unknown> } : lastBlocked;
-        if (!target) return say("guard: nothing has been blocked this session. /guard explain <command> explains any command.");
+        if (!target) return say(`guard: nothing has been blocked this session. ${slash} explain <command> explains any command.`);
         const button = explainButton(ctx, config, target.toolName, target.input);
-        if (!button) return say('guard: no model to explain with. Pick one with /model, or set one with /guard models explainer provider/model.', "warning");
+        if (!button) return say(`guard: no model to explain with. Pick one with /model, or set one with ${slash} models explainer provider/model.`, "warning");
         let text: string;
         try {
           text = await activity.run(ctx, `explaining with ${button.by}`, button.run, EXPLAIN_TIMEOUT_MS);
@@ -1801,7 +1806,7 @@ export default function (pi: ExtensionAPI) {
         if (word && !level) return say(`guard: "${word}" isn't a bypass level: ${BYPASS_LEVEL_NAMES.join(", ")}, or off.`, "warning");
         const scope = (restWords[1] === "prompt" || restWords[1] === "session") ? restWords[1] as BypassScope : undefined;
         if (restWords[1] && !scope) return say(`guard: "${restWords[1]}" isn't a scope: prompt or session.`, "warning");
-        if (!ctx.hasUI) return say("guard: /guard bypass needs Pi's UI.", "warning");
+        if (!ctx.hasUI) return say(`guard: ${slash} bypass needs Pi's UI.`, "warning");
         if (!word && bypass) {
           const choice = await askCard(ctx as CardContext, approval({
             lead: `Bypass is on — ${bypassText(bypass)}.`, blocks: [],
@@ -1817,18 +1822,18 @@ export default function (pi: ExtensionAPI) {
       }
       if (sub === "policy") {
         if (restWords[0] === "update") return policyUpdate(ctx);
-        return show(ctx, noticeCard("guard · policy", "The policy subcommand.", "info", [], "Try: /guard policy update — merge template upgrades into your user policy."));
+        return show(ctx, noticeCard("guard · policy", "The policy subcommand.", "info", [], `Try: ${slash} policy update — merge template upgrades into your user policy.`));
       }
       if (sub === "dial") {
         const want = restWords[0];
-        if (!want) return show(ctx, dialCard(config.dial, DIALS.map((x) => ({ name: x, help: DIAL_HELP[x as Dial] })), !!dialOverride));
+        if (!want) return show(ctx, dialCard(config.dial, DIALS.map((x) => ({ name: x, help: DIAL_HELP[x as Dial] })), !!dialOverride, slash));
         if (!DIALS.includes(want)) return show(ctx, noticeCard("guard · dial", `"${want}" isn't a dial setting.`, "ask", [], `Choose one of: ${DIALS.join(", ")}`));
         const view = modelsView(config, ctx);
         const after = riskFor(view, config.models, want);
         let needed = confirmNeeded(riskFor(view, config.models), after);
         if (want === WHEEL && (needed === "none" || needed === "enter")) needed = "yes";
         const word = restWords.find((w) => w === "yes" || w === "RUN");
-        const hint = reviewerHint(view, want);
+        const hint = reviewerHint(view, want, slash);
         const riskRows = [
           ...(want === WHEEL ? [{ badge: "RISK", tone: "bad" as const, text: WHEEL_WARNING }] : []),
           ...(after.level ? [{ badge: `LEVEL ${after.level}`, tone: (after.level >= 3 ? "bad" : "warn") as "bad" | "warn", text: after.notes.join(" ") }] : []),
@@ -1836,7 +1841,7 @@ export default function (pi: ExtensionAPI) {
         ];
         if (!accepted(needed, word)) {
           const say2 = needed === "RUN" ? "RUN" : "yes";
-          return show(ctx, noticeCard("guard · dial", `Not changed: ${want} needs your OK first.`, needed === "RUN" ? "danger" : "ask", riskRows, `To turn it on anyway, add "${say2}": /guard dial ${want} ${say2} [save]`));
+          return show(ctx, noticeCard("guard · dial", `Not changed: ${want} needs your OK first.`, needed === "RUN" ? "danger" : "ask", riskRows, `To turn it on anyway, add "${say2}": ${slash} dial ${want} ${say2} [save]`));
         }
         const saving = restWords.includes("save");
         record(config, ctx, { event: "setting", what: "dial", from: config.dial, to: want, scope: saving ? "saved" : "session", level: after.level });
@@ -1852,7 +1857,7 @@ export default function (pi: ExtensionAPI) {
       }
       if (sub === "models") {
         if (restWords[0] === "trust") {
-          if (!ctx.hasUI || restWords.length !== 1) return say("Use /guard models trust interactively in Pi.", "warning");
+          if (!ctx.hasUI || restWords.length !== 1) return say(`Use ${slash} models trust interactively in Pi.`, "warning");
           const stamp = stampOf(MODELS_FILE);
           const { settings, problems } = readModelSettings(MODELS_FILE);
           if (problems.length) return say("Fix guard-models.json before editing trust. " + problems.join(" "), "warning");
@@ -1860,7 +1865,7 @@ export default function (pi: ExtensionAPI) {
             const models = [...(ctx.model ? [ctx.model] : []), ...modelsView(config, ctx).available];
             const change = await editTrust(ctx.ui, models, settings.modelTrust ?? []);
             if (!change) return say("Read trust unchanged.");
-            if (stamp !== stampOf(MODELS_FILE)) return say("Model settings changed. Reopen /guard models trust.", "warning");
+            if (stamp !== stampOf(MODELS_FILE)) return say(`Model settings changed. Reopen ${slash} models trust.`, "warning");
             const modelTrust = updateGrants(settings.modelTrust ?? [], change);
             saveModelSettings(MODELS_FILE, { ...settings, modelTrust });
             cache = undefined;
@@ -1872,7 +1877,7 @@ export default function (pi: ExtensionAPI) {
             return say("Could not update read trust. " + (error instanceof Error ? error.message : String(error)), "warning");
           }
         }
-        const result = modelsCommand(restWords, modelsView(config, ctx));
+        const result = modelsCommand(restWords, modelsView(config, ctx), slash);
         if (result.next) {
           try {
             saveModelSettings(MODELS_FILE, result.next);
@@ -1887,7 +1892,7 @@ export default function (pi: ExtensionAPI) {
         const n = Math.min(50, Math.max(1, Number(restWords[0]) || 10));
         let raw: string[];
         try { raw = readFileSync(AUDIT_FILE, "utf8").trim().split("\n").slice(-n); }
-        catch { return show(ctx, noticeCard("guard · audit", "No audit log yet.", "info", [{ ...(config.models.audit ? { badge: "ON", tone: "good" as const } : { badge: "OFF", tone: "muted" as const }), text: config.models.audit ? "It starts with the first model or judge decision." : "Auditing is off: /guard models audit on." }], AUDIT_FILE)); }
+        catch { return show(ctx, noticeCard("guard · audit", "No audit log yet.", "info", [{ ...(config.models.audit ? { badge: "ON", tone: "good" as const } : { badge: "OFF", tone: "muted" as const }), text: config.models.audit ? "It starts with the first model or judge decision." : `Auditing is off: ${slash} models audit on.` }], AUDIT_FILE)); }
         const rows = raw.map((line) => {
           try {
             const e = JSON.parse(line);
@@ -1901,11 +1906,11 @@ export default function (pi: ExtensionAPI) {
       }
       if (sub === "clear-patterns" || sub === "clear-approvals") {
         sessionApprovals.clear();
-        return show(ctx, noticeCard("guard · approvals", "Session approvals cleared.", "info", [], `Saved approvals remain in ${APPROVALS_FILE} (/guard approvals).`));
+        return show(ctx, noticeCard("guard · approvals", "Session approvals cleared.", "info", [], `Saved approvals remain in ${APPROVALS_FILE} (${slash} approvals).`));
       }
       if (sub === "off") {
         on = false;
-        return show(ctx, noticeCard("guard · OFF", `Rules in ${config.source} and the judge are skipped for this session.`, "danger", [{ badge: "RUN", tone: "warn", text: "The last look for catastrophic commands still runs, and so does the built-in protection of secrets." }], "/guard on turns the rules back on."));
+        return show(ctx, noticeCard("guard · OFF", `Rules in ${config.source} and the judge are skipped for this session.`, "danger", [{ badge: "RUN", tone: "warn", text: "The last look for catastrophic commands still runs, and so does the built-in protection of secrets." }], `${slash} on turns the rules back on.`));
       }
       if (sub === "on") {
         on = true;
@@ -1917,7 +1922,7 @@ export default function (pi: ExtensionAPI) {
         const word = restWords[0] || "list";
         if (word === "remove") {
           const gone = restWords[1] ? removeApproval(ctx.cwd, restWords[1]) : undefined;
-          if (!gone) return show(ctx, noticeCard("guard · approvals", `No approval numbered or named "${restWords[1] ?? ""}".`, "ask", [], "/guard approvals lists them with their numbers."));
+          if (!gone) return show(ctx, noticeCard("guard · approvals", `No approval numbered or named "${restWords[1] ?? ""}".`, "ask", [], `${slash} approvals lists them with their numbers.`));
           return show(ctx, noticeCard("guard · approvals", `Removed approval ${gone.id}.`, "info", [{ badge: "GONE", tone: "warn", text: gone.line ?? gone.words.join(" "), sub: `${gone.match} · ${gone.effect}` }]));
         }
         if (word === "import" && restWords[1]) {
@@ -1933,7 +1938,7 @@ export default function (pi: ExtensionAPI) {
               added++;
             }
             verdicts.clear();
-            return show(ctx, noticeCard("guard · approvals", `Imported ${added} approval${added === 1 ? "" : "s"} from ${file}.`, "info", [], "They apply from now on (/guard approvals to list them)."));
+            return show(ctx, noticeCard("guard · approvals", `Imported ${added} approval${added === 1 ? "" : "s"} from ${file}.`, "info", [], `They apply from now on (${slash} approvals to list them).`));
           } catch (error) {
             return show(ctx, noticeCard("guard · approvals", `Couldn't import ${file}: ${error instanceof Error ? error.message : String(error)}`, "ask", [], 'Expected a JSON/JSONC file with an "approvals" list.' ));
           }
@@ -1943,7 +1948,7 @@ export default function (pi: ExtensionAPI) {
         return show(ctx, noticeCard("guard · approvals", `${mine.length} saved approval${mine.length === 1 ? "" : "s"}${here.length ? ` (+ ${here.length} session-only)` : ""}.`, "info", [
           ...mine.map((a, i) => ({ badge: `${i + 1}`, tone: "info" as const, text: a.line ?? a.words.join(" "), sub: `${a.match} · ${a.effect}${a.host ? ` · ${a.host}` : ""}${a.runs ? " · asks if the script changes" : ""} · used ${a.count}× · id ${a.id}` })),
           ...here.map((a) => ({ badge: "SESS", tone: "muted" as const, text: a.line ?? a.words.join(" "), sub: `${a.match} · ${a.effect} · this session only` })),
-        ], `Kept in ${APPROVALS_FILE}, outside this repo. /guard approvals remove <number|id> · /guard approvals import <file>.`));
+        ], `Kept in ${APPROVALS_FILE}, outside this repo. ${slash} approvals remove <number|id> · ${slash} approvals import <file>.`));
       }
       if (sub === "judge") return judgeCommand(restWords[0] || "", ctx);
       if ((sub === "test" || sub === "test-file" || sub === "test-read") && restWords.length) {
@@ -1952,12 +1957,12 @@ export default function (pi: ExtensionAPI) {
         const label = sub === "test" ? rest : `${toolName} ${rest}`;
         const hits = protectedTouches(toolName, input, ctx.cwd);
         const secret = hits.find((h) => h.level === "secret");
-        if (secret) return show(ctx, testCard({ label, verdict: "never", why: `use ${secret.what} (${secret.text})`, source: "built-in protection; guard.jsonc can't change it", off: !on }));
+        if (secret) return show(ctx, testCard({ label, verdict: "never", why: `use ${secret.what} (${secret.text})`, source: "built-in protection; guard.jsonc can't change it", off: !on }, slash));
         const readOnly = hits.find(isReadOnlyWrite);
-        if (readOnly) return show(ctx, testCard({ label, verdict: "never", why: `change ${readOnly.what} (${readOnly.text})`, source: "built-in protection: read-only code is never written", off: !on }));
+        if (readOnly) return show(ctx, testCard({ label, verdict: "never", why: `change ${readOnly.what} (${readOnly.text})`, source: "built-in protection: read-only code is never written", off: !on }, slash));
         const guarded = hits.find((h) => (h.level === "guard" || h.level === "readonly") && h.access === "write");
         const initial = decide(config, toolName, input, ctx.cwd, ctx.model);
-        if (guarded && initial.mode !== "never") return show(ctx, testCard({ label, verdict: "run", why: `change ${guarded.what} (${guarded.text})`, source: "built-in protection: runs only if you type RUN; blocked when nobody is there", lastLook: catastropheIn(toolName, input, ctx.cwd), off: !on }));
+        if (guarded && initial.mode !== "never") return show(ctx, testCard({ label, verdict: "run", why: `change ${guarded.what} (${guarded.text})`, source: "built-in protection: runs only if you type RUN; blocked when nobody is there", lastLook: catastropheIn(toolName, input, ctx.cwd), off: !on }, slash));
         let d = await resolve(config, initial, toolName, input, ctx.cwd, ctx);
         const sensitive = hits.find((h) => h.level === "sensitive" && h.access === "write");
         if (sensitive && d.mode === "allow") d = { ...d, mode: "ask", why: `change ${sensitive.what} (${sensitive.text})`, source: "built-in protection: always asks" };
@@ -1977,13 +1982,13 @@ export default function (pi: ExtensionAPI) {
             bypass && bypassCovers(bypass.level, d, !!sensitive) ? `bypass ${bypass.level} would run this without asking` : "",
           ].filter(Boolean) },
           steps: d.steps && d.steps.length > 1 ? d.steps.map((st) => ({ mode: st.mode, text: brief(st.text), verdict: `${stepVerdict(st)}${st.effect ? ` · ${st.effect.effect}` : ""}` })) : undefined,
-        }));
+        }, slash));
       }
       if (sub === "drill") {
         return runDrillCommand(restWords.join(" "), {
           local: ctx.hasUI && ctx.mode === "tui",
           start: async (mode) => {
-            // One listener per runtime: a mode change restarts it, like /dave-world.
+            // One listener per runtime: a mode change restarts it, like /dave world.
             if (drillApp) await drillApp.close();
             const app = await startDrillServer({
               host: mode === "lan" ? "lan" : "loopback", cwd: ctx.cwd,
@@ -2001,7 +2006,7 @@ export default function (pi: ExtensionAPI) {
           },
           open: openWorldUrl,
           notify: (text, level) => ctx.ui.notify(text, level),
-        });
+        }, slash);
       }
       show(ctx, statusCard({
         on, source: config.source, dial: config.dial, dialHelp: DIAL_HELP[config.dial], dialThisSessionOnly: !!dialOverride,
@@ -2023,7 +2028,8 @@ export default function (pi: ExtensionAPI) {
         upgrade: pendingUpgrade(),
         bypass: bypass ? bypassText(bypass) : undefined,
         problems,
-      }));
+      }, slash));
     },
-  });
+  };
+  const bindCommand = registerDaveCommandGroup(pi, "guard", command, () => pi.registerCommand("guard", command));
 }

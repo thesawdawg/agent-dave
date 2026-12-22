@@ -81,7 +81,7 @@ export class WorldServer {
     return this.enqueue(async () => {
       if (this.running?.mode === mode) return this.running.links;
       const networks = mode === 'lan' ? lanNetworks() : [];
-      if (mode === 'lan' && !networks.length) throw new Error('No private IPv4 LAN address found. Use /dave-world soft-open for this machine.');
+      if (mode === 'lan' && !networks.length) throw new Error('No private IPv4 LAN address found. Use /dave world soft-open for this machine.');
       await this.stop();
       const assets = new Map<string, {body: Buffer; type: string}>(await Promise.all(ASSETS.map(async ([url, file, type]) =>
         [url, {body: await readFile(path.join(this.assetsDir, file)), type}] as const)));

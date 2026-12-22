@@ -6,15 +6,15 @@ import {setupChoice, setupDetails} from './setup-menu.ts';
 import {BASE_FILE, TEMPLATE} from './policy-base.ts';
 
 /** First-run setup is explicit. Existing policies are changed only by the policy editor or upgrade flow. */
-export async function setupPolicy(root: string, ctx: ExtensionContext): Promise<string> {
+export async function setupPolicy(root: string, ctx: ExtensionContext, slash = "/guard"): Promise<string> {
   const files = policyFiles(ctx.cwd);
   const guidance = [
-    'Use /guard dial for permissions, /guard models for reviewers and /guard judge setup for a decision model.',
-    'Use /guard policy update to review template changes.',
+    `Use ${slash} dial for permissions, ${slash} models for reviewers and ${slash} judge setup for a decision model.`,
+    `Use ${slash} policy update to review template changes.`,
     ...(files.project ? [`Project policy ${files.project} takes precedence here.`] : []),
   ].join('\n');
   if (files.user) return `Kept your existing policy at ${USER_CONFIG}.\n${guidance}`;
-  if (!ctx.hasUI) return 'Run /guard setup in an interactive Pi session to create a user policy.';
+  if (!ctx.hasUI) return `Run ${slash} setup in an interactive Pi session to create a user policy.`;
   const source = path.join(root, TEMPLATE);
   const template = readFileSync(source, 'utf8');
   const problems: string[] = [];
@@ -43,9 +43,14 @@ export function registerGuardSetup(pi: ExtensionAPI, open: OpenGuard): void {
   pi.events?.on(channel, accept => { if (typeof accept === 'function') accept(open); });
 }
 
-export async function openGuardSetup(pi: ExtensionAPI, ctx: ExtensionContext, root: string): Promise<void> {
+export function guardSetupHandler(pi: ExtensionAPI): OpenGuard | undefined {
   let open: OpenGuard | undefined;
   pi.events?.emit(channel, (handler: OpenGuard) => { open = handler; });
+  return open;
+}
+
+export async function openGuardSetup(pi: ExtensionAPI, ctx: ExtensionContext, root: string): Promise<void> {
+  const open = guardSetupHandler(pi);
   if (open) return open(ctx);
   // A filtered Guard or an older independent installation has no menu provider.
   if (!pi.getCommands?.().some(command => command.name === 'guard')) {
@@ -58,14 +63,16 @@ interface GuardControls {
   current(): {config: Config; session: boolean; active: string; warnings: number};
   change(config: Config, dial: Dial): Promise<void>;
   update(): Promise<void>;
+  slash: string;
 }
 
 /** Keep the live session override separate from the underlying project or personal policy. */
 export async function guardMenu(ctx: ExtensionContext, root: string, controls: GuardControls): Promise<void> {
+  const {slash} = controls;
   let focus = 0;
   for (;;) {
     const {project, user} = policyFiles(ctx.cwd);
-    if (!project && !user) return setupDetails(ctx, 'Guard', await setupPolicy(root, ctx));
+    if (!project && !user) return setupDetails(ctx, 'Guard', await setupPolicy(root, ctx, slash));
     const {config, session, active, warnings} = controls.current();
     const fallback = config.source === 'built-in fallback';
     const scope = project ? 'Project' : 'User';
@@ -81,12 +88,12 @@ export async function guardMenu(ctx: ExtensionContext, root: string, controls: G
     if (choice === rules) {
       await setupDetails(ctx, 'Guard · approval rules', [
         project ?? user ?? '', `${config.dial} · ${DIAL_HELP[config.dial]}`,
-        ...(warnings ? [`${warnings} warning(s). Run /guard for details.`] : []),
+        ...(warnings ? [`${warnings} warning(s). Run ${slash} for details.`] : []),
         ...config.rules.map(rule => {
           const target = rule.pattern ? `${rule.pattern.tool} ${rule.pattern.glob}` : (rule.command ?? rule.file ?? rule.tool ?? []).join(', ');
           return `${rule.n}. ${rule.mode.toUpperCase()}  ${target}${rule.why ? ' · ' + rule.why : ''}`;
         }),
-        'Use /guard for the complete policy and built-in protections.',
+        `Use ${slash} for the complete policy and built-in protections.`,
       ].join('\n'));
     } else if (choice === dial) {
       const others = DIALS.filter(name => name !== config.dial);
@@ -98,11 +105,11 @@ export async function guardMenu(ctx: ExtensionContext, root: string, controls: G
         `Judge       ${config.judge ? config.models.judge : 'not configured'}`,
         `First       ${config.models.first}`,
         `Audit log   ${config.models.audit ? 'on' : 'off'}`,
-        'Use /guard models to change reviewers or /dave setup config to connect a judge.',
+        `Use ${slash} models to change reviewers or ${slash} judge setup to connect a judge.`,
       ].join('\n'));
     } else if (choice === policy) {
       if (user) await controls.update();
-      else await setupDetails(ctx, 'Guard · user policy', await setupPolicy(root, ctx));
+      else await setupDetails(ctx, 'Guard · user policy', await setupPolicy(root, ctx, slash));
     }
   }
 }

@@ -15,6 +15,7 @@ import { boardCard, checkCard, refusalCard } from './board-card.ts';
 import { plainPrompt } from './question-card.ts';
 import { notifyReadable, renderToolResult } from './terminal-text.ts';
 import { addSection } from './prompt-section.ts';
+import { daveCommandGroups, registerDaveCommandRoot } from './dave-command-groups.ts';
 
 type Subcommand = {name: string; help: string};
 
@@ -214,7 +215,18 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
         .map((w) => ({value: `${done.join(' ')}${done.length ? ' ' : ''}${w.name}`, label: w.name, description: w.help}));
       return items.length ? items : null;
     };
-    if (!done.length) return offer(DAVE_SUBS);
+    const groups = daveCommandGroups(pi);
+    if (!done.length) return offer([
+      ...Array.from(groups, ([name, group]) => ({name, help: group.description ?? ''})),
+      ...DAVE_SUBS,
+    ]);
+    const group = groups.get(done[0]);
+    if (group) {
+      const prefix = argumentPrefix.trimStart().replace(/^\S+\s+/, '');
+      return group.getArgumentCompletions?.(prefix)?.map(item => ({
+        ...item, value: `${done[0]} ${item.value}`,
+      })) ?? null;
+    }
     if (done.length === 1) {
       if (done[0] === 'setup') return offer(setupSections);
       if (done[0] === 'resume') return offer([...board.state.paused, ...board.state.archived].map(t => ({name: t.id, help: t.task})));
@@ -258,13 +270,17 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
     show(ctx, refusalCard('done force', `${body}\nType /dave done force confirm to proceed.`));
     return false;
   };
+  registerDaveCommandRoot(pi);
   pi.registerCommand('dave', {
-    description: `Task board and verification. ${DAVE_SUBS.map(sub => sub.name).join(' | ')}`,
+    description: 'DAVE setup, tasks, verification and extensions',
     getArgumentCompletions: daveCompletions,
     handler: async (args, ctx) => {
-      const [action = 'status', ...words] = args.trim().split(/\s+/);
+      const line = args.trim();
+      const [action, ...words] = line.split(/\s+/);
       try {
-        if (action === 'setup') await runSetup(pi, ctx, words, {
+        const group = daveCommandGroups(pi).get(action);
+        if (group) await group.handler(line.slice(action.length).trimStart(), ctx);
+        else if (action === 'setup') await runSetup(pi, ctx, words, {
           board, root: boardRoot || ctx.cwd, checks: features.checks,
           apply: (action, value) => apply(action, value, ctx),
           show: action => show(ctx, boardCard(board.state, {action, savedAt})),

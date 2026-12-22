@@ -1,5 +1,9 @@
 # DAVE Guard
 
+## [0.2.0-alpha.5]
+
+- Use `/dave guard` when DAVE is loaded. Standalone Guard continues to use `/guard`.
+
 ## [0.2.0-alpha.4]
 
 - Provide the active Guard menu to DAVE Core, including session and saved approval levels.

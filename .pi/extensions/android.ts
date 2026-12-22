@@ -1,17 +1,18 @@
 // DAVE on Android: native file tools, a local LFM2.5 model, and one rule for where files may be reached.
 // Does nothing unless pi runs in Termux on Android, so this repo behaves the same on a desktop.
 //
-// In pi:  /dave:android                       status (the first time: the permissions list too)
-//         /dave:android permissions           what Android, Termux and DAVE need, with live checks
-//         /dave:android mount <folder>        opens one shared-storage folder (asks you first)
-//         /dave:android unmount               closes it again
-//         /dave:android delete on|off         lets delete_path run, or stops it
-//         /dave:android model start|stop|status   the local model server
+// In pi:  /dave android                       status (the first time: the permissions list too)
+//         /dave android permissions           what Android, Termux and DAVE need, with live checks
+//         /dave android mount <folder>        opens one shared-storage folder (asks you first)
+//         /dave android unmount               closes it again
+//         /dave android delete on|off         lets delete_path run, or stops it
+//         /dave android model start|stop|status   the local model server
 // Outside pi: scripts/dave-android.sh start|stop|status|logs. Details: docs/android.md.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { registerDaveCommandGroup } from "../lib/dave-command-groups.ts";
 import { yieldToLoadedCopy } from "../lib/single-copy.ts";
 import {
   addReachNote,
@@ -33,7 +34,7 @@ import { notifyReadable } from "../lib/terminal-text.ts";
 
 /** Pi's built-in tools that take a `path` (optional for ls, grep and find, which then use the working folder). */
 const PATH_TOOLS: Record<string, Access> = { read: "read", ls: "read", grep: "read", find: "read", write: "write", edit: "write" };
-const USAGE = "usage: /dave:android [status | permissions | mount <folder> | unmount | delete on|off | model start|stop|status]";
+const USAGE = "usage: /dave android [status | permissions | mount <folder> | unmount | delete on|off | model start|stop|status]";
 const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "dave-android.sh");
 const WIDGET = "dave-android-permissions";
 
@@ -105,6 +106,7 @@ export default function android(pi: ExtensionAPI): void {
   }
 
   pi.on("session_start", async (_event, ctx) => {
+    bindCommand();
     const loaded = await loadConfig(places);
     config = loaded.config;
     notifyReadable(ctx, config.mount ? `Android mount: ${config.mount}` : "Android files: Termux home only", "info");
@@ -140,7 +142,7 @@ export default function android(pi: ExtensionAPI): void {
     return undefined;
   });
 
-  /** Shows the permissions list above the editor; any other /dave:android command closes it. */
+  /** Shows the permissions list above the editor; any other /dave android command closes it. */
   const showPermissions = async (ctx: ExtensionCommandContext) => {
     ctx.ui.setWidget(WIDGET, await permissionsReport(places, config, url, choice ? `${choice.provider}/${choice.modelId}` : null, choice?.endpoint ?? null));
     try {
@@ -159,9 +161,15 @@ export default function android(pi: ExtensionAPI): void {
     notifyReadable(ctx, out || `dave-android.sh ${args.join(" ")} exited ${result.code}`, result.code === 0 ? "info" : "error");
   };
 
-  pi.registerCommand("dave:android", {
+  const command = {
     description: "Android files: status | permissions | mount <folder> | unmount | delete on|off | model start|stop|status",
-    handler: async (args, ctx) => {
+    getArgumentCompletions(prefix: string) {
+      const options = prefix.startsWith("model ") ? ["model start", "model stop", "model status"]
+        : prefix.startsWith("delete ") ? ["delete on", "delete off"]
+        : ["status", "permissions", "mount", "unmount", "delete", "model"];
+      return options.filter(option => option.startsWith(prefix)).map(value => ({value, label: value}));
+    },
+    handler: async (args: string, ctx: ExtensionCommandContext) => {
       const line = String(args ?? "").trim();
       const sub = line.split(/\s+/)[0] || "status";
       const rest = line.slice(sub.length).trim(); // kept whole, so folder names with spaces survive
@@ -171,7 +179,7 @@ export default function android(pi: ExtensionAPI): void {
         if (sub === "permissions") return;
       }
       if (sub === "model") {
-        if (!["start", "stop", "status"].includes(rest)) return notifyReadable(ctx, "usage: /dave:android model start|stop|status", "error");
+        if (!["start", "stop", "status"].includes(rest)) return notifyReadable(ctx, "usage: /dave android model start|stop|status", "error");
         return model(rest, ctx);
       }
       if (sub === "mount") {
@@ -194,5 +202,21 @@ export default function android(pi: ExtensionAPI): void {
       if (sub !== "status") await saveConfig(places, config);
       notifyReadable(ctx, `mount: ${config.mount ?? "none"} · delete: ${config.allowDelete ? "on" : "off"}`, "info");
     },
+  };
+  const bindCommand = registerDaveCommandGroup(pi, "android", command, () => {
+    pi.registerCommand("dave", {
+      description: "DAVE Android files and local model",
+      getArgumentCompletions(prefix) {
+        if (!prefix.startsWith("android ")) return "android".startsWith(prefix) ? [{value: "android", label: "android"}] : null;
+        return command.getArgumentCompletions(prefix.slice("android ".length))
+          .map(item => ({...item, value: `android ${item.value}`}));
+      },
+      async handler(args, ctx) {
+        const line = args.trim();
+        const [group] = line.split(/\s+/);
+        if (!group || group === "android") await command.handler(line.slice(group.length).trimStart(), ctx);
+        else notifyReadable(ctx, USAGE, "warning");
+      },
+    });
   });
 }

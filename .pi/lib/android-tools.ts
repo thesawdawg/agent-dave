@@ -171,10 +171,10 @@ export function registerAndroidTools(pi: ExtensionAPI, places: Places, config: (
   tool(
     "delete_path",
     "Delete",
-    "Delete a file or folder; off unless the user runs /dave:android delete on.",
+    "Delete a file or folder; off unless the user runs /dave android delete on.",
     Type.Object({ path: text("target"), recursive: Type.Optional(Type.Boolean()) }),
     async (a, { cfg, resolve }) => {
-      if (!cfg.allowDelete) throw new Error("delete is off; the user can enable it with /dave:android delete on");
+      if (!cfg.allowDelete) throw new Error("delete is off; the user can enable it with /dave android delete on");
       const target = await resolve(a.path, "write");
       if ((await roots(places, cfg)).includes(target)) throw new Error("refusing to delete Termux home or the mount itself");
       await fs.rm(target, { recursive: a.recursive === true });

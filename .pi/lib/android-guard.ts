@@ -2,7 +2,7 @@
  * Where DAVE's file tools may reach on Android, and the checks that keep them there.
  *
  * Termux home is always reachable. Android shared storage stays closed until the user
- * runs `/dave:android mount <folder>`; after that, home plus that one folder are the only
+ * runs `/dave android mount <folder>`; after that, home plus that one folder are the only
  * reachable places. Every path goes through realpath (the deepest existing parent for new
  * files), so `..` and symlinks such as `~/storage/shared` can't escape.
  *
@@ -183,7 +183,7 @@ export function reachNote(places: Places, config: Config): string {
   } else {
     lines.push(
       "- No shared-storage folder is mounted. If the user wants phone files outside Termux home, tell them to run",
-      "  /dave:android mount <folder>. Don't look for another way in.",
+      "  /dave android mount <folder>. Don't look for another way in.",
     );
   }
   return lines.join("\n");
@@ -232,7 +232,7 @@ export async function guard(
   throw new Error(
     config.mount
       ? `outside Termux home and the mount (${config.mount}): ${input}`
-      : `outside Termux home; the user must run /dave:android mount <folder> first: ${input}`,
+      : `outside Termux home; the user must run /dave android mount <folder> first: ${input}`,
   );
 }
 

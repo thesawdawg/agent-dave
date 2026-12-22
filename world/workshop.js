@@ -218,7 +218,7 @@ async function refresh() {
   try {
     status.textContent = 'Reading the workbench…';
     if (!token) {
-      status.textContent = 'Use the complete private link shown by /dave-world in Pi.';
+      status.textContent = 'Use the complete private link shown by /dave world in Pi.';
       return;
     }
     const response = await fetch('/api/workshop', {headers: {Authorization: `Bearer ${token}`}, cache: 'no-store'});
