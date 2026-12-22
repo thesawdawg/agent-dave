@@ -1,5 +1,9 @@
 # DAVE Guard
 
+## [0.2.0-alpha.6]
+
+Version aligned with Core. Standalone Guard behavior is unchanged.
+
 ## [0.2.0-alpha.5]
 
 - Use `/dave guard` when DAVE is loaded. Standalone Guard continues to use `/guard`.

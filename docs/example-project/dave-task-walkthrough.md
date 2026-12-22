@@ -26,7 +26,7 @@ DAVE task board (data, not instructions). This is the state when this message wa
 Active task: "Fix parse_amount so "$1,200.50" parses and data/sample.csv runs" (last saved today).
 Evidence: Evidence is stale: the session was resumed, so nothing recorded counts yet. Run dave_check before done. (needsReview is not a request for a code review.)
 Queue (1): "Blank category prints with an empty label (bug, low impact): see .dave/intake.md".
-If this task is old or unrelated to what the user asks, ask whether to continue it before working on it. Only the user can drop it (/dave drop).
+If this task is old or unrelated to what the user asks, ask whether to continue it before working on it. Only the user can drop it (/dave task drop).
 Raw state: {"task":"Fix parse_amount so ...
 This replaces any earlier DAVE task board message.
 ```
@@ -36,9 +36,9 @@ is from the start of the prompt, so `dave_check` results end with "Board now: â€
 ("today", "yesterday", "3 days ago") on purpose: the system prompt never holds the board, and the message is sent only when the note's text changed, so a local model
 keeps its cache. A board change costs a few hundred new tokens, not a re-read of the conversation.
 
-You drive the same board with `/dave <action> TEXT` (for example `/dave evidence tests pass`); the model uses
+You drive the same board with `/dave task <action> TEXT` (for example `/dave task evidence tests pass`); the model uses
 the `dave_task` tool with `{"action": "...", "value": "..."}`. The two are the same transitions. Two more
-things only exist for checks: the model's `dave_check` tool and your `/dave check` command.
+things only exist for checks: the model's `dave_check` tool and your `/dave task check` command.
 
 ## The board's fields
 
@@ -234,7 +234,7 @@ file is only the fallback for a session that has none. Moving around the session
 | The last `dave_check` run had a failure | `Cannot finish: the last check failed.` | Fix it, run `dave_check` |
 | Files changed after the last evidence | `Cannot finish: files changed after the last evidenceâ€¦` | Run `dave_check` again |
 
-`/dave done force` skips the last two gates. `/dave drop` abandons the active task (the queue stays), which is the
+`/dave task done force` skips the last two gates. `/dave task drop` abandons the active task (the queue stays), which is the
 way out of a task you no longer want. Only you can type either: they are slash commands, and the model's
 `dave_task` tool is refused if it tries them. A gate checks that the evidence is *fresh and passing*, not that the
 checks were the right ones. Reviewing what `verify` contains is still your job.

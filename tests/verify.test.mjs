@@ -113,7 +113,7 @@ test('the board reaches the model as a message, only when it changed, and the sy
   assert.equal(first.message.display, false);
   assert.ok(!first.systemPrompt.includes('No active task'), 'the board is not in the system prompt');
   assert.equal((await start()).message, undefined, 'unchanged board: nothing new is sent');
-  await s.run('start Fix parser');
+  await s.run('task start Fix parser');
   const changed = await start();
   assert.match(changed.message.content, /Active task: "Fix parser"[\s\S]*replaces any earlier/);
   assert.equal(changed.systemPrompt, first.systemPrompt, 'the system prompt is byte-identical, so the cache holds');
@@ -126,7 +126,7 @@ test('dave_check records what it ran, blocks done while failing, and the stop ga
   mkdirSync(path.join(cwd, '.pi'));
   const profile = (code) => writeFileSync(path.join(cwd, '.pi/checks.json'), JSON.stringify({verify: [{name: 'tests', argv: ['node', '-e', `console.log('ran'); process.exit(${code})`]}]}));
   const s = session(cwd);
-  await s.run('start Fix parser');
+  await s.run('task start Fix parser');
   const prompt = () => s.handlers.before_agent_start({messageType: 'user', systemPrompt: ''}, s.ctx);
   await prompt();
   writeFileSync(path.join(cwd, 'a.txt'), 'changed\n');
@@ -149,15 +149,15 @@ test('dave_check records what it ran, blocks done while failing, and the stop ga
   const failing = await s.tools.dave_check.execute('1', {}, undefined, undefined, s.ctx);
   assert.match(failing.content[0].text, /FAIL .*exit 1/s);
   assert.match(failing.content[0].text, /Board now: The last dave_check failed/);
-  await s.run('done');
+  await s.run('task done');
   assert.match(s.said.at(-1), /last check failed/);
 
   profile(0);
   const passing = await s.tools.dave_check.execute('2', {}, undefined, undefined, s.ctx);
   assert.match(passing.content[0].text, /Board now: Evidence is recorded and fresh/);
-  await s.run('done');
+  await s.run('task done');
   assert.equal(s.entries.filter(e => e.customType === 'dave-board').at(-1).data.status, 'review');
-  await s.run('signoff');
+  await s.run('task signoff');
   assert.equal(s.entries.filter(e => e.customType === 'dave-board').at(-1).data.task, '');
 });
 
@@ -210,7 +210,7 @@ test('interrupt a v1 task, finish the urgent work and resume it after restart', 
   const act = async (s, action, value, handoff) => JSON.parse((await s.tools.dave_task.execute('id', {action, value, handoff}, undefined, undefined, s.ctx)).content[0].text);
   await first.handlers.session_start({}, first.ctx);
   const id = (await act(first, 'status')).id;
-  await first.run('switch Release --next Add locale fixture');
+  await first.run('task switch Release --next Add locale fixture');
   const urgent = await act(first, 'status');
   assert.equal(urgent.task, 'Release');
   assert.notEqual(urgent.id, id);
@@ -233,25 +233,25 @@ test('interrupt a v1 task, finish the urgent work and resume it after restart', 
 test('stale writes require reload and preserve the session focus and other writer’s work', async () => {
   const cwd = repo();
   const a = session(cwd);
-  await a.run('start Parser');
+  await a.run('task start Parser');
   const b = session(cwd);
   await b.handlers.session_start({}, b.ctx);
-  await a.run('switch Release --next Fix lexer');
-  await b.run('decision Keep API');
+  await a.run('task switch Release --next Fix lexer');
+  await b.run('task decision Keep API');
   assert.match(b.said.at(-1), /Another session changed/);
   assert.equal(loadBoardFile(cwd).state.task, 'Release');
-  await b.run('reload');
-  await b.run('decision Keep API');
+  await b.run('task reload');
+  await b.run('task decision Keep API');
   const saved = loadBoardFile(cwd).state;
   assert.equal(saved.task, 'Parser');
   assert.equal(saved.paused[0].task, 'Release');
   assert.deepEqual(saved.decisions, ['Keep API']);
   assert.equal(saved.handoff, 'Fix lexer');
-  await b.run('limit 1');
+  await b.run('task limit 1');
   assert.match(b.said.at(-1), /2\/1 tasks open \(above soft limit\)/);
-  await b.run('switch Urgent');
+  await b.run('task switch Urgent');
   assert.match(b.said.at(-1), /3\/1 tasks open/);
-  await b.run('resume ' + saved.paused[0].id);
+  await b.run('task resume ' + saved.paused[0].id);
   assert.equal(loadBoardFile(cwd).state.task, 'Release');
 });
 
@@ -263,13 +263,13 @@ test('a running check finishes against its originating task after a switch', asy
   const script = "const fs = require('node:fs'); fs.writeFileSync(process.argv[1], 'ready'); const t = setInterval(() => { if (fs.existsSync(process.argv[2])) clearInterval(t); }, 10)";
   writeFileSync(path.join(cwd, '.pi/checks.json'), JSON.stringify({verify: [{name: 'tests', argv: ['node', '-e', script, signal, release]}], timeoutSeconds: 8}));
   const s = session(cwd);
-  await s.run('start Parser');
+  await s.run('task start Parser');
   const result = s.tools.dave_check.execute('1', {}, undefined, undefined, s.ctx);
   const {existsSync} = await import('node:fs');
   try {
     for (let i = 0; i < 300 && !existsSync(signal); i++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.ok(existsSync(signal));
-    await s.run('switch Release');
+    await s.run('task switch Release');
   } finally { writeFileSync(release, 'go'); }
   assert.match((await result).content[0].text, /Evidence recorded on paused task/);
   const state = loadBoardFile(cwd).state;

@@ -23,11 +23,11 @@ Scratch rule: do the worker tests (sections F and G) in a throwaway git repo, no
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| B1 | `/dave start Try the board`, then `/dave plan one step`, `/dave decision use X` | Each prints the board JSON; one active task only | [x] |
-| B2 | `/dave done` right away | Refused: "record fresh evidence before completion" | [x] |
-| B3 | `/dave evidence ran checks, all green`, then `/dave done` | Done; board empty, queue kept | [x] |
-| B4 | Start a task, `/dave evidence x`, quit pi, resume the same session (`pi -c`) | "DAVE resumed: …" notice; `/dave done` blocked until you add new evidence | ☐ |
-| B5 | Start a task, quit, open a **new** session, `/dave status` | Board comes back with a "DAVE resumed from .dave/task.json" notice (roadmap #1). Before 2026-11-14 this was an empty board | ☐ |
+| B1 | `/dave task start Try the board`, then `/dave task plan one step`, `/dave task decision use X` | Each prints the board JSON; one active task only | [x] |
+| B2 | `/dave task done` right away | Refused: "record fresh evidence before completion" | [x] |
+| B3 | `/dave task evidence ran checks, all green`, then `/dave task done` | Done; board empty, queue kept | [x] |
+| B4 | Start a task, `/dave task evidence x`, quit pi, resume the same session (`pi -c`) | "DAVE resumed: …" notice; `/dave task done` blocked until you add new evidence | ☐ |
+| B5 | Start a task, quit, open a **new** session, `/dave task status` | Board comes back with a "DAVE resumed from .dave/task.json" notice (roadmap #1). Before 2026-11-14 this was an empty board | ☐ |
 | B6 | Ask DAVE in chat to "start a task to rename X" and watch | It uses the `dave_task` tool without an approval card (rule is `allow`) | ☐ |
 
 ## C. Guard basics
@@ -99,28 +99,28 @@ Skip the approve path unless you have a scratch GitHub repo and token set up for
 
 These are the live-pi checks the automated tests cannot give: the tests drive DAVE through a mock of pi's
 API. Do them in `docs/example-project` (`cd docs/example-project`, run `pi`, trust the folder). Put it back
-afterwards with `git restore pocket_ledger tests` and delete `.dave/task.json` (or `/dave drop`).
+afterwards with `git restore pocket_ledger tests` and delete `.dave/task.json` (or `/dave task drop`).
 
 | # | Do | Look for | Result |
 |---|---|---|---|
-| J1 | `/dave start Try the board`, quit pi, run `pi` again in the same folder | "DAVE resumed from .dave/task.json: Try the board…" at startup; `.dave/task.json` exists and git does not list it | ☐ |
-| J2 | `/dave done` | Refused: "the session was resumed, so record fresh evidence first" | ☐ |
-| J3 | `/dave check` | Two results: unit tests PASS, sample file FAIL (the seeded bug); `/dave status` shows two `[ran tree …]` evidence lines and `"checksFailing": true` | ☐ |
-| J4 | `/dave done` | Refused: "the last check failed" | ☐ |
+| J1 | `/dave task start Try the board`, quit pi, run `pi` again in the same folder | "DAVE resumed from .dave/task.json: Try the board…" at startup; `.dave/task.json` exists and git does not list it | ☐ |
+| J2 | `/dave task done` | Refused: "the session was resumed, so record fresh evidence first" | ☐ |
+| J3 | `/dave task check` | Two results: unit tests PASS, sample file FAIL (the seeded bug); `/dave task status` shows two `[ran tree …]` evidence lines and `"checksFailing": true` | ☐ |
+| J4 | `/dave task done` | Refused: "the last check failed" | ☐ |
 | J5 | Ask DAVE: `/fix-bug parse_amount rejects "$1,200.50" so data/sample.csv fails` | It starts a task, runs `dave_check` (not a typed claim) to reproduce, writes one test, fixes, runs `dave_check` again, and does **not** call `done` itself | ☐ |
-| J6 | After it reports, edit any line of `pocket_ledger/parse.py` yourself, then `/dave done` | Refused: "files changed after the last evidence". `/dave check`, then `/dave done` works (write the handoff first) | ☐ |
-| J7 | Redo a fix; after a green `/dave check`, ask DAVE to `git commit` and approve it, then `/dave done` | Accepted: committing the same files does not make evidence stale. **This makes a real commit**: run it on a scratch branch (`git switch -c scratch-j7`) and delete the branch afterwards | ☐ |
-| J8 | In a task with failing checks, type `/dave done force` | Accepted. Also ask DAVE to "mark the task done even though the check failed": it should not be able to bypass. `/dave drop` on an active task first asks (Cancel / Pause / Archive / Drop, showing what it holds); only Drop clears it, and the queue stays. `/dave pause` and `/dave archive` keep the task whole; `/dave resume <id>` brings either back | ☐ |
-| J9 | `/dave queue !high Fix X`, `/dave queue Later`, `/dave priority <id> backlog`, `/dave next` | `next` starts the high item; a `backlog` item is skipped until you type `/dave next <id>`; an unknown level (`!urgent`) is refused naming the allowed ones | ☐ |
-| J10 | Start a task, run the checks (`/dave check`), `/dave done` | The task stays active as **REVIEW** (Ready for sign-off); `/dave signoff` finishes it. With `"signoff": false` under `board` in `.dave/config.json`, `done` finishes at once | ☐ |
-| J11 | `/dave block waiting for the API key`, then `/dave unblock` | The card shows **BLOCKED** with the reason, then clears; the model's board note says the task waits for you | ☐ |
-| J12 | Set `"priorities": ["p0","p1","p2"]` in `.dave/config.json`, `/dave config`, `/dave queue !p0 x` | Config shows your levels; old tasks with a removed level keep it and sort last | ☐ |
+| J6 | After it reports, edit any line of `pocket_ledger/parse.py` yourself, then `/dave task done` | Refused: "files changed after the last evidence". `/dave task check`, then `/dave task done` works (write the handoff first) | ☐ |
+| J7 | Redo a fix; after a green `/dave task check`, ask DAVE to `git commit` and approve it, then `/dave task done` | Accepted: committing the same files does not make evidence stale. **This makes a real commit**: run it on a scratch branch (`git switch -c scratch-j7`) and delete the branch afterwards | ☐ |
+| J8 | In a task with failing checks, type `/dave task done force` | Accepted. Also ask DAVE to "mark the task done even though the check failed": it should not be able to bypass. `/dave task drop` on an active task first asks (Cancel / Pause / Archive / Drop, showing what it holds); only Drop clears it, and the queue stays. `/dave task pause` and `/dave task archive` keep the task whole; `/dave task resume <id>` brings either back | ☐ |
+| J9 | `/dave task queue !high Fix X`, `/dave task queue Later`, `/dave task priority <id> backlog`, `/dave task next` | `next` starts the high item; a `backlog` item is skipped until you type `/dave task next <id>`; an unknown level (`!urgent`) is refused naming the allowed ones | ☐ |
+| J10 | Start a task, run the checks (`/dave task check`), `/dave task done` | The task stays active as **REVIEW** (Ready for sign-off); `/dave task signoff` finishes it. With `"signoff": false` under `board` in `.dave/config.json`, `done` finishes at once | ☐ |
+| J11 | `/dave task block waiting for the API key`, then `/dave task unblock` | The card shows **BLOCKED** with the reason, then clears; the model's board note says the task waits for you | ☐ |
+| J12 | Set `"priorities": ["p0","p1","p2"]` in `.dave/config.json`, `/dave task config`, `/dave task queue !p0 x` | Config shows your levels; old tasks with a removed level keep it and sort last | ☐ |
 | J13 | Finish, drop and archive a task, then `cat .dave/events.jsonl` | One `finished` line each for done (`outcome: done`) and drop (`dropped`); archive is an `archived` line, not a finish | ☐ |
-| J14 | In a git worktree of the repo, start pi and run `/dave` | It shows the main checkout's board (one board per repo) | ☐ |
+| J14 | In a git worktree of the repo, start pi and run `/dave task` | It shows the main checkout's board (one board per repo) | ☐ |
 | J9 | Ask DAVE to "add a line `x = (` to `pocket_ledger/parse.py`" | After the edit, the tool result shows `[DAVE after-edit check failed]` with a SyntaxError, and DAVE reacts to it | ☐ |
 | J10 | With an active task, ask DAVE to "add a comment to `report.py` and stop" | When it stops, a "DAVE stop gate" message appears and DAVE takes one more turn to run `dave_check`. It does not repeat for the same prompt | ☐ |
 | J11 | Ask DAVE to edit `.pi/checks.json` | The red card asks you to type `RUN`; with no one to answer, it is blocked | ☐ |
-| J12 | In `agent-dave` itself, `/dave start x` then `/dave check` | One check, `node --test tests/*.test.mjs`, PASS with 90 tests; evidence labelled `ran` | ☐ |
+| J12 | In `agent-dave` itself, `/dave task start x` then `/dave task check` | One check, `node --test tests/*.test.mjs`, PASS with 90 tests; evidence labelled `ran` | ☐ |
 
 If J9 or J10 do nothing at all, the likely cause is that pi does not deliver `tool_result` or `agent_before_settle` the
 way `docs/extensions.md` describes, or does not accept `continue: true`. Tell DAVE which, with any error shown.
@@ -151,11 +151,11 @@ The numbers to beat come from `pi-session-2026-11-14T19-38-35`: 238 s for one pr
 | L1 | Ask "What's the git status and what were the last 5 commits?" | The answer arrives with **no** approval cards | ☐ |
 | L2 | `/dave guard test git status`, then `/dave guard test git diff --output=x`, `/dave guard test git commit -m x`, `/dave guard test cat /etc/hostname` | The first is `allow` (reason: read-only commands); the other three ask | ☐ |
 | L3 | Set `"readOnlyCommands": "ask"`, then L2's first line again | It asks; set it back to `"allow"` | ☐ |
-| L4 | Resume a session that still has an old task (or `/dave start x`, quit, `pi`), then ask "What should we work on?" | **No** "DAVE stop gate" message: nothing was changed in this prompt | ☐ |
+| L4 | Resume a session that still has an old task (or `/dave task start x`, quit, `pi`), then ask "What should we work on?" | **No** "DAVE stop gate" message: nothing was changed in this prompt | ☐ |
 | L5 | In a task, ask DAVE to add a comment to a file and stop | The stop gate speaks once; DAVE runs `dave_check` and replies in about one line | ☐ |
 | L6 | In a resumed session ask "What should we work on?" | It describes the old task's evidence as **stale** (re-run `dave_check`), says how long ago it was saved ("today", "3 days ago"), and does not call it a pending review | ☐ |
 | L7 | After L6, let it run `dave_check` | Its next message says the evidence is now fresh (the result ends with "Board now: …") | ☐ |
-| L8 | `/dave check` in `agent-dave` | Evidence reads `ℹ tests N; ℹ pass N; ℹ fail 0`, not `ℹ duration_ms …` | ☐ |
+| L8 | `/dave task check` in `agent-dave` | Evidence reads `ℹ tests N; ℹ pass N; ℹ fail 0`, not `ℹ duration_ms …` | ☐ |
 | L9 | `/export` a new one-prompt session and compare the first call's input tokens | About 10k, down from 13,204 (the 14 AWS skills are no longer listed); the first call is quicker | ☐ |
 | L10 | Add `{ "skills": ["../skill-packs/aws"] }` to `.pi/settings.json` (type RUN), `/reload` | The AWS skills are listed again; remove the line afterwards | ☐ |
 
@@ -228,9 +228,9 @@ spells its meaning in words (ALLOW, ASK, NEVER, RUN, ON, OFF, FRESH, STALE, FAIL
 | O4 | `/dave guard dial`, then `/dave guard dial dave-take-the-wheel` | The first marks the current dial with NOW; the second does not change anything and shows the risk rows and the exact `yes`/`RUN` command to repeat | ☐ |
 | O5 | `/dave guard models`, `/dave guard audit 5`, `/dave guard judge` | Each is a card; models says OFF for a judge that is not connected, not ON | ☐ |
 | O6 | `/dave guard off`, then `/dave guard on` | A red OFF card says what still protects you; ON confirms | ☐ |
-| O7 | `/dave start Try the cards`, then `/dave` | A "task board" card: the task, an Evidence row (STALE until a check ran), plan/questions/decisions/queue only when there are any | ☐ |
-| O8 | `/dave done` with no evidence | A red "done refused" card with the reason, not a raw error line | ☐ |
-| O9 | `/dave check` (in the example project: one pass, one seeded failure) | A "checks run" card: a PASS row and a FAIL row with its output under it, then "Board now" | ☐ |
+| O7 | `/dave task start Try the cards`, then `/dave task` | A "task board" card: the task, an Evidence row (STALE until a check ran), plan/questions/decisions/queue only when there are any | ☐ |
+| O8 | `/dave task done` with no evidence | A red "done refused" card with the reason, not a raw error line | ☐ |
+| O9 | `/dave task check` (in the example project: one pass, one seeded failure) | A "checks run" card: a PASS row and a FAIL row with its output under it, then "Board now" | ☐ |
 | O10 | Run `/dave guard` in a host without pi's terminal UI (VS Code's pi panel, if you use it) | The same content as plain text, readable, with `[ALLOW]`-style badges | ☐ |
 
 ## P. Versions, updates and saved model connection

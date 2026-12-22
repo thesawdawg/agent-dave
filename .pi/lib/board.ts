@@ -30,7 +30,7 @@ export type Task = {
   notes: string;
   /** Why the task is waiting for the person ('' = not blocked). */
   blocked: string; blockedSince: string;
-  /** True once the checks passed and the task waits for the person's /dave signoff. */
+  /** True once the checks passed and the task waits for the person's /dave task signoff. */
   review: boolean;
   /** The session that started or resumed it ('' = unknown). */
   owner: string;
@@ -267,7 +267,7 @@ export class TaskBoard {
     const s = this.state;
     const tree = context.tree ?? '';
     function fail(why: string): never { throw new Error(why); }
-    const userOnly = (name: string): void => { if (!context.force) fail(`${name} is only available to the user, with /dave ${name}.`); };
+    const userOnly = (name: string): void => { if (!context.force) fail(`${name} is only available to the user, with /dave task ${name}.`); };
     const level = (name: string): string => {
       const wanted = name.trim().toLowerCase();
       if (!this.config.priorities.includes(wanted)) fail(`Unknown priority "${name}". Use one of: ${this.config.priorities.join(', ')}.`);
@@ -424,7 +424,7 @@ export class TaskBoard {
         break;
       case 'done':
         if (!s.task) fail('No active task to finish.');
-        if (s.review && !context.force) fail('The task is already waiting for sign-off. The user finishes it with /dave signoff.');
+        if (s.review && !context.force) fail('The task is already waiting for sign-off. The user finishes it with /dave task signoff.');
         if (!s.evidence.length) fail('Cannot finish: no evidence is recorded. Run the checks and record the results first.');
         if (s.needsReview) fail('Cannot finish: the session was resumed, so record fresh evidence first. Re-run the checks.');
         if (s.checksFailing && !context.force) fail('Cannot finish: the last check failed. Fix the problem and run dave_check again.');
@@ -437,7 +437,7 @@ export class TaskBoard {
       case 'signoff':
         // The person's sign-off (Definition of Done step 4). Never the model's.
         userOnly('signoff');
-        if (!s.task || !s.review) fail('Nothing is waiting for sign-off. A task reaches review when /dave done passes its gates.');
+        if (!s.task || !s.review) fail('Nothing is waiting for sign-off. A task reaches review when /dave task done passes its gates.');
         this.finish('done');
         break;
       case 'drop':

@@ -5,7 +5,7 @@ MCP remains the only transport; no MCP adapter is installed or required.
 
 ## Available now
 
-- `/dave start TEXT`, `status`, `queue TEXT`, `decision TEXT`, `evidence TEXT`,
+- `/dave task start TEXT`, `status`, `queue TEXT`, `decision TEXT`, `evidence TEXT`,
   `plan TEXT`, `question TEXT`, `next`, and `done`: one focused task, resumable paused tasks, and a queue of unstarted work.
   The model uses the same transitions through `dave_task`. `done` is gated on fresh, passing evidence; see
   [Verification and the saved board](#verification-and-the-saved-board). `dave_task` itself is still a record, not a test runner;
@@ -18,8 +18,8 @@ MCP remains the only transport; no MCP adapter is installed or required.
   Explicit push rules deny; dependency installation and commits ask first.
 
 Use `/guard judge setup` to configure the separate local decision endpoint.
-Use `/dave start Fix the parser` before a coding task, and record exact check
-results with `/dave evidence ...`. Session records follow Pi session branching;
+Use `/dave task start Fix the parser` before a coding task, and record exact check
+results with `/dave task evidence ...`. Session records follow Pi session branching;
 this board is not a repository-wide concurrent scheduler.
 
 ## Candidate decisions
@@ -192,7 +192,7 @@ live pi behavior is for the hand tests in [acceptance-checklist.md](acceptance-c
   A brand-new session in the same folder, with no board entries of its own, loads it and says
   "DAVE resumed from .dave/task.json". Resuming a session restores from the session's own entries instead, and
   moving around the session tree never reads the file. A loaded task starts with `needsReview` set. Each session has its own focus. The shared file is the last saved project snapshot.
-  Updates compare the file revision under an exclusive lock. On conflict, `/dave reload` reads
+  Updates compare the file revision under an exclusive lock. On conflict, `/dave task reload` reads
   the latest project board and retains the session's focus if that task is still open. Review it
   and retry the action. A lock left by a crashed writer contains its PID. Once the writer has
   exited and no session is saving, remove the orphaned `.dave/task.json.lock` to resume writes.
@@ -211,11 +211,11 @@ live pi behavior is for the hand tests in [acceptance-checklist.md](acceptance-c
   `[noted tree …]` (typed by a person or the model) or `[noted no-tree]` (no git repository). Outside a git
   repository the freshness gate is skipped.
 - **`done` is gated.** Refused with a specific reason when there is no task, no evidence, the session was resumed,
-  the last `dave_check` run had a failure, or the files changed after the last evidence. `/dave done force`
-  skips the last two, and `/dave drop` abandons the active task (a persisted task needs a way out); only the slash
+  the last `dave_check` run had a failure, or the files changed after the last evidence. `/dave task done force`
+  skips the last two, and `/dave task drop` abandons the active task (a persisted task needs a way out); only the slash
   commands can send them, the model's tool is refused.
 - **`.pi/checks.json` and `dave_check`.** The profile lists `verify` commands and cheap `afterEdit` commands as argv
-  lists, run without a shell. `dave_check` (and `/dave check`) runs `verify`, and records each result as `ran`
+  lists, run without a shell. `dave_check` (and `/dave task check`) runs `verify`, and records each result as `ran`
   evidence. The file is on the guard's protected list, so changing it needs the user to type `RUN`; the root and example
   `guard.jsonc` allow the `dave_check` tool, because it can only run what that file says. Because these commands run
   from the extension and not through the bash tool, Guard's rules do not see them: review the profile as you would

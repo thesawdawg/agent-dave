@@ -4,7 +4,7 @@ description: Plan, implement, verify, and hand off a bounded coding task with DA
 ---
 Read trusted project instructions and inspect existing code before choosing conventions.
 State the acceptance criteria and a short plan. Ask only about material uncertainty.
-Use /dave start for the focused task and queue unrelated discoveries. When the user reprioritizes, use switch with an optional handoff, then resume the paused ID to return.
+Use /dave task start for the focused task and queue unrelated discoveries. When the user reprioritizes, use switch with an optional handoff, then resume the paused ID to return.
 For a defect, reproduce it before changing code. Prefer minimal behavioral tests for risky changes.
 Implement small reversible changes using the existing stack. Preserve unrelated modifications.
 Run relevant checks, inspect the diff, and exercise UI changes in a browser when available.

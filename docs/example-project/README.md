@@ -37,12 +37,12 @@ every project would give you many versions of the guard to keep in sync.
 cd docs/example-project          # inside your agent-dave clone
 python3 -m unittest discover -s tests          # 3 tests, OK
 python3 -m pocket_ledger data/sample.csv       # fails: ValueError: not an amount: '$1,200.50'
-# in pi, /dave check shows the same two results (unit tests pass, sample file fails)
+# in pi, /dave task check shows the same two results (unit tests pass, sample file fails)
 pi                               # say yes when pi asks to trust the folder
 ```
 
 Then in pi, `/fix-bug parse_amount rejects "$1,200.50" so data/sample.csv fails`, and watch the board with
-`/dave status`. Afterwards `git diff` shows what DAVE changed, and `git restore pocket_ledger tests` puts the bug
+`/dave task status`. Afterwards `git diff` shows what DAVE changed, and `git restore pocket_ledger tests` puts the bug
 back (once this folder is committed).
 
 ## Use it for your own project
