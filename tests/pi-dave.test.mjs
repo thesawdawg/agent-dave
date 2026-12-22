@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url';
 import {stageCore, stageGuard} from '../scripts/pack-core.mjs';
 import {agentDir} from './helpers/agent-dir.mjs';
 
-test('the board entry works independently and always asks before running checks', async () => {
+test('Core setup preserves tasks and credentials and requires approval for checks', async () => {
   const pkg = stageCore();
   const manifest = JSON.parse(readFileSync(path.join(pkg, 'package.json')));
   assert.equal(manifest.name, 'pi-dave');
@@ -32,7 +32,48 @@ test('the board entry works independently and always asks before running checks'
   await commands.dave.handler('setup', ctx);
   assert.match(notices.at(-1), /\/dave start/);
   assert.ok(!existsSync(path.join(cwd, '.dave')));
-  await commands.dave.handler('start Try Core', ctx);
+  const setup = (part = '') => commands.dave.handler(`setup ${part}`, ctx);
+  const screens = [];
+  const choices = [];
+  ctx.hasUI = true;
+  ctx.ui.select = async (title, options) => {
+    screens.push([title, ...options].join('\n'));
+    const next = choices.shift();
+    if (!next) return;
+    const match = options.find(option => option.startsWith(next));
+    assert.ok(match, next);
+    return match;
+  };
+  ctx.getSystemPromptOptions = () => ({skills: [{name: 'sample'}]});
+  choices.push('Guided', 'Skip', 'Skip', 'Skip', 'Skip');
+  await setup();
+  assert.equal(choices.length, 0);
+  assert.match(screens[0], /DAVE setup/);
+  assert.ok(!existsSync(path.join(cwd, '.dave')));
+  assert.ok(!existsSync(path.join(agentDir, 'dave.json')));
+  assert.ok(commands.dave.getArgumentCompletions('setup ').some(item => item.value === 'setup status'));
+  const mcp = JSON.stringify({mcpServers: {team: {command: 'secret-command', env: {KEY: 'fake-private-value'}}}});
+  writeFileSync(path.join(agentDir, 'mcp.json'), mcp);
+  ctx.ui.confirm = async (title, body) => { screens.push(title, body); return false; };
+  choices.push('Reuse', 'team');
+  await setup('integrations');
+  assert.equal(choices.length, 0);
+  assert.ok(!existsSync(path.join(agentDir, 'dave.json')));
+  ctx.ui.confirm = async (title, body) => { screens.push(title, body); return true; };
+  choices.push('Integrations', 'Reuse', 'team', 'Skills', 'Hide', 'Task');
+  ctx.ui.input = async () => 'Try Core';
+  await setup();
+  assert.equal(choices.length, 0);
+  const settings = readFileSync(path.join(agentDir, 'dave.json'), 'utf8');
+  assert.equal(JSON.parse(settings).redmine.existingServer, 'team');
+  assert.deepEqual(JSON.parse(settings).skills.hide, ['sample']);
+  assert.equal(readFileSync(path.join(agentDir, 'mcp.json'), 'utf8'), mcp);
+  assert.doesNotMatch([settings, ...screens, ...notices].join('\n'), /secret-command|fake-private-value/);
+  let prompted = false;
+  ctx.ui.input = async () => { prompted = true; };
+  await setup('task');
+  assert.equal(prompted, false, 'An existing task must be preserved');
+  ctx.hasUI = false;
   const board = () => JSON.parse(readFileSync(path.join(cwd, '.dave/task.json'))).state;
   assert.equal(board().task, 'Try Core');
   mkdirSync(path.join(cwd, '.pi'));

@@ -356,6 +356,9 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | T1 | Run `/dave setup config` | Paths to the installed configuration helpers | ☐ |
 | T2 | Run the skills helper with `check` | Local inventory, no downloads | ☐ |
 | T3 | Configure an existing MCP server in an isolated profile | The server entry is preserved | ☐ |
+| T4 | In a fresh profile, open `/dave setup`, select Guided setup and skip all four steps | No task, personal settings, check profile or policy created | ☐ |
+| T5 | Start a task, then reopen `/dave setup task` | Existing task shown without asking for a replacement | ☐ |
+| T6 | Choose a starter under Checks and review the file preview | Only approval creates the profile. No checks run during setup | ☐ |
 
 ## Y. DAVE World (roadmap #49)
 

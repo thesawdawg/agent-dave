@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { ACTIONS, TaskBoard, TREE_ACTIONS, type ApplyContext } from './board.ts';
 import { appendEvents, BOARD_FILE, BOARD_VERSION, BoardConflict, loadBoardFile, resolveBoardRoot, saveBoardFile } from './board-store.ts';
+import { runSetup, setupSections } from './dave-setup.ts';
 import { loadBoardConfig } from './board-config.ts';
 import { treeFingerprint } from './tree-fingerprint.ts';
 import { registerVerification } from './dave-verify.ts';
@@ -171,6 +172,7 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
   };
   /** The /dave subcommands, for tab completion and one-line help. */
   const DAVE_SUBS: readonly {name: string; help: string}[] = [
+    {name: 'setup', help: 'open the setup dashboard or select a section'},
     {name: 'status', help: 'the task board, where things stand'},
     {name: 'start', help: 'start a task · start <what>'},
     {name: 'switch', help: 'pause this task and start <goal> [--next <handoff>]'},
@@ -214,6 +216,7 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
     };
     if (!done.length) return offer(DAVE_SUBS);
     if (done.length === 1) {
+      if (done[0] === 'setup') return offer(setupSections);
       if (done[0] === 'resume') return offer([...board.state.paused, ...board.state.archived].map(t => ({name: t.id, help: t.task})));
       if (done[0] === 'priority' || done[0] === 'note' || done[0] === 'move') return offer([board.state, ...board.state.queue, ...board.state.paused, ...board.state.archived].filter(t => t.id).map(t => ({name: t.id, help: `[${t.priority}] ${t.task}`})));
       if (done[0] === 'next') return offer(board.state.queue.map(t => ({name: t.id, help: `[${t.priority}] ${t.task}`})));
@@ -261,7 +264,12 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
     handler: async (args, ctx) => {
       const [action = 'status', ...words] = args.trim().split(/\s+/);
       try {
-        if (features.commands.some(cmd => cmd.name === action)) await features.handle(action, words, ctx);
+        if (action === 'setup') await runSetup(pi, ctx, words, {
+          board, root: boardRoot || ctx.cwd, checks: features.checks,
+          apply: (action, value) => apply(action, value, ctx),
+          show: action => show(ctx, boardCard(board.state, {action, savedAt})),
+        });
+        else if (features.commands.some(cmd => cmd.name === action)) await features.handle(action, words, ctx);
         else if (action === 'switch' || action === 'resume') {
           const marker = words.indexOf('--next');
           const value = (marker < 0 ? words : words.slice(0, marker)).join(' ');

@@ -25,7 +25,7 @@ pi --offline --no-mcp --no-extensions --no-skills -e /absolute/path/to/package
 
 This still uses your Pi account configuration. Use a fresh `PI_CODING_AGENT_DIR` for a separate profile. For a persistent local installation, unpack the selected archive to a stable directory and run `pi install /absolute/path/to/package`. Check `pi list` for old source installations before switching. Loading two copies makes the second one stand aside.
 
-Run `/guard setup` to review policy defaults and `/dave setup` to start using the board. `/dave setup config` prints configuration commands for your installation. Pi manages npm updates through `pi update --extensions`. The former installers now exit with migration instructions.
+Open the [setup dashboard](packages/dave/README.md#setup-dashboard) with `/dave setup` in Core or this checkout. Choose **Guided setup** for Guard, models, checks and a first task. Use `/dave setup status` for a read-only summary or `/dave setup config` for installed terminal commands. With standalone Guard, use `/guard setup`. Pi manages npm updates through `pi update --extensions`. The former installers now exit with migration instructions.
 
 ## Coding DAVE
 

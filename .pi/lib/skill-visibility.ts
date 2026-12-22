@@ -4,7 +4,7 @@
  * runs it. The choice is kept in DAVE's own `dave.json` (`skills.hide`), so no skill file is edited, `skills update`
  * cannot undo it, and other agents that share `~/.agents/skills` are not affected.
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { agentDir } from "./connections/files.ts";
 
@@ -24,11 +24,19 @@ export function readHidden(dir: string = agentDir()): string[] {
 /** Saves the hidden names, keeping every other key in dave.json. Written to a temporary file first, so a crash cannot leave half a file. */
 export function writeHidden(names: string[], dir: string = agentDir()): void {
   let current: Record<string, unknown> = { version: 1 };
-  if (existsSync(file(dir))) current = JSON.parse(readFileSync(file(dir), "utf8")) as Record<string, unknown>;
-  const skills = (current.skills && typeof current.skills === "object" ? current.skills : {}) as Record<string, unknown>;
+  if (existsSync(file(dir))) {
+    try { current = JSON.parse(readFileSync(file(dir), "utf8")) as Record<string, unknown>; }
+    catch { throw new Error("Repair dave.json before changing skill visibility."); }
+  }
+  const object = (value: unknown): value is Record<string, unknown> =>
+    !!value && typeof value === "object" && !Array.isArray(value);
+  if (!object(current) || (current.skills !== undefined && !object(current.skills)))
+    throw new Error("Repair dave.json before changing skill visibility.");
+  const skills = current.skills ?? {};
   const next = { ...current, skills: { ...skills, hide: [...new Set(names)].sort() } };
-  const temp = `${file(dir)}.tmp`;
-  writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`);
+  mkdirSync(dir, {recursive: true, mode: 0o700});
+  const temp = `${file(dir)}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, {mode: 0o600, flag: "wx"});
   renameSync(temp, file(dir));
 }
 
