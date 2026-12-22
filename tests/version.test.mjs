@@ -49,12 +49,13 @@ test('a changelog entry lists the commits by kind with a summary, and the in-pi 
 
 test('release.mjs cuts the version, changelog, commit and tag from the commits, and leaves other uncommitted work alone', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'dave-release-'));
-  const git = (...a) => execFileSync('git', a, {cwd: dir, encoding: 'utf8', env: {...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t'}}).trim();
+  const env = {...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t'};
+  const git = (...a) => execFileSync('git', a, {cwd: dir, encoding: 'utf8', env}).trim();
   mkdirSync(path.join(dir, 'scripts')); mkdirSync(path.join(dir, '.pi/lib'), {recursive: true});
   cpSync('scripts/release.mjs', path.join(dir, 'scripts/release.mjs')); cpSync('.pi/lib/version.ts', path.join(dir, '.pi/lib/version.ts'));
   writeFileSync(path.join(dir, 'package.json'), JSON.stringify({name: 'x', version: '0.1.0', type: 'module'}, null, 2) + '\n');
   git('init', '-q', '-b', 'main'); git('add', '.'); git('commit', '-q', '-m', 'feat: baseline'); git('tag', '-a', 'v0.1.0', '-m', 'baseline');
-  const release = (...extra) => execFileSync(process.execPath, ['scripts/release.mjs', ...extra], {cwd: dir, encoding: 'utf8'});
+  const release = (...extra) => execFileSync(process.execPath, ['scripts/release.mjs', ...extra], {cwd: dir, encoding: 'utf8', env});
 
   writeFileSync(path.join(dir, 'notes.md'), 'a'); git('add', 'notes.md'); git('commit', '-q', '-m', 'docs: notes');
   assert.match(release(), /Nothing to release/);
