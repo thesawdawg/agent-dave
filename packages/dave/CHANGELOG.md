@@ -1,5 +1,9 @@
 # DAVE Core
 
+## [0.2.0-alpha.7]
+
+- Link the npm package to its source repository and build releases on GitHub from tagged commits. Commands and behavior are unchanged.
+
 ## [0.2.0-alpha.6]
 
 - Group every task command under `/dave task`, including `check` and `config`. For example, `/dave start` is now `/dave task start`. The old forms are removed.
