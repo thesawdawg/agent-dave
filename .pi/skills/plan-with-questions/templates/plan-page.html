@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plan</title>
+<!-- The live plan for one task. Change this JSON each round and nothing else. Values are plain text; write "<" as \u003c. -->
+<script type="application/json" id="plan">
+{
+  "id": "example-export",
+  "round": 2,
+  "title": "Let people export their notes",
+  "summary": "An invented example that shows what this page can do. Notes get an Export button that makes one file, without changing how notes are stored.",
+  "news": ["You chose a button over a menu entry, so the walkthrough starts with it.", "New question: who may export?"],
+  "steps": [
+    {"name": "Ask", "see": "An Export button above the list of notes.", "behind": "Nothing is read until the button is pressed.", "today": "The list exists. The button is new.", "risk": "Nothing"},
+    {"name": "Choose", "see": "A small form: which notes, and which format.", "behind": "The form counts the matching notes.", "today": "New.", "risk": "Nothing"},
+    {"name": "Download", "see": "The browser saves one file.", "behind": "The server builds the file from a read-only query.", "today": "The query exists. The file writer is new.", "risk": "Slower pages during a very large export"}
+  ],
+  "info": [
+    {"title": "What exists today", "text": "Checked in the code: the list and the query are there. Nothing writes files yet."}
+  ],
+  "changes": [
+    {"title": "Export form", "text": "One new page with two choices."},
+    {"title": "File writer", "text": "Turns a list of notes into a file. It only reads."}
+  ],
+  "limits": [
+    {"kind": "Free to change", "covers": "The notes page and its tests", "rule": "Normal review"},
+    {"kind": "Leave alone", "covers": "How notes are stored", "rule": "Needs a plan of its own"}
+  ],
+  "gaps": [
+    {"title": "No limit on size", "text": "The query returns every note at once. Add a limit before exposing it to a button."}
+  ],
+  "order": [
+    {"title": "Limit the query", "text": "Useful even if nothing else is built."},
+    {"title": "Export one format", "text": "The form, the writer and a download."}
+  ],
+  "decided": [
+    {"id": "entry", "ask": "Where does export start?", "answer": "A button above the list", "round": 1}
+  ],
+  "questions": [
+    {"id": "format", "ask": "Which format comes first?", "recommended": "Markdown", "options": [
+      {"label": "Markdown", "note": "Easy to read and to import elsewhere."},
+      {"label": "PDF", "note": "Looks finished, but needs a new dependency."}]},
+    {"id": "include", "ask": "What should an export include?", "type": "many", "recommended": ["Note text", "Tags"], "options": [
+      {"label": "Note text", "note": "The notes themselves."},
+      {"label": "Tags", "note": "One line above each note."},
+      {"label": "Attachments", "note": "Makes the file much larger."}]},
+    {"id": "who", "ask": "Who may export?", "options": [
+      {"label": "Everyone", "note": "Simplest. Anyone who can read a note can take a copy."},
+      {"label": "Owners only", "note": "Safer for shared notes, with one more check to build."}]},
+    {"id": "filename", "ask": "What should the file be called?", "type": "text"},
+    {"id": "next", "ask": "What happens next?", "recommended": "Start on the first stage", "options": [
+      {"label": "Start on the first stage", "note": "Build it with the answers above."},
+      {"label": "Revise the plan first", "note": "Show me an updated page."}]}
+  ]
+}
+</script>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#070f26);--ink:light-dark(#101a33,#e9edf8);--soft:light-dark(#4b5570,#a9b4d0);--line:light-dark(#d5dae6,#26335a);--blue:light-dark(#0b1f4b,#0d2050);--tint:light-dark(#eef0f7,#0d1836);--hot:light-dark(#c70a50,#ff5c97)}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+.band{padding:clamp(32px,4.5vw,64px) max(5vw,16px)}
+.band:nth-of-type(odd){background:var(--tint)}
+.in{max-width:1180px;margin:auto}
+h1,h2{line-height:1.1;margin:0 0 14px;text-wrap:balance}
+h1{font-size:clamp(32px,4.6vw,50px)}h2{font-size:clamp(26px,3vw,36px)}h3{margin:0 0 4px;font-size:17px}
+p{margin:0 0 12px;max-width:68ch}
+.band.top{background:var(--blue);color:#fff}.top p{color:#d3dbf2}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:22px 0 14px}
+button{font:inherit;font-weight:600;min-height:44px;padding:8px 16px;border-radius:6px;border:1px solid #7f90c4;background:none;color:#fff;cursor:pointer}
+button[aria-pressed=true]{background:#fff;color:#0b1f4b;border-color:#fff}
+:focus-visible{outline:3px solid #ff5c97;outline-offset:2px}
+.stage{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:20px}
+.stage>div{border-radius:10px;padding:20px}
+.stage h3{font-size:15px;font-weight:500}
+.see{background:#1b2a55;min-height:200px}.see h3{color:#d3dbf2}.see p{color:#fff;font-size:20px}
+.side{background:#fff}.side h3{color:#4b5570}.side p{color:#101a33}.side #risk{font-weight:700;color:#c70a50;margin:0}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 48px}
+table{border-collapse:collapse;width:100%}th{text-align:start;font-weight:500;color:var(--soft)}
+td,th{padding:12px 16px 12px 0;border-bottom:1px solid var(--line);vertical-align:top}td:first-child{font-weight:700}
+ol{padding:0;margin:20px 0 0;list-style:none}
+ol li{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:4px 32px;padding:16px 0;border-top:1px solid var(--line)}ol li p{margin:0}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:20px;color:#d3dbf2}
+#news{margin:18px 0 0;padding:14px 20px;border-left:4px solid #ff5c97;background:#1b2a55}#news ul{margin:4px 0 0;padding-left:20px}
+#decided{margin:28px 0}#decided .option{margin-top:10px}
+.decide{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:20px 40px;align-items:start}
+.answer{position:sticky;top:16px}
+fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:20px 0}
+legend{float:left;width:100%;font-weight:700;font-size:18px;margin-bottom:10px}legend+*{clear:both}
+.options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}
+.option{display:grid;grid-template-columns:20px minmax(0,1fr);gap:10px;border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--bg);cursor:pointer}
+.option:has(:checked){border-color:var(--hot);box-shadow:inset 0 0 0 1px var(--hot)}
+.option input{accent-color:var(--hot);width:18px;height:18px;margin:3px 0 0}
+small{display:block;font-size:14px;color:var(--soft)}small.rec{color:var(--hot);font-weight:600}
+textarea{width:100%;min-height:70px;font:inherit;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+#copy{background:var(--hot);border-color:var(--hot);color:light-dark(#fff,#070f26);width:100%}
+#out{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:14px;margin:0 0 12px;max-height:60vh;overflow:auto;font:14px/1.5 ui-monospace,monospace}
+@media(max-width:760px){.stage,.two,.decide,ol li{grid-template-columns:minmax(0,1fr)}.answer{position:static}}
+</style>
+</head>
+<body>
+<section class="band top"><div class="in">
+  <div class="bar"><span id="when"></span><button id="refresh" type="button">Check for updates</button></div>
+  <h1 id="title">This plan could not be shown</h1>
+  <p id="summary">The JSON in this file is missing something or is not valid.</p>
+  <div id="news" hidden><h3>What changed this round</h3><ul></ul></div>
+  <div id="walk" hidden>
+    <div class="tabs" id="tabs" role="group" aria-label="Steps"></div>
+    <div class="stage" aria-live="polite">
+      <div class="see"><h3>What you see</h3><p id="see"></p></div>
+      <div class="side"><h3>What happens behind it</h3><p id="behind"></p><h3>Compared with today</h3><p id="today"></p><h3>What it can affect</h3><p id="risk"></p></div>
+    </div>
+  </div>
+</div></section>
+<section class="band" hidden><div class="in"><h2>What we know</h2><div class="two" id="info"></div></div></section>
+<section class="band" hidden><div class="in"><h2>What changes</h2><div class="two" id="changes"></div></div></section>
+<section class="band" hidden><div class="in"><h2>What may be touched</h2><table><thead><tr><th>Kind</th><th>Covers</th><th>Rule</th></tr></thead><tbody id="limits"></tbody></table></div></section>
+<section class="band" hidden><div class="in"><h2>Gaps to close first</h2><ol id="gaps"></ol></div></section>
+<section class="band" hidden><div class="in"><h2>Order of work</h2><ol id="order"></ol></div></section>
+<section class="band" id="decisions" hidden><div class="in"><h2>Your decisions</h2>
+  <p>Recommendations start selected. Each choice updates your answer, which you copy and paste back into the conversation. You can leave questions for later.</p>
+  <div class="decide">
+    <div><div id="questions"></div><p id="none" hidden>No open questions right now.</p><div id="decided" hidden><h3>Decided so far</h3></div><label for="note"><b>Anything else</b></label><textarea id="note"></textarea></div>
+    <div class="answer"><h3>Your answer <small id="left" role="status"></small></h3><pre id="out" tabindex="0"></pre><button id="copy" type="button">Copy my answers</button></div>
+  </div>
+</div></section>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  /** Makes an element. Text is set as text, never as HTML, so nothing in a plan can run. */
+  const el = (tag, props = {}, ...children) => {
+    const node = Object.assign(document.createElement(tag), props);
+    node.append(...children);
+    return node;
+  };
+  const text = (tag, value, className = "") => el(tag, {textContent: value ?? "", className});
+  const list = value => value === undefined ? [] : [value].flat();
+  /** Fills a section and shows it; a section with no items stays hidden. */
+  const fill = (id, items, draw) => {
+    if (!items?.length) return;
+    $(id).append(...items.map(draw));
+    $(id).closest("section").hidden = false;
+  };
+
+  $("refresh").onclick = () => location.reload();
+
+  const fail = error => {
+    $("title").textContent = "This plan could not be shown";
+    $("summary").textContent = `Fix the JSON at the top of this file: ${error.message}`;
+    document.querySelectorAll(".band:not(.top), #walk, #news").forEach(e => { e.hidden = true; });
+  };
+
+  try {
+    const plan = JSON.parse($("plan").textContent);
+    if (!plan.id || !plan.title || !Array.isArray(plan.questions)) throw new Error("id, title and questions are required.");
+    const decided = plan.decided ?? [];
+    const round = plan.round ?? 1;
+    const ids = new Set();
+    for (const q of [...plan.questions, ...decided]) {
+      if (!q.id || ids.has(q.id)) throw new Error(`"${q.ask}" needs an id that no other question uses.`);
+      ids.add(q.id);
+    }
+    for (const q of plan.questions) {
+      const labels = (q.options ?? []).map(o => o.label);
+      if (q.type !== "text" && !labels.length) throw new Error(`"${q.ask}" has no options.`);
+      for (const pick of list(q.recommended))
+        if (!labels.includes(pick)) throw new Error(`"${q.ask}" recommends "${pick}", which is not one of its options.`);
+    }
+    document.title = plan.title;
+    $("title").textContent = plan.title;
+    $("summary").textContent = plan.summary ?? "";
+
+    $("when").textContent = `Round ${round} · page saved ${new Date(document.lastModified).toLocaleString([], {dateStyle: "medium", timeStyle: "short"})}`;
+    if (plan.news?.length) {
+      $("news").querySelector("ul").append(...plan.news.map(n => text("li", n)));
+      $("news").hidden = false;
+    }
+
+    // The walkthrough
+    const steps = plan.steps ?? [];
+    let step = 0;
+    const show = at => {
+      step = at;
+      for (const key of ["see", "behind", "today", "risk"]) $(key).textContent = steps[at][key] ?? "";
+      [...$("tabs").children].forEach((tab, i) => tab.setAttribute("aria-pressed", String(i === at)));
+    };
+    if (steps.length) {
+      $("tabs").append(...steps.map((s, i) => el("button", {type: "button", textContent: s.name, onclick: () => { show(i); save(); }})));
+      $("walk").hidden = false;
+      show(0);
+    }
+
+    // The plan
+    const row = item => el("li", {}, text("h3", item.title), text("p", item.text));
+    fill("info", plan.info, c => el("div", {}, text("h3", c.title), text("p", c.text)));
+    fill("changes", plan.changes, c => el("div", {}, text("h3", c.title), text("p", c.text)));
+    fill("limits", plan.limits, l => el("tr", {}, text("td", l.kind), text("td", l.covers), text("td", l.rule)));
+    fill("gaps", plan.gaps, row);
+    fill("order", plan.order, row);
+
+    // The questions
+    $("decisions").hidden = false;
+    $("none").hidden = plan.questions.length > 0;
+    fill("questions", plan.questions, q => {
+      const legend = text("legend", q.ask);
+      if (q.type === "text") {
+        const box = el("textarea", {name: `q-${q.id}`});
+        box.setAttribute("aria-label", q.ask);
+        return el("fieldset", {}, legend, box);
+      }
+      const options = q.options.map(o => {
+        const recommended = list(q.recommended).includes(o.label);
+        const input = el("input", {type: q.type === "many" ? "checkbox" : "radio", name: `q-${q.id}`, value: o.label, checked: recommended});
+        const words = el("span", {}, o.label, text("small", o.note));
+        if (recommended) words.append(text("small", "Recommended", "rec"));
+        return el("label", {className: "option"}, input, words);
+      });
+      return el("fieldset", {}, legend, el("div", {className: "options"}, ...options));
+    });
+    if (decided.length) {
+      $("decided").append(...decided.map(d => el("label", {className: "option"},
+        el("input", {type: "checkbox", name: `reopen-${d.id}`}),
+        el("span", {}, text("b", d.ask), text("div", d.answer), text("small", `${d.round ? `Decided in round ${d.round}. ` : ""}Tick to reopen.`)))));
+      $("decided").hidden = false;
+    }
+
+    const fields = q => [...document.getElementsByName(`q-${q.id}`)];
+    const reopenBox = d => document.getElementsByName(`reopen-${d.id}`)[0];
+    /** The current answer to one question, as a list; empty means not answered. */
+    const picks = q => q.type === "text"
+      ? fields(q).map(f => f.value.trim()).filter(Boolean)
+      : fields(q).filter(f => f.checked).map(f => f.value);
+
+    const draw = () => {
+      const lines = plan.questions.map(q => {
+        const answer = picks(q);
+        const advice = (q.options ?? []).map(o => o.label).filter(l => list(q.recommended).includes(l));
+        const same = answer.length && answer.join("\n") === advice.join("\n");
+        return `- [${q.id}] ${q.ask} ${answer.join("; ") || "not answered yet"}${same ? " (as recommended)" : ""}`;
+      });
+      const again = decided.filter(d => reopenBox(d).checked).map(d => `- [${d.id}] Reopen: ${d.ask} (was: ${d.answer})`);
+      const note = $("note").value.trim();
+      $("out").textContent = [`My answers, round ${round}: ${plan.title} [${plan.id}]`, ...lines, ...again, ...(note ? [`- Also: ${note}`] : [])].join("\n");
+      const left = plan.questions.filter(q => !picks(q).length).length;
+      $("left").textContent = left ? `${left} not answered yet` : "Nothing left to answer";
+    };
+
+    // Choices survive a reload and the next round. Only questions the user touched are stored, by id, so an untouched one
+    // follows a new recommendation and a choice can never move to another question.
+    const key = `dave-plan:${plan.id}`;
+    const touched = new Set();
+    let sent = null; // what was last copied: {round, note}
+    /** Stores the choices; false when the browser does not allow it. */
+    function save() {
+      try {
+        localStorage.setItem(key, JSON.stringify({
+          step, sent, note: $("note").value,
+          picks: Object.fromEntries(plan.questions.filter(q => touched.has(q.id)).map(q => [q.id, picks(q)])),
+          reopen: decided.filter(d => reopenBox(d).checked).map(d => d.id),
+        }));
+        return true;
+      } catch { return false; }
+    }
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) ?? "null") ?? {};
+      sent = saved.sent ?? null;
+      const answered = sent !== null && sent.round !== round; // copied in an earlier round, so do not send it twice
+      $("note").value = answered && sent.note === saved.note ? "" : saved.note ?? "";
+      if (!answered) decided.forEach(d => { reopenBox(d).checked = (saved.reopen ?? []).includes(d.id); });
+      if (answered) sent = null;
+      for (const q of plan.questions) {
+        const answer = saved.picks?.[q.id];
+        if (!Array.isArray(answer)) continue;
+        touched.add(q.id);
+        for (const f of fields(q)) if (q.type === "text") f.value = answer[0] ?? ""; else f.checked = answer.includes(f.value);
+      }
+      if (steps[saved.step]) show(saved.step);
+    } catch { /* storage is off or holds something else */ }
+    save(); // drops choices for questions that are no longer open
+
+    document.addEventListener("input", event => {
+      if (event.target.name?.startsWith("q-")) touched.add(event.target.name.slice(2));
+      draw();
+      save();
+    });
+    $("copy").onclick = async () => {
+      try {
+        await navigator.clipboard.writeText($("out").textContent);
+        $("copy").textContent = "Copied";
+      } catch {
+        getSelection().selectAllChildren($("out"));
+        $("copy").textContent = "Selected, press Ctrl+C";
+      }
+      sent = {round, note: $("note").value};
+      save();
+      setTimeout(() => { $("copy").textContent = "Copy my answers"; }, 2500);
+    };
+    // Coming back to this tab shows the newest round, unless that would lose what was typed
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && save()) location.reload(); });
+    draw();
+  } catch (error) { fail(error); }
+})();
+</script>
+</body>
+</html>

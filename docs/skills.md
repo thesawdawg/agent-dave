@@ -16,7 +16,8 @@ DAVE no longer carries copies of the general skills. They live in
 
 They are installed as plain folders (a shallow `git clone` of agent-skills, then a copy; no symlinks, no `npx`) into the shared Agent Skills
 folder, **`~/.agents/skills`**, which pi and other agents read. Skills stay there whether or not DAVE shows them to the model: you
-choose that with `/dave skills` (below). What stays in this repo is DAVE's own: `skills/dave`, `.pi/skills/coding-task` and
+choose that with `/dave skills` (below). What stays in this repo is DAVE's own: `skills/dave`, `.pi/skills/coding-task`,
+`.pi/skills/plan-with-questions` (one live page per task with the plan, open questions and decisions; your choices build the answer you paste back) and
 `.pi/skills/android-files`, as real files, so the repo works as cloned.
 
 ### Where a skill can be, and what pi does
