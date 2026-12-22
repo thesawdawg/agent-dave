@@ -11,7 +11,7 @@ import { treeFingerprint } from './tree-fingerprint.ts';
 import { registerVerification } from './dave-verify.ts';
 import { boardMessage, boardNote } from './board-summary.ts';
 import { blockedCards } from './blocked-card.ts';
-import { boardCard, checkCard, refusalCard } from './board-card.ts';
+import { boardCard, checkCard, overviewCard, refusalCard } from './board-card.ts';
 import { plainPrompt } from './question-card.ts';
 import { notifyReadable, renderToolResult } from './terminal-text.ts';
 import { addSection } from './prompt-section.ts';
@@ -171,9 +171,8 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
     if (ctx.hasUI) appendCard(ctx, card);
     else ctx.ui?.notify(plainPrompt({...card, tone: card.tone ?? 'never'}), card.tone === 'info' ? 'info' : 'warning');
   };
-  /** The /dave subcommands, for tab completion and one-line help. */
-  const DAVE_SUBS: readonly {name: string; help: string}[] = [
-    {name: 'setup', help: 'open the setup dashboard or select a section'},
+  /** The /dave task subcommands, for tab completion and one-line help. */
+  const TASK_SUBS: readonly Subcommand[] = [
     {name: 'status', help: 'the task board, where things stand'},
     {name: 'start', help: 'start a task · start <what>'},
     {name: 'switch', help: 'pause this task and start <goal> [--next <handoff>]'},
@@ -199,8 +198,27 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
     {name: 'pause', help: 'set the task aside, keep everything · pause [handoff]'},
     {name: 'archive', help: 'finished for now, keep the record · archive [handoff]'},
     {name: 'drop', help: 'abandon the task (asks first, deletes it)'},
+  ];
+  /** What /dave itself offers. Groups from other extensions are looked up late, once everything has loaded. */
+  const rootCommands = (): Subcommand[] => [
+    {name: 'task', help: 'the task board · start, plan, check, done and more'},
+    {name: 'setup', help: 'open the setup dashboard or select a section'},
+    ...Array.from(daveCommandGroups(pi), ([name, group]) => ({name, help: group.description ?? ''})),
     ...features.commands,
   ];
+
+  /** What can follow the words already typed after /dave task. */
+  const taskWords = ([action, ...rest]: string[]): readonly Subcommand[] => {
+    if (!action) return TASK_SUBS;
+    if (action === 'priority' && rest.length === 1) return board.config.priorities.map(name => ({name, help: board.config.parkedPriorities.includes(name) ? 'parked: next skips it' : 'priority level'}));
+    if (rest.length) return [];
+    const {state} = board;
+    if (action === 'resume') return [...state.paused, ...state.archived].map(t => ({name: t.id, help: t.task}));
+    if (action === 'priority' || action === 'note' || action === 'move') return [state, ...state.queue, ...state.paused, ...state.archived].filter(t => t.id).map(t => ({name: t.id, help: `[${t.priority}] ${t.task}`}));
+    if (action === 'next') return state.queue.map(t => ({name: t.id, help: `[${t.priority}] ${t.task}`}));
+    if (action === 'done') return [{name: 'force', help: 'override the freshness and failing-check gates (asks first)'}];
+    return [];
+  };
 
   /** Tab completion for /dave: the subcommand first, then the fixed words each one takes.
    *  `value` replaces the whole argument text, so each item carries the words typed so far. */
@@ -215,26 +233,16 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
         .map((w) => ({value: `${done.join(' ')}${done.length ? ' ' : ''}${w.name}`, label: w.name, description: w.help}));
       return items.length ? items : null;
     };
-    const groups = daveCommandGroups(pi);
-    if (!done.length) return offer([
-      ...Array.from(groups, ([name, group]) => ({name, help: group.description ?? ''})),
-      ...DAVE_SUBS,
-    ]);
-    const group = groups.get(done[0]);
+    if (!done.length) return offer(rootCommands());
+    const group = daveCommandGroups(pi).get(done[0]);
     if (group) {
       const prefix = argumentPrefix.trimStart().replace(/^\S+\s+/, '');
       return group.getArgumentCompletions?.(prefix)?.map(item => ({
         ...item, value: `${done[0]} ${item.value}`,
       })) ?? null;
     }
-    if (done.length === 1) {
-      if (done[0] === 'setup') return offer(setupSections);
-      if (done[0] === 'resume') return offer([...board.state.paused, ...board.state.archived].map(t => ({name: t.id, help: t.task})));
-      if (done[0] === 'priority' || done[0] === 'note' || done[0] === 'move') return offer([board.state, ...board.state.queue, ...board.state.paused, ...board.state.archived].filter(t => t.id).map(t => ({name: t.id, help: `[${t.priority}] ${t.task}`})));
-      if (done[0] === 'next') return offer(board.state.queue.map(t => ({name: t.id, help: `[${t.priority}] ${t.task}`})));
-      if (done[0] === 'done') return offer([{name: 'force', help: 'override the freshness and failing-check gates (asks first)'}]);
-    }
-    if (done.length === 2 && done[0] === 'priority') return offer(board.config.priorities.map(name => ({name, help: board.config.parkedPriorities.includes(name) ? 'parked: next skips it' : 'priority level'})));
+    if (done[0] === 'task') return offer(taskWords(done.slice(1)));
+    if (done[0] === 'setup' && done.length === 1) return offer(setupSections);
     return offer(features.complete?.(done) ?? []);
   }
 
@@ -244,14 +252,14 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
     return `"${t.task}"\n${t.plan.length} plan · ${t.decisions.length} decisions · ${t.questions.length} open questions · ${t.evidence.length} evidence\nNext action: ${t.handoff || '(none saved)'}`;
   };
   /**
-   * Asks before /dave drop deletes the active task. Returns what to do: drop, or pause/archive (which keep the task whole),
-   * or undefined when cancelled. Without a terminal UI nothing is asked, so the user must type `/dave drop confirm`.
+   * Asks before /dave task drop deletes the active task. Returns what to do: drop, or pause/archive (which keep the task whole),
+   * or undefined when cancelled. Without a terminal UI nothing is asked, so the user must type `/dave task drop confirm`.
    */
   const confirmDrop = async (ctx: ExtensionContext, typedConfirm: boolean): Promise<'drop' | 'pause' | 'archive' | undefined> => {
     if (!board.state.task) return 'drop'; // nothing to lose; board.apply reports "No active task".
     if (!ctx.hasUI) {
       if (typedConfirm) return 'drop';
-      show(ctx, refusalCard('drop', `This would delete ${taskSummary()}\nType /dave drop confirm to delete it, or /dave pause or /dave archive to keep it.`));
+      show(ctx, refusalCard('drop', `This would delete ${taskSummary()}\nType /dave task drop confirm to delete it, or /dave task pause or /dave task archive to keep it.`));
       return undefined;
     }
     const pick = await ctx.ui.select(`Drop the active task? Dropping deletes its plan, decisions and evidence.\n\n${taskSummary()}`, [
@@ -261,14 +269,52 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
     if (pick?.startsWith('Archive')) return 'archive';
     return pick?.startsWith('Drop') ? 'drop' : undefined;
   };
-  /** Asks before `/dave done force` clears the task with the freshness and failing-check gates skipped. */
+  /** Asks before `/dave task done force` clears the task with the freshness and failing-check gates skipped. */
   const confirmDone = async (ctx: ExtensionContext, typedConfirm: boolean): Promise<boolean> => {
     if (!board.state.task) return true; // board.apply reports "No active task".
     const body = `This marks the task finished and clears it, skipping the evidence checks${board.state.checksFailing ? ' (the last check FAILED)' : board.state.needsReview ? ' (the evidence is stale)' : ''}.\n\n${taskSummary()}`;
     if (ctx.hasUI) return ctx.ui.confirm('Finish the task without passing the gates?', body);
     if (typedConfirm) return true;
-    show(ctx, refusalCard('done force', `${body}\nType /dave done force confirm to proceed.`));
+    show(ctx, refusalCard('done force', `${body}\nType /dave task done force confirm to proceed.`));
     return false;
+  };
+  /** Run one /dave task command. No words shows the board. */
+  const runTask = async ([action = 'status', ...words]: string[], ctx: ExtensionCommandContext): Promise<void> => {
+    try {
+      if (action === 'switch' || action === 'resume') {
+        const marker = words.indexOf('--next');
+        const value = (marker < 0 ? words : words.slice(0, marker)).join(' ');
+        const handoff = marker < 0 ? undefined : words.slice(marker + 1).join(' ');
+        await apply(action, value, ctx, {handoff});
+        show(ctx, boardCard(board.state, {action, savedAt}));
+      }
+      else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
+      // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.
+      else if (action === 'done' && words[0] === 'force') {
+        if (!await confirmDone(ctx, words[1] === 'confirm')) return;
+        await apply('done', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'done', savedAt}));
+      }
+      // "drop" abandons the active task (keeping the queue) only after the user confirms what is lost; the model's tool cannot send it.
+      // "pause" and "archive" keep the task whole; they are user-only too.
+      // The person's own board commands: signoff finishes a task in review; priority, note and move edit any task.
+      else if (action === 'signoff' || action === 'priority' || action === 'note' || action === 'move') {
+        await apply(action, words.join(' '), ctx, {force: true});
+        show(ctx, boardCard(board.state, {action, savedAt}));
+      }
+      else if (action === 'config') notifyReadable(ctx, `Board settings (defaults, then ${path.join(agentDir(), 'dave.json')} "board", then ${path.join(boardRoot || ctx.cwd || '.', '.dave', 'config.json')}):\n${JSON.stringify(board.config, null, 2)}`);
+      else if (action === 'queue' && /^!\S+$/.test(words[0] ?? '')) {
+        // /dave task queue !high Fix the parser: the level word picks the priority; anything unknown is refused by the board.
+        await apply('queue', words.slice(1).join(' '), ctx, {priority: words[0].slice(1)});
+        show(ctx, boardCard(board.state, {action, savedAt}));
+      }
+      else if (action === 'drop' || action === 'pause' || action === 'archive') {
+        const chosen = action === 'drop' ? await confirmDrop(ctx, words[0] === 'confirm') : action;
+        if (!chosen) return;
+        await apply(chosen, chosen === 'pause' || chosen === 'archive' ? words.join(' ') : '', ctx, {force: true});
+        show(ctx, boardCard(board.state, {action: chosen, savedAt}));
+      }
+      else { await apply(action, words.join(' '), ctx); show(ctx, boardCard(board.state, {action, savedAt})); }
+    } catch (error) { show(ctx, refusalCard(action, error instanceof Error ? error.message : String(error))); }
   };
   registerDaveCommandRoot(pi);
   pi.registerCommand('dave', {
@@ -277,6 +323,7 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
     handler: async (args, ctx) => {
       const line = args.trim();
       const [action, ...words] = line.split(/\s+/);
+      if (action === 'task') return runTask(words, ctx);
       try {
         const group = daveCommandGroups(pi).get(action);
         if (group) await group.handler(line.slice(action.length).trimStart(), ctx);
@@ -286,39 +333,7 @@ export function registerCore(pi: ExtensionAPI, features: CoreOptions) {
           show: action => show(ctx, boardCard(board.state, {action, savedAt})),
         });
         else if (features.commands.some(cmd => cmd.name === action)) await features.handle(action, words, ctx);
-        else if (action === 'switch' || action === 'resume') {
-          const marker = words.indexOf('--next');
-          const value = (marker < 0 ? words : words.slice(0, marker)).join(' ');
-          const handoff = marker < 0 ? undefined : words.slice(marker + 1).join(' ');
-          await apply(action, value, ctx, {handoff});
-          show(ctx, boardCard(board.state, {action, savedAt}));
-        }
-        else if (action === 'check') show(ctx, checkCard(await verification.runVerify(ctx), board.state));
-        // "done force" is the human's override of the freshness and failing-check gates; the model's tool cannot send it.
-        else if (action === 'done' && words[0] === 'force') {
-          if (!await confirmDone(ctx, words[1] === 'confirm')) return;
-          await apply('done', '', ctx, {force: true}); show(ctx, boardCard(board.state, {action: 'done', savedAt}));
-        }
-        // "drop" abandons the active task (keeping the queue) only after the user confirms what is lost; the model's tool cannot send it.
-        // "pause" and "archive" keep the task whole; they are user-only too.
-        // The person's own board commands: signoff finishes a task in review; priority, note and move edit any task.
-        else if (action === 'signoff' || action === 'priority' || action === 'note' || action === 'move') {
-          await apply(action, words.join(' '), ctx, {force: true});
-          show(ctx, boardCard(board.state, {action, savedAt}));
-        }
-        else if (action === 'config') notifyReadable(ctx, `Board settings (defaults, then ${path.join(agentDir(), 'dave.json')} "board", then ${path.join(boardRoot || ctx.cwd || '.', '.dave', 'config.json')}):\n${JSON.stringify(board.config, null, 2)}`);
-        else if (action === 'queue' && /^!\S+$/.test(words[0] ?? '')) {
-          // /dave queue !high Fix the parser: the level word picks the priority; anything unknown is refused by the board.
-          await apply('queue', words.slice(1).join(' '), ctx, {priority: words[0].slice(1)});
-          show(ctx, boardCard(board.state, {action, savedAt}));
-        }
-        else if (action === 'drop' || action === 'pause' || action === 'archive') {
-          const chosen = action === 'drop' ? await confirmDrop(ctx, words[0] === 'confirm') : action;
-          if (!chosen) return;
-          await apply(chosen, chosen === 'pause' || chosen === 'archive' ? words.join(' ') : '', ctx, {force: true});
-          show(ctx, boardCard(board.state, {action: chosen, savedAt}));
-        }
-        else { await apply(action || 'status', words.join(' '), ctx); show(ctx, boardCard(board.state, {action: action || 'status', savedAt})); }
+        else show(ctx, overviewCard(rootCommands(), action));
       } catch (error) { show(ctx, refusalCard(action, error instanceof Error ? error.message : String(error))); }
     },
   });

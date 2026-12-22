@@ -12,7 +12,7 @@ not replace it. Read `AGENTS.md` first.
 
 | What | Command | Notes |
 |---|---|---|
-| All checks | `dave_check` (or `/dave check`) | Runs the `verify` list in `.pi/checks.json` and records the results as evidence |
+| All checks | `dave_check` (or `/dave task check`) | Runs the `verify` list in `.pi/checks.json` and records the results as evidence |
 | Unit tests | `python3 -m unittest discover -s tests` | Standard library only; no install step. Part of `dave_check` |
 | Run the CLI | `python3 -m pocket_ledger data/sample.csv` | Prints one line per category. Part of `dave_check` |
 
@@ -44,7 +44,7 @@ profile does not cover (for example a manual look at output), and say what you d
 - the last `dave_check` had a failure: fix it, run `dave_check`
 - files changed after the last evidence (even a docstring): run `dave_check` again
 
-Committing the same files does not make evidence stale. `/dave done force` skips the last two gates, but only
+Committing the same files does not make evidence stale. `/dave task done force` skips the last two gates, but only
 Sawyer can type it; never ask for it to hide a failing check.
 
 Things the board does that are easy to miss (see `dave-task-walkthrough.md`):

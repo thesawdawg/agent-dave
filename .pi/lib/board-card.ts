@@ -1,6 +1,6 @@
 /**
- * The cards behind /dave: the task board as a readable report, a refusal as a red card, and a check run as a list of
- * PASS/FAIL rows. They are built from the board's state, never from the JSON the model's tool returns.
+ * The cards behind /dave: the command overview, the task board as a readable report, a refusal as a red card, and a
+ * check run as a list of PASS/FAIL rows. The task cards are built from the board's state, never from the JSON the model's tool returns.
  *
  * Colour is never the only signal: each badge is a word (FRESH, STALE, FAILING, RAN, PASS, FAIL...) with its own glyph.
  */
@@ -32,7 +32,7 @@ const HEADLINE: Record<string, string> = {
   priority: 'Priority changed', note: 'Note saved', move: 'Queue reordered', config: 'Board settings', pause: 'Task paused', archive: 'Task archived', drop: 'Task dropped', check: 'Checks run',
 };
 
-/** `/dave` and every action that changes the board: the whole board, grouped, with the action named in the title. */
+/** `/dave task` and every action that changes the board: the whole board, grouped, with the action named in the title. */
 export function boardCard(s: BoardState, options: {action?: string; savedAt?: string; now?: number} = {}): BlockedCard {
   const action = options.action ?? 'status';
   const state = evidenceBadge(s);
@@ -40,14 +40,14 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
   const sections: CardSection[] = [{heading: 'Evidence', rows: [{...state, text: evidenceStatus(s)}]}];
   if (s.handoff) sections.unshift({heading: 'Next action', rows: [{text: s.handoff}]});
   if (s.blocked) sections.unshift({heading: 'Waiting for you', rows: [{badge: 'BLOCKED', tone: 'bad', text: s.blocked}]});
-  if (s.review) sections.unshift({heading: 'Ready for sign-off', rows: [{badge: 'REVIEW', tone: 'good', text: 'Checks passed. /dave signoff finishes it; new failing evidence takes it back.'}]});
+  if (s.review) sections.unshift({heading: 'Ready for sign-off', rows: [{badge: 'REVIEW', tone: 'good', text: 'Checks passed. /dave task signoff finishes it; new failing evidence takes it back.'}]});
   // Open questions come first and in the warning colour: they are the part of the board that is waiting for the person.
   if (s.questions.length) sections.unshift({heading: `? Questions for you (${s.questions.length}) · answer them in chat`, tone: 'warn', rows: numbered(s.questions, {badge: 'OPEN', tone: 'warn'})});
   if (s.workers?.length) sections.push({heading: `Workers (${s.workers.length})`, rows: s.workers.map(w => ({label: w.id.slice(0, 8), badge: w.kind, text: w.state, sub: w.branch || undefined}))});
-  if (s.paused?.length) sections.push({heading: 'Paused · /dave resume <id>', rows: s.paused.map(t => ({
+  if (s.paused?.length) sections.push({heading: 'Paused · /dave task resume <id>', rows: s.paused.map(t => ({
     label: t.id, text: t.task, sub: t.handoff || undefined,
   }))});
-  if (s.archived?.length) sections.push({heading: 'Archived · /dave resume <id> reopens', rows: s.archived.map(t => ({
+  if (s.archived?.length) sections.push({heading: 'Archived · /dave task resume <id> reopens', rows: s.archived.map(t => ({
     label: t.id, text: t.task, sub: t.handoff || undefined,
   }))});
   if (s.limit) sections.push({heading: 'Work in progress', rows: [{text: capacity(s), tone: s.paused.length + Number(Boolean(s.task)) > s.limit ? 'warn' : 'muted'}]});
@@ -62,15 +62,24 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
     if (s.evidence.length > shown.length) rows.unshift({text: `… ${s.evidence.length - shown.length} earlier`});
     sections.push({heading: `Evidence recorded (${s.evidence.length}) · RAN means DAVE ran the check itself`, rows});
   }
-  if (s.queue.length) sections.push({heading: `Queue (${s.queue.length}) · /dave next starts the most urgent`, rows: s.queue.map((t, i) => ({
+  if (s.queue.length) sections.push({heading: `Queue (${s.queue.length}) · /dave task next starts the most urgent`, rows: s.queue.map((t, i) => ({
     label: t.id.slice(0, 8), badge: t.priority, tone: t.priority === 'high' ? 'warn' as const : 'muted' as const, text: `${i + 1}. ${t.task}`, sub: t.notes ? t.notes.split('\n')[0].slice(0, 100) : undefined,
   }))});
   return {
     title: `DAVE · ${HEADLINE[action]?.toLowerCase() ?? action}`,
     tone: s.checksFailing ? 'never' : s.task && state.badge === 'STALE' ? 'ask' : 'info',
-    lead: s.task ? `Active task [${s.priority}]: ${s.task}${age ? ` (last saved ${age})` : ''}` : s.paused?.length ? 'No active task. /dave resume <id> returns to paused work.' : s.queue.length ? 'No active task. /dave next starts the first one in the queue.' : 'No active task. /dave start <goal> begins one.',
+    lead: s.task ? `Active task [${s.priority}]: ${s.task}${age ? ` (last saved ${age})` : ''}` : s.paused?.length ? 'No active task. /dave task resume <id> returns to paused work.' : s.queue.length ? 'No active task. /dave task next starts the first one in the queue.' : 'No active task. /dave task start <goal> begins one.',
     sections,
-    note: '/dave switch <goal> · /dave pause · /dave archive · /dave resume <id> · /dave limit <n> · /dave start|next|queue|plan|question|decision|evidence <text> · /dave check · /dave done · /dave done force · /dave drop',
+    note: 'Under /dave task: switch <goal> · pause · archive · resume <id> · limit <n> · start|next|queue|plan|question|decision|evidence <text> · check · done · done force · drop',
+  };
+}
+
+/** What /dave shows on its own, or after a first word it does not know. */
+export function overviewCard(commands: readonly {name: string; help: string}[], unknown = ''): BlockedCard {
+  return {
+    title: 'DAVE · commands', tone: unknown ? 'ask' : 'info',
+    lead: unknown ? `Unknown command "/dave ${unknown}". Nothing was changed.` : 'Type a command, or press Tab after /dave to browse.',
+    sections: [{heading: 'Commands', rows: commands.map(({name, help}) => ({label: `/dave ${name}`, text: help}))}],
   };
 }
 
@@ -78,7 +87,7 @@ export function boardCard(s: BoardState, options: {action?: string; savedAt?: st
 export function refusalCard(action: string, message: string): BlockedCard {
   return {
     title: `DAVE · ${action} refused`, tone: 'never', lead: message,
-    sections: [{heading: 'What now', rows: [{badge: 'NOTE', tone: 'info', text: 'Nothing was changed. /dave shows the board as it is.'}]}],
+    sections: [{heading: 'What now', rows: [{badge: 'NOTE', tone: 'info', text: 'Nothing was changed. /dave task shows the board as it is.'}]}],
   };
 }
 

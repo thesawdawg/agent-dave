@@ -1,5 +1,10 @@
 # DAVE Core
 
+## [0.2.0-alpha.6]
+
+- Group every task command under `/dave task`, including `check` and `config`. For example, `/dave start` is now `/dave task start`. The old forms are removed.
+- `/dave` on its own lists the available commands. `/dave task` shows the board.
+
 ## [0.2.0-alpha.5]
 
 - Group Guard under `/dave guard` and keep DAVE as the single root command.

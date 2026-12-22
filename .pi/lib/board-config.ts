@@ -13,9 +13,9 @@ export type BoardConfig = {
   priorities: string[];
   /** Level a new task gets. Always one of `priorities`. */
   defaultPriority: string;
-  /** Levels `/dave next` skips: backlog-style work that is only started on purpose. */
+  /** Levels `/dave task next` skips: backlog-style work that is only started on purpose. */
   parkedPriorities: string[];
-  /** When true, `/dave done` parks a passing task in `review` until `/dave signoff`. */
+  /** When true, `/dave task done` parks a passing task in `review` until `/dave task signoff`. */
   signoff: boolean;
   /** Most lines kept in `.dave/events.jsonl`; the oldest fifth is dropped when it grows past this. */
   eventsMax: number;

@@ -41,7 +41,7 @@ test('Core setup preserves tasks and credentials and requires approval for check
   const ctx = {cwd, sessionManager: {getBranch: () => []}, hasUI: false, ui: {notify: text => notices.push(text)}};
   await start[0]({}, ctx);
   await commands.dave.handler('setup', ctx);
-  assert.match(notices.at(-1), /\/dave start/);
+  assert.match(notices.at(-1), /Start a task/);
   assert.ok(!existsSync(path.join(cwd, '.dave')));
   const setup = (part = '') => commands.dave.handler(`setup ${part}`, ctx);
   const screens = [];

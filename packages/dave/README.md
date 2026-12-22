@@ -15,14 +15,14 @@ Run `/dave setup` and select **Guided setup** to walk through Guard, your Pi mod
 You can also start a task directly.
 
 ```text
-/dave start Fix empty search results
-/dave plan Reproduce the empty query and check the fallback
-/dave status
-/dave switch Repair CI --next Add the empty query test
-/dave status
+/dave task start Fix empty search results
+/dave task plan Reproduce the empty query and check the fallback
+/dave task status
+/dave task switch Repair CI --next Add the empty query test
+/dave task status
 ```
 
-Use `/dave resume <id>` to return to a paused task. Tab completion offers task IDs.
+Use `/dave task resume <id>` to return to a paused task. Tab completion offers task IDs.
 
 ## Setup dashboard
 
@@ -48,7 +48,7 @@ Integration status reflects saved choices. It does not verify connectivity. A re
 
 ## Verification
 
-With an active task, `/dave check` and the model's `dave_check` tool show the commands for approval before running them with your permissions. Review the project and the programs they invoke first. Headless runs decline checks. Core skips automatic after-edit commands.
+With an active task, `/dave task check` and the model's `dave_check` tool show the commands for approval before running them with your permissions. Review the project and the programs they invoke first. Headless runs decline checks. Core skips automatic after-edit commands.
 
 For a Node project, a minimal `.pi/checks.json` could contain
 
@@ -56,7 +56,7 @@ For a Node project, a minimal `.pi/checks.json` could contain
 {"verify": [{"name": "tests", "argv": ["node", "--test"]}]}
 ```
 
-Use `/dave evidence <result>` for manual checks. Git lets DAVE detect changes since verification. Without a working Git fingerprint, DAVE cannot detect stale files. By default `/dave done` brings a task to review and `/dave signoff` finishes it.
+Use `/dave task evidence <result>` for manual checks. Git lets DAVE detect changes since verification. Without a working Git fingerprint, DAVE cannot detect stale files. By default `/dave task done` brings a task to review and `/dave task signoff` finishes it.
 
 ## Data and permissions
 
@@ -68,7 +68,7 @@ Core uses your existing Pi profile. A project policy replaces your user policy. 
 
 ## Configuration
 
-- `/dave config` shows effective board settings. `/dave setup config` prints the installed paths to optional configuration helpers for Node 22.18 or newer.
+- `/dave task config` shows effective board settings. `/dave setup config` prints the installed paths to optional configuration helpers for Node 22.18 or newer.
 - `/dave models check` contacts your configured providers. `/dave models allow`, `update` and `revoke` control changes to model files.
 - `/dave skills hide NAME` and `/dave skills show NAME` adjust the skills offered to your model.
 - The optional skill installer uses [thesawdawg/agent-skills](https://github.com/thesawdawg/agent-skills) by default. Set `DAVE_SKILLS_SOURCE` to another Git repository URL with the same skill layout when running the skills helper shown by `/dave setup config`. Review the source before installing.

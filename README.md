@@ -32,20 +32,20 @@ Open the [setup dashboard](packages/dave/README.md#setup-dashboard) with `/dave 
 The coding iteration adds `/dave` task tracking, a coding-task skill, and stricter
 Guard defaults, using built-in Pi MCP. See [implementation and remaining checks](docs/dave-implementation.md).
 
-The task board is saved to `.dave/task.json`, so a task survives a new session. `dave_check` (and `/dave check`) runs the
+The task board is saved to `.dave/task.json`, so a task survives a new session. `dave_check` (and `/dave task check`) runs the
 reviewed commands in `.pi/checks.json` and records the results as evidence tied to the files; `done` is refused while the last
 check failed or files changed after it. See [Verification and the saved board](docs/dave-implementation.md#verification-and-the-saved-board).
 
 ### When priorities change
 
-`/dave switch Fix the release blocker --next Add the parser regression test` starts the
+`/dave task switch Fix the release blocker --next Add the parser regression test` starts the
 interruption and saves the outgoing task's next action. The handoff is optional. Use
-`/dave status` to see paused IDs and `/dave resume <id>` to return. A unique ID prefix is enough. Plans, decisions,
+`/dave task status` to see paused IDs and `/dave task resume <id>` to return. A unique ID prefix is enough. Plans, decisions,
 questions and check results travel with their task. Resuming calls for fresh verification.
 
 Each session focuses on one task. The project soft limit defaults to two open tasks, including
-paused work. Set it with `/dave limit 3`. Going over displays a warning and allows the switch.
-Queued ideas do not count. Use `/dave handoff <next action>` to update a handoff at any time.
+paused work. Set it with `/dave task limit 3`. Going over displays a warning and allows the switch.
+Queued ideas do not count. Use `/dave task handoff <next action>` to update a handoff at any time.
 The same actions are available through `dave_task`. For `switch` and `resume`, pass
 the goal or ID as `value` and the optional outgoing next action as `handoff`.
 

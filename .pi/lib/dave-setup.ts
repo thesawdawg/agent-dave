@@ -36,10 +36,10 @@ const guide = [
   'Use /dave guard setup for your policy and /dave setup config for models, skills and integrations.',
   'DAVE keeps your task board in .dave/ and shares task context with your current Pi model.',
   'Keep .dave/ out of version control. Only record information you want to share with that model.',
-  'Use /dave start <goal>, then /dave plan <step> and /dave status.',
-  'Review .pi/checks.json before using /dave check to run the verify commands.',
-  'Without a profile, record manual results with /dave evidence <result>.',
-  'Use /dave done to request review and /dave signoff to finish.',
+  'Use /dave task start <goal>, then /dave task plan <step> and /dave task status.',
+  'Review .pi/checks.json before using /dave task check to run the verify commands.',
+  'Without a profile, record manual results with /dave task evidence <result>.',
+  'Use /dave task done to request review and /dave task signoff to finish.',
 ].join('\n');
 
 /** Print the installed helper paths. A slash command never launches a terminal or reads a key. */
@@ -47,7 +47,7 @@ function configurationGuide(): string {
   const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
   const run = (name: string): string => `node "${path.join(scripts, name + '.mjs')}"`;
   return [
-    'Use /dave guard setup for rules, /dave guard models for reviewers, /dave config for board settings.',
+    'Use /dave guard setup for rules, /dave guard models for reviewers, /dave task config for board settings.',
     'Use /dave models check to query configured providers, /dave skills to list skills.',
     'Optional terminal commands for Node 22.18 or newer',
     `Model endpoint and key     ${run('connect')} --reconfigure`,
@@ -149,11 +149,11 @@ async function checks(ctx: Context, project: Project): Promise<void> {
     await setupDetails(ctx, 'Project checks', [
       `${PROFILE_FILE} · ${profile.verify.length} verification checks · timeout ${profile.timeoutMs / 1000}s`,
       ...profile.verify.map((check, index) => `${index + 1}. ${label(check.name)}`), mode,
-      'Review the commands in the file before using /dave check. Output may reach your model.',
+      'Review the commands in the file before using /dave task check. Output may reach your model.',
     ].join('\n'));
     return;
   }
-  const manual = 'Use /dave evidence <result> to record manual checks.';
+  const manual = 'Use /dave task evidence <result> to record manual checks.';
   const presets = [
     {name: 'Node tests', argv: ['node', '--test']},
     {name: 'Python unittest', argv: ['python', '-m', 'unittest', 'discover']},
@@ -170,7 +170,7 @@ async function checks(ctx: Context, project: Project): Promise<void> {
   mkdirSync(folder, {recursive: true});
   if (!lstatSync(folder).isDirectory()) throw new Error('Use a regular .pi directory.');
   writeFileSync(file, text, {flag: 'wx', mode: 0o600});
-  notifyReadable(ctx, 'Created .pi/checks.json. Review it before using /dave check.');
+  notifyReadable(ctx, 'Created .pi/checks.json. Review it before using /dave task check.');
 }
 
 async function openSection(key: string, pi: ExtensionAPI, ctx: Context, project: Project): Promise<void> {
@@ -190,7 +190,7 @@ async function openSection(key: string, pi: ExtensionAPI, ctx: Context, project:
     case 'board': {
       const limit = await ctx.ui.input([
         `Project board · ${label(project.root)}`,
-        `New tasks start at ${config.defaultPriority} priority. Use /dave config for all settings.`,
+        `New tasks start at ${config.defaultPriority} priority. Use /dave task config for all settings.`,
         `Soft limit for open tasks · currently ${state.limit}`,
       ].join('\n'), 'Enter a positive whole number or leave blank to keep it');
       if (!limit?.trim() || Number(limit) === state.limit) return;
@@ -227,8 +227,8 @@ async function guided(pi: ExtensionAPI, ctx: Context, project: Project): Promise
     await openSection(key, pi, ctx, project);
   }
   notifyReadable(ctx, project.board.state.task
-    ? 'Use /dave plan <step> to record your next step and /dave status to see your board.'
-    : 'Start whenever you are ready with /dave start <goal>.');
+    ? 'Use /dave task plan <step> to record your next step and /dave task status to see your board.'
+    : 'Start whenever you are ready with /dave task start <goal>.');
 }
 
 /** Escape backs out one level. Re-read status on return so confirmed changes appear immediately. */

@@ -1,7 +1,7 @@
 /**
  * DAVE's verification wiring for pi: the `dave_check` tool, the after-edit check, and the stop gate.
  *
- *  - dave_check / `/dave check` runs the profile's "verify" commands (.pi/checks.json) itself and records each
+ *  - dave_check / `/dave task check` runs the profile's "verify" commands (.pi/checks.json) itself and records each
  *    result as board evidence, stamped with the working-tree fingerprint. DAVE ran it; the model did not just say so.
  *  - After an edit or write, the profile's "afterEdit" commands run, and a failure is appended to the tool
  *    result so the model sees it at once. A pass adds nothing, to keep the context small.
@@ -65,7 +65,7 @@ export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record:
       const commands = profile.verify.map(check => JSON.stringify(check.argv)).join('\n');
       const body = visible(`Run in ${JSON.stringify(ctx.cwd)} with your account permissions? Check output can reach your model.\n\n${commands}`);
       if (!ctx.hasUI || !await ctx.ui.confirm('Run project checks?', body))
-        throw new Error('Project checks require interactive approval. Use /dave check in Pi.');
+        throw new Error('Project checks require interactive approval. Use /dave task check in Pi.');
       if (generation() !== branch || board.state.id !== taskId) throw new Error('The task changed. Review status and retry.');
     }
     const tree = await treeFingerprint(ctx.cwd);

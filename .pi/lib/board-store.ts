@@ -53,7 +53,7 @@ export function saveBoardFile(cwd: string, state: BoardState, now = new Date(), 
   try {
     writeFileSync(fd, String(process.pid));
     if ((readCurrent(cwd)?.revision ?? '') !== expectedRevision)
-      throw new BoardConflict('Another session changed the project board. Use /dave reload, review the board, then retry.');
+      throw new BoardConflict('Another session changed the project board. Use /dave task reload, review the board, then retry.');
     writeFileSync(temp, body, {mode: 0o600});
     renameSync(temp, file);
     return createHash('sha256').update(body).digest('hex');
