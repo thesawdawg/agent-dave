@@ -12,6 +12,7 @@ Thumbs.db
 
 # Local DAVE worktrees, tool installs and the saved task board
 .dave/worktrees/
+.dave/plans/
 .dave/tools/
 .dave/task.json
 .dave/task.json.lock
