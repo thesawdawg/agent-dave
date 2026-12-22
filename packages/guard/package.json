@@ -1,6 +1,6 @@
 {
   "name": "pi-dave-guard",
-  "version": "0.2.0-alpha.3",
+  "version": "0.2.0-alpha.4",
   "private": true,
   "type": "module",
   "description": "Review Pi tool calls, configure approval rules and inspect Guard decisions independently of DAVE's task board.",
@@ -50,6 +50,7 @@
     ".pi/lib/guard-protect.ts",
     ".pi/lib/guard-readonly.ts",
     ".pi/lib/guard-setup.ts",
+    ".pi/lib/setup-menu.ts",
     ".pi/lib/guard-skills.ts",
     ".pi/lib/guard-trail.ts",
     ".pi/lib/jsonc-source.ts",

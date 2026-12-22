@@ -1,5 +1,10 @@
 # DAVE Guard
 
+## [0.2.0-alpha.4]
+
+- Provide the active Guard menu to DAVE Core, including session and saved approval levels.
+- Support saving an approval level in a single-line policy and verify the change before writing.
+
 ## [0.2.0-alpha.3]
 
 Version aligned with Core. Standalone Guard behavior is unchanged.

@@ -108,7 +108,7 @@ export interface CardContext {
   mode?: string;
   ui: {
     select(prompt: string, labels: string[]): Promise<string | undefined>;
-    custom?<T>(factory: CardFactory, options?: { blocked?: { kind: "question" | "permission"; message: string } }): Promise<T>;
+    custom?(factory: CardFactory, options?: { blocked?: { kind: "question" | "permission"; message: string } }): Promise<string | undefined>;
   };
 }
 
@@ -443,7 +443,7 @@ export async function askCard(ctx: CardContext, card: QuestionCard, { explain, l
   }
   const measure = await loadMeasure().catch(() => plainMeasure);
   const blocked = { kind: card.tone === "info" ? "question" as const : "permission" as const, message: card.lead };
-  return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
+  return ctx.ui.custom((tui, theme, keys, done) => {
     let selected = 0;
     let finished = false;
     let cache: { width: number; rows: number | undefined; lines: string[] } | undefined;

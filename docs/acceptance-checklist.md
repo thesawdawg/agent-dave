@@ -359,6 +359,7 @@ Give DAVE the IDs that failed and anything surprising. Items C6 and C7 may fail 
 | T4 | In a fresh profile, open `/dave setup`, select Guided setup and skip all four steps | No task, personal settings, check profile or policy created | ☐ |
 | T5 | Start a task, then reopen `/dave setup task` | Existing task shown without asking for a replacement | ☐ |
 | T6 | Choose a starter under Checks and review the file preview | Only approval creates the profile. No checks run during setup | ☐ |
+| T7 | With an existing policy, press Enter on Guard, open Review rules, then press Esc twice | The report stays open until dismissed. Focus returns to Guard. The policy stays intact | ☐ |
 
 ## Y. DAVE World (roadmap #49)
 

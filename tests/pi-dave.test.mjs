@@ -19,12 +19,16 @@ test('Core setup preserves tasks and credentials and requires approval for check
   const {default: load} = await import(pathToFileURL(path.join(pkg, manifest.pi.extensions[0])));
   const cwd = mkdtempSync(path.join(tmpdir(), 'pi-dave-test-'));
   const tools = {}, commands = {}, hooks = {}, notices = [];
-  load({
+  const events = new Map(), shutdown = [];
+  const pi = {
+    events: {on: (key, fn) => events.set(key, fn), emit: (key, value) => events.get(key)?.(value)},
+    getCommands: () => Object.keys(commands).map(name => ({name})),
     registerTool(t) { tools[t.name] = t; },
     registerCommand(name, cmd) { commands[name] = cmd; },
-    on(name, fn) { hooks[name] = fn; },
+    on(name, fn) { if (name === 'session_shutdown') shutdown.push(fn); else hooks[name] = fn; },
     appendEntry() {}, registerEntryRenderer() {}, registerMessageRenderer() {},
-  });
+  };
+  load(pi);
   assert.deepEqual(Object.keys(commands), ['dave']);
   assert.deepEqual(Object.keys(tools).sort(), ['dave_check', 'dave_task']);
   const ctx = {cwd, sessionManager: {getBranch: () => []}, hasUI: false, ui: {notify: text => notices.push(text)}};
@@ -60,7 +64,7 @@ test('Core setup preserves tasks and credentials and requires approval for check
   assert.equal(choices.length, 0);
   assert.ok(!existsSync(path.join(agentDir, 'dave.json')));
   ctx.ui.confirm = async (title, body) => { screens.push(title, body); return true; };
-  choices.push('Integrations', 'Reuse', 'team', 'Skills', 'Hide', 'Task');
+  choices.push('Integrations', 'Reuse', 'team', 'Back', 'Skills', 'Hide', 'Task');
   ctx.ui.input = async () => 'Try Core';
   await setup();
   assert.equal(choices.length, 0);
@@ -88,7 +92,20 @@ test('Core setup preserves tasks and credentials and requires approval for check
   ctx.ui.confirm = async (_, body) => body.includes(JSON.stringify(check.argv));
   await run();
   assert.match(board().evidence[0], /exit 0/);
-  await hooks.session_shutdown({}, ctx);
+  const {default: guard} = await import(pathToFileURL(path.join(pkg, manifest.pi.extensions[1])));
+  guard(pi);
+  const policy = path.join(cwd, '.pi/guard.jsonc');
+  const original = '{"dial":"ask-before-changes","rules":[]}';
+  writeFileSync(policy, original);
+  choices.push('Guard', 'Change approval level', 'ask-before-everything', 'This session', 'Back', 'Done');
+  await setup();
+  assert.equal(choices.length, 0);
+  assert.ok(screens.some(text => /Guard.*project/i.test(text) && text.includes('ask-before-everything') && text.includes('Change approval level')));
+  assert.equal(readFileSync(policy, 'utf8'), original);
+  choices.push('Change approval level', 'ask-before-anything-leaves', 'Save in', 'Back');
+  await setup('guard');
+  assert.equal(JSON.parse(readFileSync(policy, 'utf8')).dial, 'ask-before-anything-leaves');
+  for (const end of shutdown) await end({}, ctx);
 });
 
 test('Guard works standalone, creates policy only on approval and registers once alongside Core', async () => {
