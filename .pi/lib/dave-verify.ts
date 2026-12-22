@@ -16,6 +16,7 @@ import {evidenceLine, loadProfile, passed, runCheck, type CheckResult, type Prof
 import {evidenceStatus} from './board-summary.ts';
 import {treeFingerprint} from './tree-fingerprint.ts';
 import {renderTerminalText, renderToolResult, textOf} from './terminal-text.ts';
+import {visible} from './visible.ts';
 
 /** Tools whose successful result means files may have changed. */
 const EDIT_TOOLS: ReadonlySet<string> = new Set(['write', 'edit', 'multiedit']);
@@ -44,7 +45,7 @@ function requireProfile(ctx: ExtensionContext): Profile {
   return profile;
 }
 
-export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record: RecordAction, generation: () => number): Verification {
+export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record: RecordAction, generation: () => number, checks: 'confirm' | 'guard'): Verification {
   pi.registerMessageRenderer('dave-stop-gate', (message, {outputPad}, theme) =>
     renderTerminalText(`[dave-stop-gate]\n\n${textOf(message.content)}`, theme, 'text', outputPad));
   let nudged = false;
@@ -58,6 +59,15 @@ export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record:
     if (!board.state.task) throw new Error('No active task. Use dave_task start first, so the results have somewhere to be recorded.');
     const taskId = board.state.id;
     const branch = generation();
+    // Standalone Core cannot assume Guard protects the project's checks file.
+    // Show the exact argument arrays and execute only this in-memory snapshot.
+    if (checks === 'confirm') {
+      const commands = profile.verify.map(check => JSON.stringify(check.argv)).join('\n');
+      const body = visible(`Run in ${JSON.stringify(ctx.cwd)} with your account permissions? Check output can reach your model.\n\n${commands}`);
+      if (!ctx.hasUI || !await ctx.ui.confirm('Run project checks?', body))
+        throw new Error('Project checks require interactive approval. Use /dave check in Pi.');
+      if (generation() !== branch || board.state.id !== taskId) throw new Error('The task changed. Review status and retry.');
+    }
     const tree = await treeFingerprint(ctx.cwd);
     const lines: string[] = [];
     let failures = 0;
@@ -88,7 +98,7 @@ export function registerVerification(pi: ExtensionAPI, board: TaskBoard, record:
 
   // After an edit: cheap checks, failures only. Serialized so overlapping edits do not run checks on top of each other.
   pi.on('tool_result', async (event, ctx) => {
-    if (!EDIT_TOOLS.has(event.toolName) || event.isError || !ctx.cwd) return undefined;
+    if (checks === 'confirm' || !EDIT_TOOLS.has(event.toolName) || event.isError || !ctx.cwd) return undefined;
     const {profile} = loadProfile(ctx.cwd);
     if (!profile?.afterEdit.length) return undefined;
     const run = queue.then(async () => {

@@ -4,6 +4,20 @@
 
 Every part of DAVE is a plain file in this repo. Open the folder in VS Code and you can read, and change, all of him.
 
+## Preview DAVE Core for Pi
+
+The [standalone package](packages/dave/README.md) includes the board, handoffs and verification. The existing setup scripts still install the full DAVE environment. Guard and the integrations remain in that installation while we prepare separate packages.
+
+Run `node scripts/pack-core.mjs` to build an offline npm archive in a new temporary directory. The script stages only the files listed in [the package manifest](packages/dave/package.json) plus the manifest itself. The adjacent `package/` folder is ready for Pi. The metadata folder in this checkout has no runtime files.
+
+To try Core with a fresh board, open an empty scratch directory and run the following with your generated package path. This disables other extensions, including Guard, for that invocation. Use `/dave setup` to start.
+
+```sh
+pi --offline --no-mcp --no-extensions --no-skills -e /absolute/path/to/package
+```
+
+The preview stays private until the npm name, license and archive contents have been reviewed.
+
 ## Coding DAVE
 
 The coding iteration adds `/dave` task tracking, a coding-task skill, and stricter
