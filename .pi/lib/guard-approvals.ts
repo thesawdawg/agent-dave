@@ -4,7 +4,7 @@
 // must stay under, and the effect class it was approved for. An approval made from a rule's own
 // question records that rule's id, and only then may it run ahead of the rule.
 //
-// Rules say what the guard should do; approvals remember what Sawyer already answered. The store
+// Rules say what the guard should do. Approvals remember what the user already answered. The store
 // is read again before every call (same stamps as the policy file), so /guard approvals and edits
 // to the file take effect at once.
 import { createHash } from "node:crypto";
@@ -45,7 +45,7 @@ export interface Approval {
   created: string;
   used?: string;
   count: number;
-  /** A note Sawyer left on the card. */
+  /** A note the user left on the card. */
   note?: string;
 }
 

@@ -39,7 +39,7 @@ function stage(name) {
     const parts = file.split('/');
     if (parts.some(part => !/^[a-zA-Z0-9_.-]+$/.test(part) || part === '..' || part === '.'))
       throw new Error(`Unexpected package path ${file}`);
-    let src = ['README.md', 'CHANGELOG.md'].includes(file) ? metadata(name) : root;
+    let src = ['README.md', 'CHANGELOG.md', 'LICENSE'].includes(file) ? metadata(name) : root;
     for (const part of parts) {
       src = path.join(src, part);
       if (lstatSync(src).isSymbolicLink()) throw new Error(`Refusing symlink ${src}`);

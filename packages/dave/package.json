@@ -1,8 +1,12 @@
 {
   "name": "pi-dave",
   "version": "0.2.0-alpha.5",
-  "private": true,
   "type": "module",
+  "license": "MIT",
+  "author": {
+    "name": "thesawdawg",
+    "url": "https://github.com/thesawdawg"
+  },
   "description": "Persistent task boards, verification checks and configurable tool approvals with DAVE Core and Guard for Pi.",
   "keywords": [
     "pi-package",
@@ -22,6 +26,7 @@
     "@earendil-works/pi-agent-core": "*"
   },
   "files": [
+    "LICENSE",
     "README.md",
     "CHANGELOG.md",
     ".pi/lib/pi-dave.ts",

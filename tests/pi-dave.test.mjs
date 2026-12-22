@@ -11,6 +11,9 @@ test('Core setup preserves tasks and credentials and requires approval for check
   const pkg = stageCore();
   const manifest = JSON.parse(readFileSync(path.join(pkg, 'package.json')));
   assert.equal(manifest.name, 'pi-dave');
+  assert.equal(manifest.license, 'MIT');
+  assert.notEqual(manifest.private, true);
+  assert.match(readFileSync(path.join(pkg, 'LICENSE'), 'utf8'), /Copyright \(c\) \d{4} thesawdawg/);
   assert.ok(manifest.keywords.includes('pi-package'));
   assert.equal(manifest.pi.extensions.length, 2);
   assert.ok(manifest.files.every(file => !file.endsWith('.ts')));
@@ -130,7 +133,10 @@ test('Guard works standalone, creates policy only on approval and registers once
   };
   for (const dir of [stageGuard(), stageCore()]) {
     const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json')));
-    if (pkg.name === 'pi-dave-guard') assert.equal(pkg.pi.extensions.length, 1);
+    if (pkg.name === 'pi-dave-guard') {
+      assert.equal(pkg.pi.extensions.length, 1);
+      assert.equal(pkg.private, true);
+    }
     const entry = pkg.pi.extensions.find(file => file.endsWith('/guard.js'));
     const {default: guard} = await import(pathToFileURL(path.join(dir, entry)));
     guard(pi);
