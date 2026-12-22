@@ -6,12 +6,12 @@ Every part of DAVE is a plain file in this repo. Open the folder in VS Code and 
 
 ## Pi packages
 
-| Local preview | What it loads |
+| Package | What it loads |
 |---|---|
 | [pi-dave](packages/dave/README.md) | Task board, verification, configuration helpers and Guard |
 | [pi-dave-guard](packages/guard/README.md) | Guard alone, including policy setup and the practice drill |
 
-Install [Pi](https://pi.dev) separately. Both packages are private previews. Build them locally from this checkout with Node 22.18+ and npm. The build uses Node’s experimental type stripping API to emit JavaScript for npm installations.
+Install [Pi](https://pi.dev) separately. The `pi-dave` alpha bundles Guard. Standalone `pi-dave-guard` is a private preview. Build either package locally from this checkout with Node 22.18+ and npm. The build uses Node’s experimental type stripping API to emit JavaScript for npm installations.
 
 ```sh
 node scripts/pack-core.mjs

@@ -1,10 +1,16 @@
 # DAVE Core for Pi
 
-Keep a task board across sessions, switch focus without losing your next step, and record what you verified. Guard is included as a second Pi extension. This is a local alpha preview.
+Keep a task board across sessions, switch focus without losing your next step, and record what you verified. This public alpha includes Guard as a second Pi extension.
 
 ## Try it
 
-From a trusted project, run `pi -e /absolute/path/to/unpacked/package` and enter `/dave setup`. Select **Guided setup** to walk through Guard, your Pi model, project checks and a first task. Each step is optional. If a task is active, DAVE shows the board and keeps your current focus.
+Install the alpha from npm, then start Pi from a trusted project.
+
+```sh
+pi install npm:pi-dave
+```
+
+Run `/dave setup` and select **Guided setup** to walk through Guard, your Pi model, project checks and a first task. Each step is optional. If a task is active, DAVE shows the board and keeps your current focus.
 
 You can also start a task directly.
 
@@ -65,7 +71,12 @@ Core uses your existing Pi profile. A project policy replaces your user policy. 
 - `/dave config` shows effective board settings. `/dave setup config` prints the installed paths to optional configuration helpers for Node 22.18 or newer.
 - `/dave models check` contacts your configured providers. `/dave models allow`, `update` and `revoke` control changes to model files.
 - `/dave skills hide NAME` and `/dave skills show NAME` adjust the skills offered to your model.
+- The optional skill installer uses [thesawdawg/agent-skills](https://github.com/thesawdawg/agent-skills) by default. Set `DAVE_SKILLS_SOURCE` to another Git repository URL with the same skill layout when running the skills helper shown by `/dave setup config`. Review the source before installing.
 - The integrations helper preserves unrelated settings in `dave.json` and configures native Pi MCP entries. Review access before enabling a server. Pi can connect on reload. If you select the bundled Redmine bridge, follow the printed dependency command before reloading and check it again after updates. Existing MCP servers need no local bridge.
 - Worker settings are retained for the development tools. Core does not launch workers or publish pull requests.
 
-Use `pi update --extensions` for npm updates. You only need the separate Guard distribution if you want Guard without the board.
+Use `pi update --extensions` for npm updates.
+
+## License
+
+[MIT](LICENSE). DAVE is provided as is.
