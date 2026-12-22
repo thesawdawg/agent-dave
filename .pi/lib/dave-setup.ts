@@ -8,7 +8,7 @@ import {loadProfile, PROFILE_FILE} from './checks.ts';
 import {modelsCommand} from './connections/command.ts';
 import {readConsent} from './connections/files.ts';
 import {policyFiles} from './guard-config.ts';
-import {openGuardSetup} from './guard-setup.ts';
+import {guardSetupHandler, openGuardSetup} from './guard-setup.ts';
 import {setupChoice, setupDetails} from './setup-menu.ts';
 import {boardCard} from './board-card.ts';
 import {plainPrompt} from './question-card.ts';
@@ -33,7 +33,7 @@ const loadedSkills = (ctx: Context): SkillEntry[] =>
   (ctx.getSystemPromptOptions?.() as {skills?: SkillEntry[]} | undefined)?.skills ?? [];
 
 const guide = [
-  'Use /guard setup for your policy and /dave setup config for models, skills and integrations.',
+  'Use /dave guard setup for your policy and /dave setup config for models, skills and integrations.',
   'DAVE keeps your task board in .dave/ and shares task context with your current Pi model.',
   'Keep .dave/ out of version control. Only record information you want to share with that model.',
   'Use /dave start <goal>, then /dave plan <step> and /dave status.',
@@ -47,7 +47,7 @@ function configurationGuide(): string {
   const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
   const run = (name: string): string => `node "${path.join(scripts, name + '.mjs')}"`;
   return [
-    'Use /guard setup for rules, /guard models for reviewers, /dave config for board settings.',
+    'Use /dave guard setup for rules, /dave guard models for reviewers, /dave config for board settings.',
     'Use /dave models check to query configured providers, /dave skills to list skills.',
     'Optional terminal commands for Node 22.18 or newer',
     `Model endpoint and key     ${run('connect')} --reconfigure`,
@@ -76,7 +76,7 @@ export const setupSections = [
 async function dashboard(pi: ExtensionAPI, ctx: Context, project: Project) {
   const {state, config} = project.board;
   const {project: local, user} = policyFiles(ctx.cwd);
-  const guard = pi.getCommands?.().some(command => command.name === 'guard');
+  const guard = guardSetupHandler(pi) || pi.getCommands?.().some(command => command.name === 'guard');
   const {profile, problem} = loadProfile(ctx.cwd);
   const hidden = readHidden();
   const listed = loadedSkills(ctx).filter(skill => !hidden.includes(skill.name));

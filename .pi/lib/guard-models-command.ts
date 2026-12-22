@@ -27,7 +27,7 @@ export type ModelsResult = { card: BlockedCard; next?: ModelSettings; changed?: 
 
 const LABELS = ["none", "notice", "caution", "warning", "danger"];
 const KEYS = ["modelCheck", "judge", "first", "audit", "explainer"] as const;
-const USAGE = "/guard models [trust | modelCheck <off|provider/model> | judge <off|check-rules-only|on> | first <model|judge> | audit <on|off> | explainer <provider/model|off>]";
+const usage = (slash: string) => `${slash} models [trust | modelCheck <off|provider/model> | judge <off|check-rules-only|on> | first <model|judge> | audit <on|off> | explainer <provider/model|off>]`;
 
 /** The risk of a set of settings under a dial, with why no reviewer model can be used when there isn't one. */
 export function riskFor(view: ModelsView, settings: ModelSettings, dial: string = view.dial): Risk & { problem?: string } {
@@ -53,7 +53,7 @@ function candidates(view: ModelsView): { other: string[]; sameServer: string[] }
 }
 
 /** Said when the dial would use a reviewer model and none is set, or none can be. Empty when nothing needs saying. */
-export function reviewerHint(view: ModelsView, dial: string = view.dial): string {
+export function reviewerHint(view: ModelsView, dial: string = view.dial, slash = "/guard"): string {
   if (dial !== "trust-the-model" && dial !== WHEEL) return "";
   const { settings } = view;
   const picked = pickChecker(settings.modelCheck, view.working, view.find);
@@ -66,7 +66,7 @@ export function reviewerHint(view: ModelsView, dial: string = view.dial): string
     only
       ? `Only one model address is connected${view.working ? ` (${endpointOf(view.working)})` : ""}, so a reviewer would run on the same server as this session. That often works badly: one server can't serve two sessions well.${sameServer.length ? ` You can still choose another model on it (${sameServer.join(", ")}), with a warning.` : ""}`
       : `Models on another address you could use: ${other.join(", ")}.`,
-    `Choose one with: /guard models modelCheck <provider/model>`,
+    `Choose one with: ${slash} models modelCheck <provider/model>`,
   ].join("\n");
 }
 
@@ -76,13 +76,13 @@ const note = (title: string, lead: string, tone: BlockedCard["tone"], rows: Card
 /** The words of a risk, as rows: its level and what each part of it gives away. */
 const riskRows = (risk: Risk): CardRow[] => (risk.level ? [{ badge: `LEVEL ${risk.level}`, tone: risk.level >= 3 ? "bad" : "warn", text: LABELS[risk.level], sub: risk.notes.join(" ") }] : []);
 
-function show(view: ModelsView): ModelsResult {
+function show(view: ModelsView, slash: string): ModelsResult {
   const { settings: s } = view;
   const picked = pickChecker(s.modelCheck, view.working, view.find);
   const risk = riskFor(view, s);
-  const hint = reviewerHint(view);
+  const hint = reviewerHint(view, view.dial, slash);
   const reviewer: CardRow = s.modelCheck === "off"
-    ? { badge: "OFF", tone: "muted", text: "no model reviews calls", sub: "/guard models modelCheck <provider/model> chooses one" }
+    ? { badge: "OFF", tone: "muted", text: "no model reviews calls", sub: `${slash} models modelCheck <provider/model> chooses one` }
     : picked.problem
       ? { badge: "NOT USED", tone: "bad", text: s.modelCheck, sub: picked.problem }
       : { badge: "ON", tone: "good", text: `${s.modelCheck} → ${destination(picked.checker!.baseUrl)}`, sub: picked.independence === "different-endpoint" ? "on another address" : "on the same server as this session" };
@@ -90,32 +90,32 @@ function show(view: ModelsView): ModelsResult {
     title: "guard · models", tone: toneOf(risk.level),
     lead: `Which models look at your calls. Per user, in ${view.file}. Every checker that is on must allow; the stricter answer wins.`,
     sections: [
-      { heading: "Read trust", rows: [{ badge: trustsReads(s.modelTrust, view.working) ? "ON" : "OFF", tone: "info", text: "Active model · /guard models trust to edit", sub: "Per user across projects. Writes and protected files keep their rules." }] },
+      { heading: "Read trust", rows: [{ badge: trustsReads(s.modelTrust, view.working) ? "ON" : "OFF", tone: "info", text: `Active model · ${slash} models trust to edit`, sub: "Per user across projects. Writes and protected files keep their rules." }] },
       { heading: "Reviewer model (trust-the-model and dave-take-the-wheel dials only)", rows: [reviewer, ...(hint ? [{ badge: "NOTE", tone: "info" as const, text: hint }] : [])] },
       { heading: "Judge and order", rows: [
         view.judgeConnected && s.judge !== "off"
           ? { badge: "ON", tone: "good", label: "judge", text: `${s.judge} → ${destination(view.judgeUrl)}`, sub: "off · check-rules-only (where a rule says check) · on (legacy alias for check-rules-only)" }
-          : { badge: "OFF", tone: "muted", label: "judge", text: view.judgeConnected ? "off" : `${s.judge}, but none is connected`, sub: view.judgeConnected ? "/guard models judge check-rules-only turns it back on" : "/guard judge setup connects one" },
+          : { badge: "OFF", tone: "muted", label: "judge", text: view.judgeConnected ? "off" : `${s.judge}, but none is connected`, sub: view.judgeConnected ? `${slash} models judge check-rules-only turns it back on` : `${slash} judge setup connects one` },
         { badge: "SET", tone: "muted", label: "first", text: `${s.first} is asked first`, sub: "the second is skipped once the first refuses" },
-        { badge: s.audit ? "ON" : "OFF", tone: s.audit ? "good" : "muted", label: "audit", text: s.audit ? `on, in ${view.auditFile}` : "off", sub: "/guard audit shows the last entries" },
+        { badge: s.audit ? "ON" : "OFF", tone: s.audit ? "good" : "muted", label: "audit", text: s.audit ? `on, in ${view.auditFile}` : "off", sub: `${slash} audit shows the last entries` },
         { badge: "SET", tone: "muted", label: "explainer", text: `${s.explainer ?? "this session's model"} → ${destination((s.explainer ? view.find(s.explainer.split("/")[0] ?? "", s.explainer.split("/").slice(1).join("/")) : view.working)?.baseUrl)}`, sub: "the Explain button" },
       ] },
       { heading: "This session", rows: [{ badge: "NOW", tone: "info", text: view.working ? `${view.working.provider}/${view.working.id} (${endpointOf(view.working)})` : "no known model", sub: `dial ${view.dial} · ${endpointCount(view.available)} model address(es) connected` }, ...riskRows(risk)] },
     ],
-    note: `Change one: ${USAGE}`,
+    note: `Change one: ${usage(slash)}`,
   };
   return { card };
 }
 
-/** Run `/guard models <words>`. */
-export function modelsCommand(words: string[], view: ModelsView): ModelsResult {
+/** Handle Guard model settings and render the result. */
+export function modelsCommand(words: string[], view: ModelsView, slash = "/guard"): ModelsResult {
   const [key, value, word] = words;
   const refuse = (lead: string, rows: CardRow[] = [], foot?: string): ModelsResult => ({ card: note("guard · models", lead, "ask", rows, foot) });
-  if (!key) return show(view);
-  if (!(KEYS as readonly string[]).includes(key)) return refuse(`"${key}" isn't a model setting.`, [], USAGE);
+  if (!key) return show(view, slash);
+  if (!(KEYS as readonly string[]).includes(key)) return refuse(`"${key}" isn't a model setting.`, [], usage(slash));
   if (value === undefined) {
-    if (key === "modelCheck") return { card: note("guard · models", "Choosing a reviewer model.", "info", [{ badge: "NOTE", tone: "info", text: reviewerHint({ ...view, dial: "trust-the-model" }) || "A reviewer model is set." }], "Showing options for the trust-the-model dial.") };
-    return refuse(`${key} needs a value.`, [], USAGE);
+    if (key === "modelCheck") return { card: note("guard · models", "Choosing a reviewer model.", "info", [{ badge: "NOTE", tone: "info", text: reviewerHint(view, "trust-the-model", slash) || "A reviewer model is set." }], "Showing options for the trust-the-model dial.") };
+    return refuse(`${key} needs a value.`, [], usage(slash));
   }
   const next: ModelSettings = { ...view.settings };
   const from = String(view.settings[key as keyof ModelSettings] ?? "unset");
@@ -143,7 +143,7 @@ export function modelsCommand(words: string[], view: ModelsView): ModelsResult {
   const needed = confirmNeeded(before, after);
   if (!accepted(needed, word)) {
     const say = needed === "RUN" ? "RUN" : "yes";
-    return { card: note("guard · models", "Not changed yet: this makes the setup riskier.", toneOf(after.level), riskRows(after), `To accept it, repeat with ${say}: /guard models ${key} ${value} ${say}`) };
+    return { card: note("guard · models", "Not changed yet: this makes the setup riskier.", toneOf(after.level), riskRows(after), `To accept it, repeat with ${say}: ${slash} models ${key} ${value} ${say}`) };
   }
   const to = key === "audit" ? String(next.audit ? "on" : "off") : String(next[key as keyof ModelSettings] ?? "unset");
   return { card: note("guard · models", `${key} is now ${to}.`, toneOf(after.level), [...riskRows(after), { badge: "SAVED", tone: "good", text: view.file }]), next, changed: { what: key, from, to, level: after.level } };

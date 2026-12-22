@@ -19,20 +19,24 @@ test('Core setup preserves tasks and credentials and requires approval for check
   const {default: load} = await import(pathToFileURL(path.join(pkg, manifest.pi.extensions[0])));
   const cwd = mkdtempSync(path.join(tmpdir(), 'pi-dave-test-'));
   const tools = {}, commands = {}, hooks = {}, notices = [];
-  const events = new Map(), shutdown = [];
+  const events = new Map(), shutdown = [], start = [];
   const pi = {
     events: {on: (key, fn) => events.set(key, fn), emit: (key, value) => events.get(key)?.(value)},
     getCommands: () => Object.keys(commands).map(name => ({name})),
     registerTool(t) { tools[t.name] = t; },
     registerCommand(name, cmd) { commands[name] = cmd; },
-    on(name, fn) { if (name === 'session_shutdown') shutdown.push(fn); else hooks[name] = fn; },
+    on(name, fn) {
+      if (name === 'session_shutdown') shutdown.push(fn);
+      else if (name === 'session_start') start.push(fn);
+      else hooks[name] = fn;
+    },
     appendEntry() {}, registerEntryRenderer() {}, registerMessageRenderer() {},
   };
   load(pi);
   assert.deepEqual(Object.keys(commands), ['dave']);
   assert.deepEqual(Object.keys(tools).sort(), ['dave_check', 'dave_task']);
   const ctx = {cwd, sessionManager: {getBranch: () => []}, hasUI: false, ui: {notify: text => notices.push(text)}};
-  await hooks.session_start({}, ctx);
+  await start[0]({}, ctx);
   await commands.dave.handler('setup', ctx);
   assert.match(notices.at(-1), /\/dave start/);
   assert.ok(!existsSync(path.join(cwd, '.dave')));
@@ -97,6 +101,15 @@ test('Core setup preserves tasks and credentials and requires approval for check
   const policy = path.join(cwd, '.pi/guard.jsonc');
   const original = '{"dial":"ask-before-changes","rules":[]}';
   writeFileSync(policy, original);
+  for (const begin of start.slice(1)) await begin({}, ctx);
+  assert.deepEqual(Object.keys(commands), ['dave']);
+  const complete = prefix => commands.dave.getArgumentCompletions(prefix)?.map(item => item.value);
+  assert.deepEqual(complete('gu'), ['guard']);
+  assert.deepEqual(complete('guard policy u'), ['guard policy update']);
+  ctx.hasUI = false;
+  await commands.dave.handler('guard', ctx);
+  assert.match(notices.at(-1), /\/dave guard dial/);
+  ctx.hasUI = true;
   choices.push('Guard', 'Change approval level', 'ask-before-everything', 'This session', 'Back', 'Done');
   await setup();
   assert.equal(choices.length, 0);

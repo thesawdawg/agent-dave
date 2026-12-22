@@ -63,7 +63,7 @@ passes its check. Re-runs keep the installed pi; `--update-pi` or `pi update` fe
 | Check | `bash scripts/dave-android.sh status` | Model server pid and health, wake lock, files access, mount and delete settings. |
 | Model log | `bash scripts/dave-android.sh logs` (`-f` to follow) | The last 50 lines of `~/.dave/android/llm.log`. |
 
-Inside pi: `/dave:android model start|stop|status` does the same for the model server.
+Inside pi: `/dave android model start|stop|status` does the same for the model server.
 With an endpoint instead of the local model, `start` just opens pi on it; `serve` explains there is no
 local server, and `stop` only releases the wake lock.
 The first time you open pi, trust the project when asked; DAVE's extensions load only in a trusted project.
@@ -80,7 +80,7 @@ What runs, and where it is recorded:
 
 ## Permissions and settings
 
-pi shows this list the first time you run `/dave:android`, and any time with `/dave:android permissions`,
+pi shows this list the first time you run `/dave android`, and any time with `/dave android permissions`,
 with live checks for files access, the model server and the wake lock.
 
 ### Android settings for Termux
@@ -108,15 +108,15 @@ No root, no Termux:API app, and no other Android permission is needed.
 |---|---|
 | `list_dir`, `read_file`, `search_files`, `file_info` | Read access in Termux home or the mounted folder. |
 | `write_file`, `edit_file`, `move_path` | Write access there. `move_path` never overwrites. |
-| `delete_path` | Write access, plus `/dave:android delete on`. The guard also asks each time. |
+| `delete_path` | Write access, plus `/dave android delete on`. The guard also asks each time. |
 | pi's `read`, `write`, `edit`, `ls`, `grep`, `find` | The same rule, checked before each call. |
 | pi's `bash` | Best effort: a command naming shared storage outside the mount, or `~/.dave/android`, is blocked. A shell can still get around a text check. |
 
 | You run | Effect |
 |---|---|
-| `/dave:android mount <folder>` | Opens one folder inside shared storage (asks you to confirm). Not all of shared storage. |
-| `/dave:android unmount` | Closes it. |
-| `/dave:android delete on` / `off` | Allows or stops `delete_path`. |
+| `/dave android mount <folder>` | Opens one folder inside shared storage (asks you to confirm). Not all of shared storage. |
+| `/dave android unmount` | Closes it. |
+| `/dave android delete on` / `off` | Allows or stops `delete_path`. |
 
 No tool may change DAVE's permissions or Pi's settings: `~/.dave/android`, `~/.pi/agent`, this repo's
 `.pi/extensions`, `.pi/lib`, `.pi/guard.jsonc` and `.pi/mcp.json`, or anything under `.git` or `.ssh`.
@@ -129,7 +129,7 @@ No tool may read `.env` files or Pi's key files (`auth.json`, `models.json`, `gu
 | `model server stopped while loading`, or signal 9 in the log | Android killed it: check battery Unrestricted and child process restrictions above. Also check free memory; try `--ctx 8192` or a smaller `--model`. |
 | `something else already answers on http://127.0.0.1:8080` | Another server holds the port. Stop it, or rerun setup with `--port <n>` and restart pi. |
 | `Termux can't open shared storage` | Run `termux-setup-storage` and allow access. |
-| `outside Termux home ...` | Expected: mount the folder with `/dave:android mount <folder>`. |
+| `outside Termux home ...` | Expected: mount the folder with `/dave android mount <folder>`. |
 | `protected DAVE/Pi path` | Expected: the model tried to change its own settings. |
 | `saved mount ... is closed for now` | The mounted folder is gone or files access was revoked. Fix that and restart pi, or mount again. |
 | pi starts on another model | Start with `dave-android.sh start`, or `/model` and pick DAVE's (`dave-android.sh status` names it). |

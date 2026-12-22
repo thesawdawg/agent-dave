@@ -117,7 +117,7 @@
 
 <header class="pagehead">
   <h1>DAVE on Android — architecture walkthrough</h1>
-  <p>How the <code>/dave:android</code> add-on is put together: scripts, the pi extension, the reach rule, and the model. Every claim here is read from the code it links to.</p>
+  <p>How the <code>/dave android</code> add-on is put together: scripts, the pi extension, the reach rule, and the model. Every claim here is read from the code it links to.</p>
   <button id="themeBtn" hidden>theme: auto</button>
 </header>
 
@@ -208,7 +208,7 @@
     <text class="b" x="52" y="320">extensions/android.ts</text>
     <text class="s" x="52" y="336">entry: registers tools,</text>
     <text class="s" x="52" y="349">provider, hooks and</text>
-    <text class="s" x="52" y="362">/dave:android</text>
+    <text class="s" x="52" y="362">/dave android</text>
     <rect class="box" x="270" y="296" width="210" height="44" rx="6"/>
     <text class="b" x="282" y="314">lib/android-guard.ts</text>
     <text class="s" x="282" y="329">reach rule · config · note · bash check</text>
@@ -453,7 +453,7 @@
 
     <rect class="box" x="30" y="310" width="935" height="70" rx="6"/>
     <text class="b" x="42" y="332">the same controls from inside pi</text>
-    <text class="s" x="42" y="350">/dave:android model start|stop|status  →  runs this script: start maps to "serve --no-wait",</text>
+    <text class="s" x="42" y="350">/dave android model start|stop|status  →  runs this script: start maps to "serve --no-wait",</text>
     <text class="s" x="42" y="364">30s timeout, and pi shows the script's last four lines. Also: status · logs [-f].</text>
   </svg>
 
@@ -493,7 +493,7 @@
     <text class="s" x="310" y="186">provider "dave-local"? → registerProvider(name "DAVE local (llama.cpp)",</text>
     <text class="s" x="310" y="200">baseUrl http://127.0.0.1:&lt;port&gt;/v1, ctx, maxTokens 4096)</text>
 
-    <text class="elabel" x="70" y="230">register hooks + command /dave:android</text>
+    <text class="elabel" x="70" y="230">register hooks + command /dave android</text>
     <path class="edge" d="M60,236 H294" marker-end="url(#ah4)"/>
 
     <text class="lt" x="30" y="290">THEN, PER EVENT</text>
@@ -531,7 +531,7 @@
     <text class="s" x="682" y="438">bash → blockedShellRef(command)</text>
     <text class="s" x="682" y="452">a throw or a ref → { block, reason }</text>
   </svg>
-  <p>The command <code>/dave:android</code> is registered the same way; see
+  <p>The command <code>/dave android</code> is registered the same way; see
   <a href="#commands">Commands</a> for what it dispatches.</p>
 </section>
 
@@ -554,7 +554,7 @@
     <text class="b" x="455" y="140" text-anchor="middle">the one mounted folder</text>
     <text class="s" x="455" y="158" text-anchor="middle">a real directory, readable + writable,</text>
     <text class="s" x="455" y="172" text-anchor="middle">never all of shared storage</text>
-    <text class="s" x="455" y="196" text-anchor="middle">/dave:android mount &lt;folder&gt;</text>
+    <text class="s" x="455" y="196" text-anchor="middle">/dave android mount &lt;folder&gt;</text>
 
     <text class="s" x="620" y="140" text-anchor="middle">everything else</text>
     <text class="s" x="620" y="154" text-anchor="middle">here stays closed</text>
@@ -612,7 +612,7 @@
 
     <rect class="closed" x="330" y="372" width="250" height="44" rx="6"/>
     <text x="455" y="391" text-anchor="middle">no → error naming the mount,</text>
-    <text x="455" y="405" text-anchor="middle">or "run /dave:android mount"</text>
+    <text x="455" y="405" text-anchor="middle">or "run /dave android mount"</text>
   </svg>
   <p class="muted">The third box runs only for writes, and checks containment in both directions —
   so a folder that <em>contains</em> a protected path can't be moved out and back.</p>
@@ -684,7 +684,7 @@
     <tr><td><code>write_file</code></td><td>create or overwrite; creates parent folders</td><td>atomic: temp file + rename, keeps the old file's mode, temp removed on failure</td></tr>
     <tr><td><code>edit_file</code></td><td>replaces <code>old_text</code> with <code>new_text</code></td><td>old_text must match exactly once; same atomic write</td></tr>
     <tr><td><code>move_path</code></td><td>move or rename inside the allowed areas</td><td>never overwrites (destination must not exist); refuses to move home or the mount itself; across filesystems (EXDEV): copy then remove</td></tr>
-    <tr><td><code>delete_path</code></td><td>removes a file or folder</td><td>off unless <code>/dave:android delete on</code>; refuses home or the mount itself; <code>recursive</code> optional</td></tr>
+    <tr><td><code>delete_path</code></td><td>removes a file or folder</td><td>off unless <code>/dave android delete on</code>; refuses home or the mount itself; <code>recursive</code> optional</td></tr>
     <tr><td><code>search_files</code></td><td>ripgrep: <code>content</code> mode (regex, <code>-n --max-count 5</code> per file) or <code>name</code> mode (glob, <code>--files -g</code>)</td><td>100 matches, 300-char lines, 60s timeout; appends a hint when the mount is outside the searched folder</td></tr>
     <tr><td><code>file_info</code></td><td>path, dir flag, size, modified time, MIME type</td><td>MIME from <code>file -b --mime-type</code> (10s, "unknown" on failure)</td></tr>
   </table></div>
@@ -712,12 +712,12 @@
   <h3>In pi</h3>
   <div class="tablewrap"><table>
     <tr><th>You run</th><th>What happens</th></tr>
-    <tr><td><code>/dave:android</code> (or <code>status</code>)</td><td>mount + delete status; the permissions report shows as a widget the first time (<code>permissions-shown</code> marks it), or any time with <code>permissions</code></td></tr>
-    <tr><td><code>/dave:android permissions</code></td><td>the permissions report with live checks (files access, server state, wake lock)</td></tr>
-    <tr><td><code>/dave:android mount &lt;folder&gt;</code></td><td>validates then asks you to confirm (needs a UI); saves to config.json</td></tr>
-    <tr><td><code>/dave:android unmount</code></td><td>clears the mount; saved</td></tr>
-    <tr><td><code>/dave:android delete on|off</code></td><td>flips <code>allowDelete</code>; saved</td></tr>
-    <tr><td><code>/dave:android model start|stop|status</code></td><td>runs <code>dave-android.sh</code> — start maps to <code>serve --no-wait</code>, 30s timeout, last four lines shown</td></tr>
+    <tr><td><code>/dave android</code> (or <code>status</code>)</td><td>mount + delete status; the permissions report shows as a widget the first time (<code>permissions-shown</code> marks it), or any time with <code>permissions</code></td></tr>
+    <tr><td><code>/dave android permissions</code></td><td>the permissions report with live checks (files access, server state, wake lock)</td></tr>
+    <tr><td><code>/dave android mount &lt;folder&gt;</code></td><td>validates then asks you to confirm (needs a UI); saves to config.json</td></tr>
+    <tr><td><code>/dave android unmount</code></td><td>clears the mount; saved</td></tr>
+    <tr><td><code>/dave android delete on|off</code></td><td>flips <code>allowDelete</code>; saved</td></tr>
+    <tr><td><code>/dave android model start|stop|status</code></td><td>runs <code>dave-android.sh</code> — start maps to <code>serve --no-wait</code>, 30s timeout, last four lines shown</td></tr>
   </table></div>
   <h3>In the shell</h3>
   <div class="tablewrap"><table>
@@ -757,7 +757,7 @@
       100 matches, 300-char lines. Enough to work with, not enough to swamp a small context.</p></div>
     <div class="card"><h3>Scripts own lifecycle; the extension stays thin</h3>
       <p>Starting, stopping, pidfiles, wake locks and logs all live in <code>dave-android.sh</code>;
-      <code>/dave:android model …</code> just calls it. One implementation, two front ends.</p></div>
+      <code>/dave android model …</code> just calls it. One implementation, two front ends.</p></div>
     <div class="card"><h3>The endpoint option reuses connect.mjs</h3>
       <p><code>--custom</code> is the same code path desktop setup uses for the studio: the provider lands
       in models.json the same way, and setup only records the choice.</p></div>

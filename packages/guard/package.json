@@ -1,6 +1,6 @@
 {
   "name": "pi-dave-guard",
-  "version": "0.2.0-alpha.4",
+  "version": "0.2.0-alpha.5",
   "private": true,
   "type": "module",
   "description": "Review Pi tool calls, configure approval rules and inspect Guard decisions independently of DAVE's task board.",
@@ -29,6 +29,7 @@
     ".pi/lib/activity.ts",
     ".pi/lib/blocked-card.ts",
     ".pi/lib/command-explainer.ts",
+    ".pi/lib/dave-command-groups.ts",
     ".pi/lib/drill-command.ts",
     ".pi/lib/explanation-reader.ts",
     ".pi/lib/guard-approvals.ts",

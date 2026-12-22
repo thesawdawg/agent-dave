@@ -19,7 +19,7 @@
 #
 # Safe to run again, also to switch provider: the previous run's answers are the defaults, so Enter
 # keeps them and a flag still wins. Start and stop with scripts/dave-android.sh. The Android folder
-# DAVE may reach is deliberately not set here: you set it inside pi with /dave:android mount <folder>.
+# DAVE may reach is deliberately not set here: you set it inside pi with /dave android mount <folder>.
 set -euo pipefail
 
 DAVE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -236,4 +236,4 @@ else
   printf '\nNext:\n'
   printf '  bash scripts/dave-android.sh start    opens pi on %s/%s\n' "$ENDPOINT" "$MODEL_ID"
 fi
-printf '  In pi, trust the project when asked, then run /dave:android to see the permissions list.\n'
+printf '  In pi, trust the project when asked, then run /dave android to see the permissions list.\n'

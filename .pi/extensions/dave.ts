@@ -68,12 +68,6 @@ export default function dave(pi: ExtensionAPI): void {
     notify: (text, level) => ctx.ui.notify(text, level),
   });
   pi.on('session_shutdown', async () => { if (inboxTimer) clearInterval(inboxTimer); await worldServer.close(); });
-  pi.registerCommand('dave-world', {
-    description: 'Project workshop: open or start on the LAN, soft-open on this machine, close to stop',
-    getArgumentCompletions: prefix => WORLD_ACTIONS.filter(action => action.value.startsWith(prefix))
-      .map(action => ({...action, label: action.value})),
-    handler: world,
-  });
 
   /** Record a reviewer or writer on the task that asked for it, so the board shows the task and its subagents together. Never throws: a worker's bookkeeping must not fail its run. */
   const trackWorker = async (ctx: ExtensionContext, taskId: string, info: {id: string; kind: 'review' | 'implement'; state: string; branch?: string; worktree?: string}): Promise<void> => {
@@ -174,7 +168,7 @@ export default function dave(pi: ExtensionAPI): void {
     commands: [
       {name: 'version', help: 'show the local version'},
       {name: 'upgrade', help: 'show Pi update guidance'},
-      {name: 'world', help: 'open the project workshop on this machine'},
+      {name: 'world', help: 'project workshop · open | start | soft-open | close'},
       {name: 'repos', help: 'local GitHub repo atlas · repos [OWNER] | map | explain | private | lab'},
       {name: 'models', help: 'model connections · check | update | allow | revoke'},
       {name: 'skills', help: 'skills the model is told about · hide | show NAME'},
@@ -184,6 +178,7 @@ export default function dave(pi: ExtensionAPI): void {
     ],
     complete(done) {
       if (done.length === 1) {
+        if (done[0] === 'world') return WORLD_ACTIONS.map(({value, description}) => ({name: value, help: description}));
         if (done[0] === 'models') return [
           {name: 'check', help: 'read and report only'},
           {name: 'update', help: 'apply the plan (asks first, backs up)'},
@@ -199,7 +194,7 @@ export default function dave(pi: ExtensionAPI): void {
           {name: 'map', help: 'enrich one card · map OWNER/REPO'},
           {name: 'explain', help: 'evidence prompt · explain OWNER/REPO [DIR]'},
           {name: 'private', help: 'private access · private OWNER on|off'},
-          {name: 'lab', help: 'fixed /guard test examples'},
+          {name: 'lab', help: 'fixed Guard test examples'},
         ];
         if (done[0] === 'cve') return [
           {name: 'status', help: 'each account: on/off, counts, last refresh and error'},
@@ -239,7 +234,7 @@ export default function dave(pi: ExtensionAPI): void {
         confirm: (title, body) => ctx.ui.confirm(title, body),
         notify: (text, level) => notifyReadable(ctx, text, level),
       });
-      else if (action === 'world') await world('', ctx);
+      else if (action === 'world') await world(words.join(' '), ctx);
       else if (action === 'repos') {
         const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
         // argv-only gh calls through execFile — pi.exec ignores env, so GH_HOST must be set here directly.

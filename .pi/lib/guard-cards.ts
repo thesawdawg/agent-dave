@@ -41,12 +41,12 @@ export interface StatusView {
 
 const onOff = (on: boolean): Pick<CardRow, "badge" | "tone"> => (on ? { badge: "ON", tone: "good" } : { badge: "OFF", tone: "muted" });
 
-/** `/guard`: everything the guard is doing, grouped and badged. */
-export function statusCard(v: StatusView): BlockedCard {
+/** `${slash}`: everything the guard is doing, grouped and badged. */
+export function statusCard(v: StatusView, slash = "/guard"): BlockedCard {
   const settingRows: CardRow[] = v.settings.map(([what, value]) => (["allow", "ask", "never", "check"].includes(value) ? { ...modeBadge(value), text: what } : { badge: "DIAL", tone: "muted" as const, text: what, sub: value }));
   const sections: CardSection[] = [];
   if (v.problems.length) sections.push({ heading: "Fix these", rows: v.problems.map((p) => ({ badge: "FIX", tone: "warn", text: p })) });
-  if (v.upgrade) sections.push({ heading: "Policy", rows: [{ badge: "NEW", tone: "warn", text: "a template upgrade is waiting", sub: "/guard policy update" }] });
+  if (v.upgrade) sections.push({ heading: "Policy", rows: [{ badge: "NEW", tone: "warn", text: "a template upgrade is waiting", sub: `${slash} policy update` }] });
   if (v.bypass) sections.push({ heading: "Bypass", rows: [{ badge: "ON", tone: "warn", text: v.bypass, sub: "asks run without a card; never rules, protection and RUN still hold" }] });
   sections.push({ heading: "Dial", rows: [{ badge: "DIAL", tone: DIAL_TONE[v.dial] ?? "info", text: v.dial, sub: `${v.dialHelp}${v.dialThisSessionOnly ? " (this session only)" : ""}` }] });
   sections.push({
@@ -69,11 +69,11 @@ export function statusCard(v: StatusView): BlockedCard {
     rows: [
       j
         ? { ...onOff(true), label: "judge", text: `${j.model} at ${j.url}${j.withKey ? " (with key)" : ""}`, sub: `allow only at ${Math.round(j.allowAt * 100)}%+ · if unreachable: ${j.ifUnavailable} · strictest verdict: ${j.maxVerdict} · from ${j.from}` }
-        : { ...onOff(false), label: "judge", text: "not connected", sub: "/guard judge setup connects one" },
+        : { ...onOff(false), label: "judge", text: "not connected", sub: `${slash} judge setup connects one` },
       v.models.modelCheck === "off"
-        ? { ...onOff(false), label: "reviewer", text: "no reviewer model", sub: "/guard models modelCheck <provider/model> chooses one" }
+        ? { ...onOff(false), label: "reviewer", text: "no reviewer model", sub: `${slash} models modelCheck <provider/model> chooses one` }
         : { ...onOff(true), label: "reviewer", text: v.models.modelCheck },
-      { badge: "SET", tone: "muted", label: "settings", text: `judge ${v.models.judge} · first asked: ${v.models.first} · audit ${v.models.audit ? "on" : "off"}`, sub: "per user: /guard models" },
+      { badge: "SET", tone: "muted", label: "settings", text: `judge ${v.models.judge} · first asked: ${v.models.first} · audit ${v.models.audit ? "on" : "off"}`, sub: `per user: ${slash} models` },
     ],
   });
   const session: CardRow[] = [
@@ -84,19 +84,19 @@ export function statusCard(v: StatusView): BlockedCard {
   return {
     title: `guard · ${v.on ? "ON" : "OFF"}`,
     tone: !v.on ? "danger" : v.problems.length ? "ask" : "info",
-    lead: v.on ? `Rules from ${v.source}` : "Paused for this session: only the last look for catastrophic commands applies. /guard on turns the rules back on.",
+    lead: v.on ? `Rules from ${v.source}` : `Paused for this session: only the last look for catastrophic commands applies. ${slash} on turns the rules back on.`,
     sections,
-    note: "Try: /guard test git push · /guard dial · /guard models · /guard judge · /guard audit · /guard clear-patterns",
+    note: `Try: ${slash} test git push · ${slash} dial · ${slash} models · ${slash} judge · ${slash} audit`,
   };
 }
 
-/** `/guard dial` with no setting: the choices, the current one marked. */
-export function dialCard(current: string, dials: { name: string; help: string }[], thisSessionOnly: boolean): BlockedCard {
+/** `${slash} dial` with no setting: the choices, the current one marked. */
+export function dialCard(current: string, dials: { name: string; help: string }[], thisSessionOnly: boolean, slash = "/guard"): BlockedCard {
   return {
     title: "guard · dial", tone: "info",
     lead: `The dial decides what no rule covers. It's on ${current}${thisSessionOnly ? " (this session only)" : ""}.`,
     sections: [{ heading: "Settings", rows: dials.map((d) => ({ badge: d.name === current ? "NOW" : undefined, tone: DIAL_TONE[d.name] ?? "info", text: d.name, sub: d.help })) }],
-    note: "Change it: /guard dial <setting> [save]. A looser dial asks for a typed yes, or RUN for the riskiest.",
+    note: `Change it: ${slash} dial <setting> [save]. A looser dial asks for a typed yes, or RUN for the riskiest.`,
   };
 }
 
@@ -113,8 +113,8 @@ export interface TestView {
   off: boolean;
 }
 
-/** `/guard test <command>`: what would happen to one call, and which rule decided. */
-export function testCard(v: TestView): BlockedCard {
+/** `${slash} test <command>`: what would happen to one call, and which rule decided. */
+export function testCard(v: TestView, slash = "/guard"): BlockedCard {
   const sections: CardSection[] = [{ heading: "Decision", rows: [{ ...modeBadge(v.verdict), text: v.why, sub: `decided by ${v.source}` }] }];
   if (v.effect) sections.push({ heading: "Its effect", rows: [{ badge: v.effect.name.toUpperCase().slice(0, 10), tone: "info", text: v.effect.name, sub: v.effect.facts.join(" · ") }] });
   if (v.steps?.length) sections.push({ heading: "Step by step (the strictest step decides)", rows: v.steps.map((s) => ({ ...modeBadge(s.mode), text: s.text, sub: s.verdict })) });
@@ -122,11 +122,11 @@ export function testCard(v: TestView): BlockedCard {
   return {
     title: "guard · test", tone: v.verdict === "never" ? "never" : v.verdict === "allow" ? "info" : v.verdict === "run" ? "danger" : "ask",
     lead: "What the guard would do with this call:", blocks: [{ label: "call", text: v.label }], sections,
-    note: v.off ? "The guard is OFF, so only the last look applies right now. /guard on turns the rules back on." : undefined,
+    note: v.off ? `The guard is OFF, so only the last look applies right now. ${slash} on turns the rules back on.` : undefined,
   };
 }
 
-/** `/guard audit`: the last decisions and setting changes. */
+/** `${slash} audit`: the last decisions and setting changes. */
 export function auditCard(file: string, rows: { when: string; event: string; badge?: string; text: string; sub: string }[]): BlockedCard {
   return {
     title: "guard · audit", tone: "info", lead: `The last ${rows.length} entries of ${file}`,
@@ -139,14 +139,14 @@ export function noticeCard(title: string, lead: string, tone: BlockedCard["tone"
   return { title, tone, lead, sections: rows.length ? [{ heading: "Details", rows }] : undefined, note };
 }
 
-/** `/guard judge`: the connection and a live check. */
-export function judgeCard(v: { connected: boolean; model?: string; url?: string; withKey?: boolean; from?: string; answered?: string; failed?: boolean; settings?: string }): BlockedCard {
+/** `${slash} judge`: the connection and a live check. */
+export function judgeCard(v: { connected: boolean; model?: string; url?: string; withKey?: boolean; from?: string; answered?: string; failed?: boolean; settings?: string }, slash = "/guard"): BlockedCard {
   if (!v.connected) {
-    return noticeCard("guard · judge", "No judge is connected.", "info", [{ ...onOff(false), text: "Commands no rule matches go to the dial" }], "/guard judge setup connects a decision model: an Ollama address, an optional key, and a model.");
+    return noticeCard("guard · judge", "No judge is connected.", "info", [{ ...onOff(false), text: "Commands no rule matches go to the dial" }], `${slash} judge setup connects a decision model: an Ollama address, an optional key, and a model.`);
   }
   return {
     title: "guard · judge", tone: v.failed ? "ask" : "info", lead: `${v.model} at ${v.url}${v.withKey ? " (with key)" : ""}`,
     sections: [{ heading: "Live check", rows: [{ badge: v.failed ? "FAIL" : "OK", tone: v.failed ? "bad" : "good", text: v.answered ?? "", sub: v.settings }] }, ...(v.from ? [{ heading: "Saved in", rows: [{ text: v.from }] }] : [])],
-    note: "/guard judge setup changes it · /guard judge off disconnects it",
+    note: `${slash} judge setup changes it · ${slash} judge off disconnects it`,
   };
 }

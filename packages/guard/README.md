@@ -2,6 +2,8 @@
 
 Use Guard alone for Pi tool approvals. DAVE Core already includes this extension. Install one distribution to avoid duplicate copies.
 
+With DAVE Core loaded, use `/dave guard` in place of `/guard` in the examples below.
+
 In a trusted directory, try the unpacked preview with `pi -e /path/to/package`. Run `/guard setup` to review the location and defaults for a user policy. You can decline and keep the fallback that asks before changes. A project's `.pi/guard.jsonc` replaces your user policy in that project.
 
 - `/guard` shows the active policy.
