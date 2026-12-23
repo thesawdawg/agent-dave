@@ -1,7 +1,12 @@
-/** Assemble an isolated package from the explicit npm file list. No install or publish step. */
+/**
+ * Assemble isolated packages from their explicit npm file lists. No install or publish step.
+ *
+ *   node scripts/pack-core.mjs              every folder in packages/
+ *   node scripts/pack-core.mjs <folder>...  only these
+ */
 import {execFileSync} from 'node:child_process';
 import {deepStrictEqual} from 'node:assert';
-import {copyFileSync, lstatSync, writeFileSync, mkdirSync, mkdtempSync, readFileSync} from 'node:fs';
+import {copyFileSync, lstatSync, readdirSync, writeFileSync, mkdirSync, mkdtempSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {stripTypeScriptTypes} from 'node:module';
 import path from 'node:path';
@@ -22,7 +27,18 @@ function emit(src, dest) {
   writeFileSync(dest, js.replace(relative, '$1$2$3.js$2'));
 }
 
-function stage(name) {
+/** Pi loads each package on its own, so a local import that is not in the file list would only fail on the user's machine. */
+function assertComplete(pkg, files) {
+  const shipped = new Set(files);
+  for (const file of files.filter(f => /\.m?js$/.test(f)))
+    for (const [, target] of readFileSync(path.join(pkg, file), 'utf8').matchAll(/^\s*(?:import|export)\b[^'"]*['"](\.\.?\/[^'"\n]+)['"]/gm)) {
+      const needed = path.posix.join(path.posix.dirname(file), target);
+      if (!shipped.has(needed)) throw new Error(`${file} imports ${needed}, which the package does not list`);
+    }
+}
+
+/** @param {string} name a folder in packages/ */
+export function stagePackage(name) {
   const manifest = readManifest(name);
   const dir = mkdtempSync(path.join(tmpdir(), manifest.name + '-'));
   const pkg = path.join(dir, 'package');
@@ -49,18 +65,20 @@ function stage(name) {
     mkdirSync(path.dirname(dest), {recursive: true});
     emit(src, dest);
   }
+  assertComplete(pkg, manifest.files.map(outputPath));
   manifest.files = manifest.files.map(outputPath);
   manifest.pi.extensions = manifest.pi.extensions.map(outputPath);
   writeFileSync(path.join(pkg, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   return pkg;
 }
 
-export const stageCore = () => stage('dave');
-export const stageGuard = () => stage('guard');
+export const stageCore = () => stagePackage('dave');
+export const stageGuard = () => stagePackage('guard');
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  for (const stagePackage of [stageGuard, stageCore]) {
-    const cwd = stagePackage();
+  const names = process.argv.slice(2);
+  for (const name of names.length ? names : readdirSync(path.join(root, 'packages')).sort()) {
+    const cwd = stagePackage(name);
     const dir = path.dirname(cwd);
     const result = execFileSync('npm', ['pack', '--offline', '--ignore-scripts', '--json',
       '--cache', path.join(dir, 'cache'), '--pack-destination', dir], {cwd, encoding: 'utf8'});
