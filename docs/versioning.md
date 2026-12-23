@@ -7,11 +7,26 @@ Build both previews with `node scripts/pack-core.mjs`. It stages reviewed files,
 
 ## Releasing pi-dave to npm
 
-Merging a new version to `main` releases it. `.github/workflows/release-pi-dave.yml` checks and builds the package, stages it on
-npm, then tags the commit `pi-dave-vX.Y.Z`. A staged version is not public until a maintainer approves it with 2FA. The workflow signs in through npm trusted publishing, so there is no npm token to store.
+Merging to `main` releases `pi-dave` when the merge changes what the package ships. `.github/workflows/release-pi-dave.yml` works
+out the next version, checks and builds the package with it, commits `chore(release): pi-dave X.Y.Z` to `main`, stages the package on
+npm, then tags that commit `pi-dave-vX.Y.Z`. A staged version is not public until a maintainer approves it with 2FA. The workflow
+signs in through npm trusted publishing, so there is no npm token to store.
 
-1. In a pull request, set the new version in `packages/dave/package.json` and `packages/guard/package.json` and add both changelog entries.
-2. Merge it when you are ready to release. Merges that keep a released version do nothing.
+`scripts/bump-pi-dave.mjs` reads the commits since the last `pi-dave-v` tag. A commit counts only if it touches a file listed in
+`packages/dave/package.json` or `packages/guard/package.json`, one of those manifests, or the pack script. The highest one decides:
+
+| Commits that touch the package | Bump |
+|---|---|
+| a breaking change | major (while the version is 0.x, minor) |
+| `feat` | minor |
+| any other type, or none | patch |
+| `docs`, `test`, `ci`, `style`, `chore(release)` | no release |
+
+While the version is a pre-release, a bump its base version already covers only counts up: a `feat` takes `0.2.0-alpha.7` to
+`0.2.0-alpha.8`. Preview a merge with `node scripts/bump-pi-dave.mjs --dry-run`.
+
+1. Write commit messages for the people who read the changelog: they become its entry. With a squash merge, that is the squash message.
+2. Merge. A merge that does not change the package does nothing.
 3. When the workflow passes, compare the SHA-256 in its summary with the staged file, then approve it on npmjs.com or here.
 
    ```bash
@@ -20,8 +35,14 @@ npm, then tags the commit `pi-dave-vX.Y.Z`. A staged version is not public until
    npm stage approve <stage-id>
    ```
 
-If a run fails before staging, nothing is tagged. Merge a fix and the same version is tried again. A tag means the version was
-staged, so if you reject it on npm, move on to the next version number. A manual run from the Actions tab only checks and builds.
+To choose the version yourself, such as the first stable one, set it in both package manifests and add both changelog entries in the
+pull request. The workflow then releases that version as it is.
+
+If a run fails before staging, nothing is tagged. Re-run it, or merge a fix, and the same version is tried again. If only the `tag`
+job fails, re-run just that job: the version is already staged. A tag means the version was staged, so if you reject it on npm, the
+next merge that changes the package moves on to the next number. If `main` moves during the checks, the newer merge's run releases
+both. npm's build record names the merged commit, and the tag names the bump commit right after it. A manual run from the Actions
+tab only checks and builds. If `main` gets branch protection, the workflow needs permission to push to it.
 
 Every version gets npm's `latest` tag while there is no stable release. Once there is one, change `--tag` in the workflow so that
 alphas stop replacing it. The `vX.Y.Z` tags below belong to the development checkout and do not start this workflow.
@@ -46,7 +67,7 @@ Add `!` after the type (or a `BREAKING CHANGE:` line in the body) for a breaking
 enable it in a clone with `git config core.hooksPath .githooks`. Merge, revert and fixup messages git writes itself pass.
 The same format works with commitizen (`cz commit`, `cz bump`) if you prefer it; nothing here needs it.
 
-## What bumps the version
+## What bumps the development checkout
 
 Once per push of a stage that is ready to test, `scripts/release.mjs` looks at the commits since the last tag and applies the highest bump:
 
