@@ -1,0 +1,71 @@
+{
+  "name": "pi-dave-android",
+  "version": "0.1.0-alpha.1",
+  "type": "module",
+  "license": "MIT",
+  "author": {
+    "name": "thesawdawg",
+    "url": "https://github.com/thesawdawg"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thesawdawg/agent-dave.git",
+    "directory": "packages/android"
+  },
+  "description": "Run Pi with DAVE on an Android phone in Termux: file tools limited to folders you choose, and a local or remote model.",
+  "keywords": [
+    "pi-package",
+    "android",
+    "termux"
+  ],
+  "pi": {
+    "extensions": [
+      "./.pi/extensions/android.ts"
+    ],
+    "skills": [
+      "./.pi/skills/android-files"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*",
+    "@earendil-works/pi-agent-core": "*"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    ".pi/extensions/android.ts",
+    ".pi/lib/android-guard.ts",
+    ".pi/lib/android-permissions.ts",
+    ".pi/lib/android-tools.ts",
+    ".pi/lib/blocked-card.ts",
+    ".pi/lib/connections/files.ts",
+    ".pi/lib/connections/plan.ts",
+    ".pi/lib/connections/purposes.ts",
+    ".pi/lib/dave-command-groups.ts",
+    ".pi/lib/explanation-reader.ts",
+    ".pi/lib/guard-command.ts",
+    ".pi/lib/guard-config.ts",
+    ".pi/lib/guard-effects.ts",
+    ".pi/lib/guard-heredoc.ts",
+    ".pi/lib/guard-model-trust.ts",
+    ".pi/lib/guard-models.ts",
+    ".pi/lib/guard-paths.ts",
+    ".pi/lib/guard-pattern.ts",
+    ".pi/lib/guard-protect.ts",
+    ".pi/lib/net-scope.ts",
+    ".pi/lib/prompt-section.ts",
+    ".pi/lib/question-card.ts",
+    ".pi/lib/single-copy.ts",
+    ".pi/lib/spinner.ts",
+    ".pi/lib/terminal-text.ts",
+    ".pi/lib/visible.ts",
+    "scripts/connect.mjs",
+    "scripts/style.mjs",
+    ".pi/skills/android-files/SKILL.md",
+    "scripts/android-setup.sh",
+    "scripts/dave-android.sh"
+  ]
+}

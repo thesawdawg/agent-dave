@@ -1,7 +1,7 @@
 /**
  * What DAVE needs from Android, from the Termux user and from you, with live checks where
- * they can be made. Shown the first time /dave:android runs on a phone and with
- * /dave:android permissions. docs/android.md has the same list with more detail.
+ * they can be made. Shown the first time /dave android runs on a phone and with
+ * /dave android permissions. docs/android.md has the same list with more detail.
  */
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
@@ -57,8 +57,8 @@ export async function permissionsReport(places: Places, config: Config, url: str
   ]);
   const modelLines = local
     ? [
-        `  ${mark(!!model)} Model: ${model ?? "not set up (bash scripts/android-setup.sh)"} · server on ${url.replace("http://", "")}: ${server}`,
-        `  ${wake ? "•" : "○"} Wake lock: ${wake ? "held while the model serves" : "not held"} (released by dave-android.sh stop).`,
+        `  ${mark(!!model)} Model: ${model ?? "not set up (run /dave android setup)"} · server on ${url.replace("http://", "")}: ${server}`,
+        `  ${wake ? "•" : "○"} Wake lock: ${wake ? "held while the model serves" : "not held"} (released by /dave android model stop).`,
         "  • Network: the first model start downloads the model; after that, only 127.0.0.1.",
       ]
     : endpoint && isLoopback(endpoint)
@@ -72,7 +72,7 @@ export async function permissionsReport(places: Places, config: Config, url: str
           "  • Network: every request to the model goes to that endpoint over the internet or your network.",
         ];
   return [
-    "DAVE on Android: permissions and settings  (full list: docs/android.md)",
+    "DAVE on Android: permissions and settings  (full list: docs/android.md in github.com/thesawdawg/agent-dave)",
     "",
     "Android settings for Termux",
     `  ${mark(storage)} Files access: run termux-setup-storage and allow it. Needed only to mount a shared folder.`,
@@ -93,9 +93,9 @@ export async function permissionsReport(places: Places, config: Config, url: str
     "  • list_dir, read_file, search_files, file_info: read Termux home and the mounted folder.",
     "  • write_file, edit_file, move_path: write there too. No tool may change DAVE's permissions,",
     "    guard rules or Pi's settings.",
-    `  • Mount: ${config.mount ?? "none"} — /dave:android mount <folder> (asks you first) · unmount`,
-    `  • delete_path: ${config.allowDelete ? "on" : "off"} — /dave:android delete on|off`,
+    `  • Mount: ${config.mount ?? "none"} — /dave android mount <folder> (asks you first) · unmount`,
+    `  • delete_path: ${config.allowDelete ? "on" : "off"} — /dave android delete on|off`,
     "",
-    "Start, stop, status: scripts/dave-android.sh start|stop|status|logs · in pi: /dave:android model start|stop|status",
+    "Model server: /dave android model start|stop|status · in Termux: dave-android start|stop|status|logs (in a clone, bash scripts/dave-android.sh)",
   ];
 }

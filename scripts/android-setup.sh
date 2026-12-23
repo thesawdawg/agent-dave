@@ -6,6 +6,9 @@
 #   bash scripts/android-setup.sh --provider custom  any OpenAI-compatible endpoint: name, address, API key
 #   bash scripts/android-setup.sh --update-pi        also update pi to its latest release
 #
+# With the pi-dave-android package, run it from pi instead: /dave android setup [the same flags].
+# It then keeps the pi you installed the package with, and adds a dave-android command to Termux.
+#
 # pi comes from its own managed installer (https://pi.dev/install.sh), as in setup.sh, not npm:
 # npm can hand out an older release. An npm-installed pi is replaced. PI_INSTALL_URL overrides the address.
 #
@@ -24,6 +27,8 @@ set -euo pipefail
 
 DAVE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="$HOME/.dave/android"
+# In the pi-dave-android package, the user has pi already: they installed the package with it.
+if grep -q '"name": "pi-dave-android"' "$DAVE_DIR/package.json"; then PACKAGED=1; RUN="dave-android"; else PACKAGED=0; RUN="bash scripts/dave-android.sh"; fi
 PI_INSTALL_URL="${PI_INSTALL_URL:-https://pi.dev/install.sh}"
 PI_AGENT_DIR="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
 # The managed pi's launcher lives here; first on PATH so this run (and the installer) use it.
@@ -115,6 +120,11 @@ pi_is_managed() {
   local found; found=$(command -v pi 2>/dev/null) || return 1
   case "$(readlink -f "$found")" in "$PI_AGENT_DIR"/*) return 0 ;; *) return 1 ;; esac
 }
+if [ "$PACKAGED" -eq 1 ]; then
+  command -v pi >/dev/null || fail "pi isn't on your PATH; open a new Termux session and try again"
+  [ "$UPDATE_PI" -eq 0 ] || warn "--update-pi is only for a clone of the repo; run: pi update"
+  ok "pi $(pi --version 2>/dev/null | head -n 1)"
+else
 if [ "$UPDATE_PI" -eq 1 ] || ! pi_is_managed; then
   if command -v pi >/dev/null && ! pi_is_managed; then warn "replacing the npm-installed pi $(pi --version 2>/dev/null) with pi's managed install"; fi
   PI_INSTALLER="$(mktemp)"
@@ -139,6 +149,20 @@ path_line='export PATH="$HOME/.pi/agent/bin:$PATH"'
 if ! grep -Fqx "$path_line" "$profile" 2>/dev/null; then
   printf '\n# Added by agent-dave android-setup: the managed pi\n%s\n' "$path_line" >> "$profile"
   ok "added pi to your PATH in $profile (new sessions pick it up)"
+fi
+fi
+
+# The package's own folder has a long path, so give its start and stop script a short name.
+if [ "$PACKAGED" -eq 1 ]; then
+  launcher="$PREFIX/bin/dave-android"
+  if [ -e "$launcher" ] && ! grep -q 'Added by pi-dave-android' "$launcher"; then
+    warn "$launcher belongs to something else, so it was left alone"
+    RUN="bash $DAVE_DIR/scripts/dave-android.sh"
+  else
+    printf '#!%s\n# Added by pi-dave-android\nexec bash %q "$@"\n' "$(command -v bash)" "$DAVE_DIR/scripts/dave-android.sh" > "$launcher"
+    chmod +x "$launcher"
+    ok "added the dave-android command"
+  fi
 fi
 
 [ -d "$HOME/storage/shared" ] || { warn "accept the Android storage prompt"; termux-setup-storage; sleep 3; }
@@ -223,17 +247,19 @@ warn "Settings > Apps > Termux > Battery: Unrestricted, or One UI may stop Termu
 if [ "$PROVIDER" = local ]; then
   warn "Android 12+: turn off child process restrictions too (docs/android.md), or Android may kill the model server"
   printf '\nNext:\n'
-  printf '  bash scripts/dave-android.sh start    starts the model (the first start downloads it), then pi\n'
-  printf '  bash scripts/dave-android.sh stop     stops the model and releases the wake lock\n'
+  printf '  %s start    starts the model (the first start downloads it), then pi\n' "$RUN"
+  printf '  %s stop     stops the model and releases the wake lock\n' "$RUN"
 else
-  # The same loopback rule the permissions report uses.
+  # The same loopback rule the permissions report uses. The package ships it as JavaScript.
+  LIB="$DAVE_DIR/.pi/lib/android-permissions.js"; [ -f "$LIB" ] || LIB="${LIB%.js}.ts"
   if node --input-type=module -e 'const { isLoopback } = await import(process.argv[1]); process.exit(isLoopback(process.argv[2]) ? 0 : 1);' \
-    "$DAVE_DIR/.pi/lib/android-permissions.ts" "$BASE_URL"; then
+    "$LIB" "$BASE_URL"; then
     ok "the model is served by an app on this phone at $BASE_URL; keep that app running"
   else
     warn "Every request now goes to $BASE_URL over the network"
   fi
   printf '\nNext:\n'
-  printf '  bash scripts/dave-android.sh start    opens pi on %s/%s\n' "$ENDPOINT" "$MODEL_ID"
+  printf '  %s start    opens pi on %s/%s\n' "$RUN" "$ENDPOINT" "$MODEL_ID"
 fi
-printf '  In pi, trust the project when asked, then run /dave android to see the permissions list.\n'
+if [ "$PACKAGED" -eq 1 ]; then printf '  Already in pi? Pick %s with /model.\n' "$MODEL_ID"; else printf '  In pi, trust the project when asked.\n'; fi
+printf '  Run /dave android in pi to see the permissions list.\n'
