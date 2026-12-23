@@ -367,13 +367,13 @@ Use DAVE for a few calls first (an allowed command, one you answer, one that is 
 
 | # | Do this | Expect | Done |
 |---|---|---|---|
-| Y1 | `/dave world soft-open` | Dark workshop on this machine with the current project's save point and session journal | ☐ |
-| Y2 | Record evidence through DAVE, then select **Refresh** | The new receipt appears with its recorded source | ☐ |
-| Y3 | Select a different session | Its recorded decisions appear, or the journal explains there's no audit history for it | ☐ |
-| Y4 | Select a call and step through the Gatehouse | Each gate shows its reason, including who settled the call and who was skipped | ☐ |
-| Y5 | Play a call with multiple consultations | The packet moves through each consulted gate and stops at the end of the replay | ☐ |
-| Y6 | Enable reduced motion and select a call | The play button is hidden. Step controls and reasons remain available | ☐ |
-| Y7 | `/dave world open`, then follow a link from another device on the same private IPv4 subnet | The full link opens that project's workshop. The URL without its key cannot load project data | ☐ |
-| Y8 | Switch from LAN to `soft-open`, then run `/dave world close` | The old LAN link stops working on switch. The local link stops working on close | ☐ |
+| Y1 | `/dave world` with agents running in two projects | A room per project, with each agent at a desk doing what it is really doing | ☐ |
+| Y2 | Make an agent ask for permission | Within a few seconds it walks to your desk with a `!`, and goes back once you answer | ☐ |
+| Y3 | Click an agent, then **Details** | The dialogue box, then its project, branch, task and last Guard decisions | ☐ |
+| Y4 | Click the picture, walk with the arrow keys, press Enter next to an agent and next to TASKS | The agent talks, and the save point page opens. Its link leads back to the room | ☐ |
+| Y5 | Switch **Light** between day and night, and reload | Both are readable, and the choice is kept | ☐ |
+| Y6 | On the save point page, select a call and step through the Gatehouse | Each gate shows its reason, including who settled the call and who was skipped | ☐ |
+| Y7 | Enable reduced motion | Agents change place without walking, and the replay button is hidden | ☐ |
+| Y8 | `/dave world close` with the page open | The page says World has closed, and the old link no longer works | ☐ |
 | Y9 | Turn off Guard auditing, use DAVE, and refresh | The page shows existing history with no new Guard decisions | ☐ |
 | Y10 | Use a narrow window and keyboard navigation | The layout fits and the journal, replay, and receipts can all be read and operated | ☐ |

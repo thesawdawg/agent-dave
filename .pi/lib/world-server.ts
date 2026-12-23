@@ -1,43 +1,27 @@
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {createServer, type Server} from 'node:http';
-import {BlockList} from 'node:net';
-import {networkInterfaces} from 'node:os';
 import path from 'node:path';
-import type {Workshop} from './world-workshop.ts';
 
-export type WorldMode = 'local' | 'lan';
-export type WorldLinks = {localUrl: string; lanUrls: string[]};
-type Network = {address: string; cidr: string};
-type RequestScope = {port: number; networks: readonly Network[]};
+export type WorldLinks = {localUrl: string};
+/** The JSON pages the key gives access to, by address. */
+export type WorldData = Record<`/api/${string}`, () => Promise<unknown>>;
 
 const LOOPBACK = '127.0.0.1';
-const privateIPv4 = new BlockList();
-for (const [address, prefix] of [['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16], ['169.254.0.0', 16]] as const) {
-  privateIPv4.addSubnet(address, prefix);
-}
+const CACHE_MS = 2000;
 
-function lanNetworks(): Network[] {
-  return Object.values(networkInterfaces()).flatMap(entries => entries ?? []).flatMap(entry =>
-    entry.family === 'IPv4' && !entry.internal && entry.cidr && privateIPv4.check(entry.address)
-      ? [{address: entry.address, cidr: entry.cidr}]
-      : []);
-}
-
-/** Limit HTTP to loopback and directly reachable private IPv4 networks, with a literal host header. */
-export function allowWorldRequest({port, networks}: RequestScope, host: string | undefined, peer: string | undefined): boolean {
-  if (peer === LOOPBACK && (host === `${LOOPBACK}:${port}` || host === `localhost:${port}`)) return true;
-  if (!peer || !privateIPv4.check(peer)) return false;
-  const network = networks.find(entry => host === `${entry.address}:${port}`);
-  if (!network) return false;
-  const subnet = new BlockList();
-  const [address, prefix] = network.cidr.split('/');
-  subnet.addSubnet(address, Number(prefix));
-  return subnet.check(peer);
+/** Only this machine, and only under its literal address, so another site's name cannot be pointed here. */
+export function allowWorldRequest(port: number, host: string | undefined, peer: string | undefined): boolean {
+  return peer === LOOPBACK && (host === `${LOOPBACK}:${port}` || host === `localhost:${port}`);
 }
 
 const ASSETS = [
   ['/', 'index.html', 'text/html; charset=utf-8'],
+  ['/room.css', 'room.css', 'text/css; charset=utf-8'],
+  ['/room.js', 'room.js', 'text/javascript; charset=utf-8'],
+  ['/room-art.js', 'room-art.js', 'text/javascript; charset=utf-8'],
+  ['/key.js', 'key.js', 'text/javascript; charset=utf-8'],
+  ['/journal', 'journal.html', 'text/html; charset=utf-8'],
   ['/style.css', 'style.css', 'text/css; charset=utf-8'],
   ['/workshop.js', 'workshop.js', 'text/javascript; charset=utf-8'],
   ['/workshop-art.js', 'workshop-art.js', 'text/javascript; charset=utf-8'],
@@ -61,9 +45,9 @@ function hasKey(header: string | undefined, key: Buffer): boolean {
   return value.length === key.length && timingSafeEqual(value, key);
 }
 
-type Running = {server: Server; mode: WorldMode; links: WorldLinks};
+type Running = {server: Server; links: WorldLinks};
 
-/** One listener per Pi runtime. Serialize starts and stops so mode changes revoke the old key. */
+/** One listener per Pi runtime. Starts and stops run one at a time, and each start makes a new key. */
 export class WorldServer {
   private readonly assetsDir: string;
   private running?: Running;
@@ -77,18 +61,16 @@ export class WorldServer {
     return next;
   }
 
-  start(mode: WorldMode, snapshot: () => Promise<Workshop>): Promise<WorldLinks> {
+  start(data: WorldData): Promise<WorldLinks> {
     return this.enqueue(async () => {
-      if (this.running?.mode === mode) return this.running.links;
-      const networks = mode === 'lan' ? lanNetworks() : [];
-      if (mode === 'lan' && !networks.length) throw new Error('No private IPv4 LAN address found. Use /dave world soft-open for this machine.');
-      await this.stop();
+      if (this.running) return this.running.links;
       const assets = new Map<string, {body: Buffer; type: string}>(await Promise.all(ASSETS.map(async ([url, file, type]) =>
         [url, {body: await readFile(path.join(this.assetsDir, file)), type}] as const)));
       const token = randomBytes(24).toString('base64url');
       const key = Buffer.from(`Bearer ${token}`);
-      const scope: RequestScope = {port: 0, networks};
-      let cached: {until: number; data: Promise<string>} | undefined;
+      const readers = new Map(Object.entries(data));
+      const cache = new Map<string, {until: number; body: Promise<string>}>();
+      let port = 0;
 
       const server = createServer({requestTimeout: 5000, headersTimeout: 5000, keepAliveTimeout: 1000, maxHeaderSize: 8192}, async (req, res) => {
         const send = (code: number, body: string | Buffer, type = 'text/plain; charset=utf-8') => {
@@ -96,21 +78,25 @@ export class WorldServer {
           res.writeHead(code, {...HEADERS, 'Content-Type': type});
           res.end(body);
         };
-        if (!allowWorldRequest(scope, req.headers.host, req.socket.remoteAddress)) return send(403, 'Workshop is unavailable from this address.');
+        if (!allowWorldRequest(port, req.headers.host, req.socket.remoteAddress)) return send(403, 'DAVE World is unavailable from this address.');
         if (req.method !== 'GET') {
           res.setHeader('Allow', 'GET');
           return send(405, 'Only GET is supported.');
         }
-        if (req.url === '/api/workshop') {
+        const reader = readers.get(req.url ?? '');
+        if (reader) {
           if (!hasKey(req.headers.authorization, key)) return send(401, 'Open the private link shown in Pi.');
           try {
-            if (!cached || Date.now() >= cached.until) {
-              const entry = {until: Infinity, data: Promise.resolve().then(snapshot).then(data => JSON.stringify(data))};
-              cached = entry;
-              entry.data.then(() => { entry.until = Date.now() + 1000; }, () => { cached = undefined; });
+            // Several tabs share one read. A slow read is shared too, until it finishes.
+            let entry = cache.get(req.url!);
+            if (!entry || Date.now() >= entry.until) {
+              const fresh = {until: Infinity, body: Promise.resolve().then(reader).then(value => JSON.stringify(value))};
+              cache.set(req.url!, fresh);
+              fresh.body.then(() => { fresh.until = Date.now() + CACHE_MS; }, () => { cache.delete(req.url!); });
+              entry = fresh;
             }
-            return send(200, await cached.data, 'application/json; charset=utf-8');
-          } catch { return send(500, 'The workbench snapshot could not be read.'); }
+            return send(200, await entry.body, 'application/json; charset=utf-8');
+          } catch { return send(500, 'DAVE World could not read this data.'); }
         }
         const asset = assets.get(req.url ?? '');
         if (!asset) return send(404, 'Page not found.');
@@ -118,18 +104,17 @@ export class WorldServer {
       });
       server.maxConnections = 16;
       server.on('error', () => { if (this.running?.server === server) void this.close(); });
-      scope.port = await new Promise<number>((resolve, reject) => {
+      port = await new Promise<number>((resolve, reject) => {
         server.once('error', reject);
-        server.listen({host: mode === 'local' ? LOOPBACK : '0.0.0.0', port: 0}, () => {
+        server.listen({host: LOOPBACK, port: 0}, () => {
           server.removeListener('error', reject);
           const address = server.address();
           if (address && typeof address !== 'string') resolve(address.port);
-          else reject(new Error('Workshop listener has no port.'));
+          else reject(new Error('DAVE World has no port.'));
         });
       });
-      const url = (host: string) => `http://${host}:${scope.port}/#${token}`;
-      const links = {localUrl: url(LOOPBACK), lanUrls: [...new Set(networks.map(network => url(network.address)))]};
-      this.running = {server, mode, links};
+      const links = {localUrl: `http://${LOOPBACK}:${port}/#${token}`};
+      this.running = {server, links};
       server.unref();
       return links;
     });

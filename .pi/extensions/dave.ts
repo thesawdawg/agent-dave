@@ -19,6 +19,7 @@ import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, t
 import { openInBrowser, openWorldUrl } from '../lib/world-launch.ts';
 import { runWorldCommand, WORLD_ACTIONS } from '../lib/world-command.ts';
 import { WorldServer } from '../lib/world-server.ts';
+import { readRoom } from '../lib/world-agents.ts';
 import { readWorkshop } from '../lib/world-workshop.ts';
 import { reposCommand } from '../lib/repo-atlas-command.ts';
 import { cveCommand } from '../lib/cve-command.ts';
@@ -41,18 +42,21 @@ export default function dave(pi: ExtensionAPI): void {
   const worldServer = new WorldServer(path.join(packageRoot, 'world'));
   const world = (args: string, ctx: ExtensionContext) => runWorldCommand(args, {
     local: ctx.hasUI && ctx.mode === 'tui',
-    start: mode => worldServer.start(mode, () => readWorkshop({
-      cwd: ctx.cwd,
-      agentDir: process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent'),
-      sessionsDir: ctx.sessionManager.getSessionDir(),
-      current: {
+    start: () => {
+      const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
+      const current = () => ({
         id: ctx.sessionManager.getSessionId(),
         title: ctx.sessionManager.getSessionName() ?? '',
         started: ctx.sessionManager.getHeader()?.timestamp ?? '',
-      },
-      board: board.state,
-      savedAt: core.savedAt,
-    })),
+      });
+      return worldServer.start({
+        '/api/room': () => readRoom({cwd: ctx.cwd, agentDir, current: current()}),
+        '/api/workshop': () => readWorkshop({
+          cwd: ctx.cwd, agentDir, sessionsDir: ctx.sessionManager.getSessionDir(), current: current(),
+          board: board.state, savedAt: core.savedAt,
+        }),
+      });
+    },
     close: () => worldServer.close(),
     open: openWorldUrl,
     notify: (text, level) => ctx.ui.notify(text, level),
@@ -153,7 +157,7 @@ export default function dave(pi: ExtensionAPI): void {
     commands: [
       {name: 'version', help: 'show the local version'},
       {name: 'upgrade', help: 'show Pi update guidance'},
-      {name: 'world', help: 'project workshop · open | start | soft-open | close'},
+      {name: 'world', help: 'watch your agents at work · open | close'},
       {name: 'repos', help: 'local GitHub repo atlas · repos [OWNER] | map | explain | private | lab'},
       {name: 'models', help: 'model connections · check | update | allow | revoke'},
       {name: 'skills', help: 'skills the model is told about · hide | show NAME'},

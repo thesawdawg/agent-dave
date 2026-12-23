@@ -66,7 +66,7 @@ The checkout also contains features under development for optional packages, inc
 | Black box | Every session, step by step | `/tree`, `/export` in pi |
 | Fleet antenna | Worker DAVEs for a crew | `.pi/agents/*.md` (needs pi-subagents) |
 | Pocket mode | DAVE on an Android phone with a local model | `.pi/extensions/android.ts`, see [docs/android.md](docs/android.md) |
-| Remote mode | Moved to [manager-dave](https://github.com/thesawdawg/manager-dave): phone control of every agent session on the machine, DAVE included | manager-dave remote control (planned) |
+| Remote mode | Moved to manager-dave: phone control of every agent session on the machine, DAVE included | manager-dave remote control (planned) |
 | Repo atlas | A local browser page of a GitHub owner's repositories (`/dave repos`) | `.pi/lib/repo-atlas*.ts`, page in `repo-atlas/` |
 | Model connections | Check that models exist, tag them by purpose and keep the default valid (asks first) | `scripts/connections.mjs`, see [docs/connections.md](docs/connections.md) |
 | General skills | One copy in agent-skills, installed on request; hide any from the model with `/dave skills hide` | `skills.json`, `scripts/skills.mjs`, see [docs/skills.md](docs/skills.md) |
@@ -195,19 +195,22 @@ Want it tighter? Each of these is enforced by pi, not by the model:
 
 ### DAVE World (`/dave world`)
 
-A dark, pixel-art workshop for picking up where you left off. The current project's save point shows the task, latest decision, recorded plan and questions, and evidence receipts. Use **Refresh** to read a new snapshot.
+An 8-bit workshop where you can watch your agents at work. Every project with an agent running gets a room, and each agent gets a desk that shows whether it is editing, testing, reading, idle or stuck. An agent that needs your answer walks over to your desk. The picture updates every few seconds.
 
 | Command | What it does |
 | --- | --- |
-| `/dave world soft-open` | Open the workshop on this machine only. Bare `/dave world` also does this. |
-| `/dave world open` or `/dave world start` | Open the browser and print private links for devices on the same private IPv4 subnet. |
-| `/dave world close` | Stop serving the workshop and revoke its links. Pi also closes it when the session ends or reloads. |
+| `/dave world` or `/dave world open` | Open the workshop in your browser, on this machine only. |
+| `/dave world close` | Stop serving it and end its link. Pi also closes it when the session ends or reloads. |
 
-The session journal shows up to 24 recent project sessions, including the current one, and up to 80 available Guard decisions per session. In **The Gatehouse**, choose a call and step through each decision or play the replay. Guard results describe permission to proceed. Verification receipts come from the DAVE task board. All details and controls are available in readable HTML, and playback is hidden when reduced motion is enabled.
+- **Look around.** Click an agent to talk to it, and choose **Details** for its project, branch, task and last Guard decisions. You can also walk with the arrow keys and press Enter next to someone. The same agents are listed as text below the picture. With reduced motion turned on, nobody walks or fidgets.
+- **Light.** Day from 7:00 to 18:00 and night after that, or fix it with the switch.
+- **Where agents come from.** With manager-dave installed, World shows every session it follows: Claude Code, Pi, Codex and Devin. Without it, World shows Pi sessions used in the last 30 minutes. It cannot tell then whether one is closed or waiting for you.
+- **View only.** World cannot answer, message or stop an agent yet. Do that in the agent's terminal.
+- **Save point and log.** The task board, log and Gatehouse in the hall open a page about the project World was opened from: its task, latest decision, plan, questions and evidence, plus up to 24 recent sessions with up to 80 Guard decisions each. In **The Gatehouse**, choose a call and step through each decision or play the replay.
 
-The workshop serves recent records for the working directory. LAN links grant read access to anyone on the subnet who has the link. They travel over HTTP, so use them on a trusted network. The page shows session names, board notes, and masked audit excerpts. Transcript messages stay in Pi. Switch to `soft-open` to close LAN access and create a new local link.
+World only answers this machine, and only with the private key in its link. It shows session names, folder names, board notes, and commands with secret-looking values masked. Messages between you and an agent are never shown.
 
-The workshop uses DAVE's bundled sprites and Press Start 2P font. See `world/assets/ATTRIBUTION.md`.
+World uses DAVE's bundled pixel art and Press Start 2P font. See `world/assets/ATTRIBUTION.md`.
 
 ### Repo Atlas (`/dave repos`)
 

@@ -1,7 +1,7 @@
-import {execFile} from 'node:child_process';
 import {readdir} from 'node:fs/promises';
 import path from 'node:path';
 import type {BoardState} from './board.ts';
+import {gitBranch} from './world-agents.ts';
 import {CALLS_PER_SESSION, isoTime, parseLine, readProjectAudit, readWindow, sameProject, workshopText, type WorldCall} from './world-data.ts';
 
 type SessionLabel = {id: string; title: string; started: string};
@@ -19,12 +19,6 @@ export type WorkshopSource = {
 
 const MAX_SESSIONS = 24;
 const MAX_FILES = 48;
-
-function gitBranch(cwd: string): Promise<string> {
-  return new Promise(resolve => execFile('git', ['symbolic-ref', '--quiet', '--short', 'HEAD'], {
-    cwd, encoding: 'utf8', timeout: 1500, windowsHide: true,
-  }, (error, output) => resolve(error ? '' : workshopText(output, 120))));
-}
 
 function checkpoint(board: BoardState, savedAt: unknown) {
   const evidence = board.evidence.slice(-8).reverse().map(entry => {

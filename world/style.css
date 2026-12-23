@@ -39,6 +39,7 @@ h1, h2, h3, p { margin: 0; }
 h2 { font-size: 1.25rem; }
 h3 { font-size: 1.04rem; }
 h4 { font-size: .95rem; margin: 0 0 .18rem; }
+a { color: var(--cool); }
 code { font-family: ui-monospace, monospace; }
 
 .shell { width: min(calc(100% - 2.5rem), 72rem); margin-inline: auto; }
