@@ -1,5 +1,10 @@
 # DAVE Core
 
+## [0.2.0-alpha.8]
+
+- **skills:** install plan-with-questions with the pi-dave package
+- **skills:** add plan-with-questions, a live plan page per task
+
 ## [0.2.0-alpha.7]
 
 - Link the npm package to its source repository and build releases on GitHub from tagged commits. Commands and behavior are unchanged.
