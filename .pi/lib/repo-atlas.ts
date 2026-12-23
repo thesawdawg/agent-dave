@@ -9,6 +9,9 @@
 import {chmodSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from "node:fs";
 import path from "node:path";
 import https from "node:https";
+import {validName, validOwner} from "./repo-ref.ts";
+
+export {parseRepoRef, validOwner} from "./repo-ref.ts";
 
 export const REPO_ATLAS_DIR = "repo-atlas";
 export const ATLAS_MAX_REPOS = 100;
@@ -39,23 +42,10 @@ export const LAB_SCENARIOS: readonly {name: string; command: string; note: strin
 export type ExecFn = (cmd: string, args: string[], opts: {env: Record<string, string | undefined>; timeout: number}) => Promise<{code: number; stdout: string; stderr: string}>;
 export type GetFn = (url: string, opts: {timeout: number; maxBytes: number}) => Promise<{status: number; body: string}>;
 
-const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
-const REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
 // A folder argument must be one path component of a top-level listing: no separators, no control
 // characters, never "." or "..". Common names like ".github", spaces and Unicode are fine.
 const DIR_BAD = /[\\/\p{Cc}\p{Cf}]/u;
 
-const validName = (name: string): boolean => REPO_RE.test(name) && name !== "." && name !== "..";
-
-/** An "OWNER/REPO" argument, strictly validated: one slash, GitHub-safe names, nothing else. */
-export function parseRepoRef(input: string): {owner: string; name: string} | undefined {
-  const parts = (input ?? "").split("/");
-  if (parts.length !== 2) return undefined;
-  const [owner, name] = parts;
-  return OWNER_RE.test(owner) && validName(name) ? {owner, name} : undefined;
-}
-
-export function validOwner(name: string): boolean { return OWNER_RE.test(name); }
 export function validDir(name: string): boolean {
   return name.length > 0 && name.length <= 100 && name !== "." && name !== ".." && !DIR_BAD.test(name) && !name.includes("..");
 }

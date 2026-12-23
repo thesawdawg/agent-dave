@@ -1,0 +1,63 @@
+{
+  "name": "pi-dave-cve",
+  "version": "0.1.0-alpha.1",
+  "type": "module",
+  "license": "MIT",
+  "author": {
+    "name": "thesawdawg",
+    "url": "https://github.com/thesawdawg"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thesawdawg/agent-dave.git",
+    "directory": "packages/cve"
+  },
+  "description": "Track CVEs that affect your GitHub repositories from Pi, with affected apps, fixes, known exploits and a local report.",
+  "keywords": [
+    "pi-package",
+    "security",
+    "cve",
+    "dependabot"
+  ],
+  "pi": {
+    "extensions": [
+      "./.pi/extensions/cve.ts"
+    ],
+    "skills": [
+      "./.pi/skills/cve-tracker"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*",
+    "@earendil-works/pi-agent-core": "*"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md",
+    ".pi/extensions/cve.ts",
+    ".pi/lib/cve-accounts.ts",
+    ".pi/lib/cve-feeds.ts",
+    ".pi/lib/cve-github.ts",
+    ".pi/lib/cve-model.ts",
+    ".pi/lib/cve-page.ts",
+    ".pi/lib/cve-rank.ts",
+    ".pi/lib/cve-refresh.ts",
+    ".pi/lib/cve-report.ts",
+    ".pi/lib/cve-state.ts",
+    ".pi/lib/cve-tracker-command.ts",
+    ".pi/lib/dave-command-groups.ts",
+    ".pi/lib/explanation-reader.ts",
+    ".pi/lib/inventory-schema.ts",
+    ".pi/lib/question-card.ts",
+    ".pi/lib/repo-ref.ts",
+    ".pi/lib/single-copy.ts",
+    ".pi/lib/spinner.ts",
+    ".pi/lib/terminal-text.ts",
+    ".pi/lib/visible.ts",
+    ".pi/lib/world-launch.ts",
+    ".pi/skills/cve-tracker/SKILL.md"
+  ]
+}
