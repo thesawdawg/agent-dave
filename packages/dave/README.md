@@ -46,6 +46,10 @@ Opening the dashboard reads local settings without starting services, probing pr
 
 Integration status reflects saved choices. It does not verify connectivity. A reused server keeps its credentials and permissions. Review the selection before saving. Pi can start enabled servers on reload.
 
+## Plan with questions
+
+For work with several decisions, ask for a visual plan or run `/skill:plan-with-questions` with your idea. DAVE writes one HTML page for the task under `.dave/plans/`, with the plan, its findings and open questions as options you click. Press **Copy my answers**, paste them into the chat, and DAVE updates the same page for the next round. The page works offline, and your choices stay in your browser until you paste them.
+
 ## Verification
 
 With an active task, `/dave task check` and the model's `dave_check` tool show the commands for approval before running them with your permissions. Review the project and the programs they invoke first. Headless runs decline checks. Core skips automatic after-edit commands.

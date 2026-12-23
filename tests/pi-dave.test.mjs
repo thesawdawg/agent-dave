@@ -19,6 +19,8 @@ test('Core setup preserves tasks and credentials and requires approval for check
   assert.ok(manifest.files.every(file => !file.endsWith('.ts')));
   assert.doesNotMatch(readFileSync(path.join(pkg, 'scripts/connect.mjs'), 'utf8'), /from ["'][^"']+\.ts["']/);
   assert.ok(!existsSync(path.join(pkg, 'AGENTS.md')));
+  for (const dir of manifest.pi.skills)
+    for (const file of ['SKILL.md', 'templates/plan-page.html']) assert.ok(existsSync(path.join(pkg, dir, file)), `${dir}/${file}`);
   const {default: load} = await import(pathToFileURL(path.join(pkg, manifest.pi.extensions[0])));
   const cwd = mkdtempSync(path.join(tmpdir(), 'pi-dave-test-'));
   const tools = {}, commands = {}, hooks = {}, notices = [];
