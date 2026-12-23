@@ -6,7 +6,7 @@
  */
 import {readFile, rm, stat, utimes, writeFile} from 'node:fs/promises';
 import {parseLine} from './world-data.ts';
-import type {WorldData, WorldLinks, WorldServer} from './world-server.ts';
+import type {WorldAct, WorldData, WorldLinks, WorldServer} from './world-server.ts';
 
 type Place = {pid: number; port: number; key: string; lastWork: number};
 
@@ -20,6 +20,7 @@ export type WorldHostOptions = {
   file: string;
   server: WorldServer;
   data: () => WorldData;
+  act?: WorldAct;
   /** When an agent last did something. */
   workedAt: () => Promise<number>;
   /** Called after World has closed because nobody worked. */
@@ -113,7 +114,7 @@ export class WorldHost {
         if (this.hosting) this.hosting.lastWork = Date.now();
         return 'DAVE World';
       },
-    }, previous);
+    }, previous, this.options.act);
     const url = new URL(links.localUrl);
     this.hosting = {pid: process.pid, port: Number(url.port), key: url.hash.slice(1), lastWork: previous?.lastWork ?? Date.now()};
     this.checked = Date.now();

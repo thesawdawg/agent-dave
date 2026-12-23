@@ -113,8 +113,10 @@ Code: `.pi/lib/guard-models.ts` (rules), `guard-models-command.ts` (`/guard mode
   JSON from an allowlisted HTTP server on this machine whose data endpoints require a fresh link key per listener.
   The live room's agents come from `.pi/lib/world-agents.ts`: `mdave status --json` when it is installed, otherwise the last
   record of recent Pi session files. Only states, tool names and masked commands leave it. `world/room.js` moves people about
-  and `world/room-art.js` draws them.
-  Tests use scratch records (`tests/world-workshop.test.mjs`, `tests/world-agents.test.mjs`).
+  and `world/room-art.js` draws them. `.pi/lib/world-actions.ts` turns a click into fixed `mdave` arguments, and a prompt's
+  `prompt_ref` goes with every answer. `.pi/lib/world-host.ts` keeps one World for all Pi sessions.
+  Tests use scratch records (`tests/world-workshop.test.mjs`, `tests/world-agents.test.mjs`, `tests/world-host.test.mjs`,
+  `tests/world-actions.test.mjs`).
 
 ## Reviewer and Hub tools
 
