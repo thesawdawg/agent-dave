@@ -22,6 +22,9 @@
     "extensions": [
       "./.pi/lib/pi-dave.ts",
       "./.pi/extensions/guard.ts"
+    ],
+    "skills": [
+      "./.pi/skills/plan-with-questions"
     ]
   },
   "peerDependencies": {
@@ -62,6 +65,8 @@
     ".pi/lib/connections/run.ts",
     ".pi/lib/skill-visibility.ts",
     ".pi/lib/mcp-server-name.mjs",
+    ".pi/skills/plan-with-questions/SKILL.md",
+    ".pi/skills/plan-with-questions/templates/plan-page.html",
     "scripts/configure-dave.mjs",
     "scripts/integration-reuse.mjs",
     "scripts/integration-settings.mjs",
