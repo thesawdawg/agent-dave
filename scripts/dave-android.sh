@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Start and stop DAVE on an Android phone (Termux). Run scripts/android-setup.sh once first.
+# Start and stop DAVE on an Android phone (Termux). Run its setup once first: /dave android setup
+# in pi, or scripts/android-setup.sh in a clone. With the package, use dave-android in place of the path below.
 #
 #   bash scripts/dave-android.sh start [pi args]   open pi on DAVE's model (a local one is started first)
 #   bash scripts/dave-android.sh serve [--no-wait] start only the local model server (in the background)
@@ -8,11 +9,13 @@
 #   bash scripts/dave-android.sh logs [-f]         the local model server's log (-f keeps following it)
 #
 # pi itself stops with /quit (or Ctrl+C twice); the model server keeps running until "stop".
-# Inside pi the same server controls are /dave:android model start|stop|status.
+# Inside pi the same server controls are /dave android model start|stop|status.
 # With an endpoint from setup's --provider custom there is no local server: start just opens pi on it.
 set -euo pipefail
 
 DAVE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+# From the pi-dave-android package, setup runs inside pi, and pi opens in the folder you are in.
+if grep -q '"name": "pi-dave-android"' "$DAVE_DIR/package.json"; then PACKAGED=1; SETUP="/dave android setup in pi"; else PACKAGED=0; SETUP="bash scripts/android-setup.sh"; fi
 STATE="$HOME/.dave/android"
 # The managed pi from android-setup.sh, ahead of any older npm-installed one.
 export PATH="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/bin:$PATH"
@@ -61,11 +64,11 @@ wake_unlock() { command -v termux-wake-unlock >/dev/null && termux-wake-unlock |
 
 serve() {
   local wait=1; [ "${1:-}" = "--no-wait" ] && wait=0
-  [ -f "$HARDWARE" ] || fail "not set up yet: run bash scripts/android-setup.sh"
-  [ "$PROVIDER" = dave-local ] || fail "DAVE uses the endpoint $PROVIDER, so there is no local model server. To switch: bash scripts/android-setup.sh --provider local"
+  [ -f "$HARDWARE" ] || fail "not set up yet: run $SETUP"
+  [ "$PROVIDER" = dave-local ] || fail "DAVE uses the endpoint $PROVIDER, so there is no local model server. To switch, run setup again and pick the local model: $SETUP"
   local model ctx threads; model=$(hw model); ctx=$(hw ctx); threads=$(hw threads)
-  [ -n "$model" ] || fail "no local model configured: run bash scripts/android-setup.sh --provider local"
-  command -v llama-server >/dev/null || fail "llama-server not found: run bash scripts/android-setup.sh"
+  [ -n "$model" ] || fail "no local model configured: run setup and pick the local model: $SETUP"
+  command -v llama-server >/dev/null || fail "llama-server not found: run $SETUP"
 
   local pid; pid=$(server_pid)
   if [ -z "$pid" ]; then
@@ -115,7 +118,7 @@ stop() {
 }
 
 status() {
-  if [ -f "$HARDWARE" ]; then ok "model: $PROVIDER/$(hw modelId)"; else warn "model: not set up (bash scripts/android-setup.sh)"; fi
+  if [ -f "$HARDWARE" ]; then ok "model: $PROVIDER/$(hw modelId)"; else warn "model: not set up ($SETUP)"; fi
   local pid; pid=$(server_pid)
   if [ -n "$pid" ]; then ok "model server: pid $pid, $(health)"
   elif [ "$PROVIDER" = dave-local ]; then warn "model server: stopped"
@@ -132,11 +135,11 @@ logs() {
 }
 
 start() {
-  [ -f "$HARDWARE" ] || fail "not set up yet: run bash scripts/android-setup.sh"
+  [ -f "$HARDWARE" ] || fail "not set up yet: run $SETUP"
   [ "$PROVIDER" != dave-local ] || serve
   local id; id=$(hw modelId)
-  [ -n "$id" ] || fail "no model chosen yet: run bash scripts/android-setup.sh"
-  cd "$DAVE_DIR"
+  [ -n "$id" ] || fail "no model chosen yet: run $SETUP"
+  [ "$PACKAGED" -eq 1 ] || cd "$DAVE_DIR"
   exec pi --model "$PROVIDER/$id" "$@"
 }
 
@@ -147,5 +150,5 @@ case "$cmd" in
   stop)   stop ;;
   status) status ;;
   logs)   logs "$@" ;;
-  *)      sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

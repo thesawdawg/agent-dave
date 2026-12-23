@@ -6,13 +6,26 @@ shared-storage folder you choose. The extension is [`.pi/extensions/android.ts`]
 on a desktop it does nothing.
 
 Android is an add-on: DAVE is a computer agent first (Linux-first, with macOS and Windows supported),
-and the phone runs the same repo in Termux. iOS is not planned.
+and the phone runs the same code in Termux. iOS is not planned.
 
 Architecture walkthrough: [android-architecture.html](android-architecture.html).
 
 ## Set up (once)
 
-Install Termux from [F-Droid or GitHub](https://github.com/termux/termux-app#installation) (not Google Play), clone this repo inside Termux, then:
+Install Termux from [F-Droid or GitHub](https://github.com/termux/termux-app#installation) (not Google Play). Then use the package, or a clone of this repo.
+
+**With the package:** install Node (`pkg install nodejs curl`) and [Pi](https://pi.dev) in Termux, then:
+
+```bash
+pi install npm:pi-dave
+pi install npm:pi-dave-android
+pi
+```
+
+In Pi, run `/dave android setup`. It keeps the Pi you have and adds a `dave-android` command to Termux: use it wherever this page says
+`bash scripts/dave-android.sh`, and `/dave android setup` for `bash scripts/android-setup.sh`. Flags are the same for both.
+
+**With a clone**, for development:
 
 ```bash
 bash scripts/android-setup.sh
@@ -47,7 +60,7 @@ defaults — Enter keeps the provider, the endpoint's name, address and key, and
 threads and port; a flag still wins. Re-runs reset the read limit to match the model, keeping mount and
 delete settings.
 
-pi comes from pi's own managed installer (`https://pi.dev/install.sh`), as on the desktop, not from
+In a clone, pi comes from pi's own managed installer (`https://pi.dev/install.sh`), as on the desktop, not from
 `npm install -g`, which can hand out an older release. It lives in `~/.pi/agent` (launcher in
 `~/.pi/agent/bin`, added to your PATH in `~/.bashrc`), and an npm-installed pi is replaced once the new one
 passes its check. Re-runs keep the installed pi; `--update-pi` or `pi update` fetches the latest.
@@ -66,7 +79,7 @@ passes its check. Re-runs keep the installed pi; `--update-pi` or `pi update` fe
 Inside pi: `/dave android model start|stop|status` does the same for the model server.
 With an endpoint instead of the local model, `start` just opens pi on it; `serve` explains there is no
 local server, and `stop` only releases the wake lock.
-The first time you open pi, trust the project when asked; DAVE's extensions load only in a trusted project.
+The first time you open pi, trust the project when asked; a clone's extensions load only in a trusted project.
 
 What runs, and where it is recorded:
 
@@ -141,4 +154,5 @@ No tool may read `.env` files or Pi's key files (`auth.json`, `models.json`, `gu
 ## Not yet verified on a device
 
 - That Termux's `llama-cpp` package can download with `-hf`.
+- The `pi-dave-android` package and `/dave android setup`, which were tested in a simulated Termux only.
 - Whether the largest tier fits in free memory on a 12GB phone.

@@ -1,13 +1,15 @@
 // DAVE on Android: native file tools, a local LFM2.5 model, and one rule for where files may be reached.
 // Does nothing unless pi runs in Termux on Android, so this repo behaves the same on a desktop.
 //
-// In pi:  /dave android                       status (the first time: the permissions list too)
+// In pi:  /dave android setup [flags]         choose the model and install what DAVE needs (asks in the terminal)
+//         /dave android                       status (the first time: the permissions list too)
 //         /dave android permissions           what Android, Termux and DAVE need, with live checks
 //         /dave android mount <folder>        opens one shared-storage folder (asks you first)
 //         /dave android unmount               closes it again
 //         /dave android delete on|off         lets delete_path run, or stops it
 //         /dave android model start|stop|status   the local model server
 // Outside pi: scripts/dave-android.sh start|stop|status|logs. Details: docs/android.md.
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,8 +36,9 @@ import { notifyReadable } from "../lib/terminal-text.ts";
 
 /** Pi's built-in tools that take a `path` (optional for ls, grep and find, which then use the working folder). */
 const PATH_TOOLS: Record<string, Access> = { read: "read", ls: "read", grep: "read", find: "read", write: "write", edit: "write" };
-const USAGE = "usage: /dave android [status | permissions | mount <folder> | unmount | delete on|off | model start|stop|status]";
-const SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "dave-android.sh");
+const USAGE = "usage: /dave android [setup | status | permissions | mount <folder> | unmount | delete on|off | model start|stop|status]";
+const SCRIPTS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts");
+const SCRIPT = path.join(SCRIPTS, "dave-android.sh");
 const WIDGET = "dave-android-permissions";
 
 const isAndroid = (): boolean => process.platform === "android" || (process.env.PREFIX ?? "").includes("com.termux");
@@ -161,12 +164,33 @@ export default function android(pi: ExtensionAPI): void {
     notifyReadable(ctx, out || `dave-android.sh ${args.join(" ")} exited ${result.code}`, result.code === 0 ? "info" : "error");
   };
 
+  /** Hands the terminal to scripts/android-setup.sh, which asks its own questions, then reloads so pi sees the chosen model. */
+  const setup = async (flags: string[], ctx: ExtensionCommandContext) => {
+    const args = [path.join(SCRIPTS, "android-setup.sh"), ...flags];
+    if (ctx.mode !== "tui") return notifyReadable(ctx, `Setup asks questions, so run it from pi's terminal, or run: bash ${args.join(" ")}`, "error");
+    const code = await ctx.ui.custom<number | null>((tui, _theme, _keys, done) => {
+      tui.stop();
+      process.stdout.write("\x1b[2J\x1b[H");
+      const result = spawnSync("bash", args, { stdio: "inherit" });
+      if (result.error) process.stdout.write(`\n${result.error.message}\n`);
+      // Pi redraws over the script's output, so wait until it has been read.
+      spawnSync("bash", ["-c", 'read -r -p "Press Enter to return to pi. "'], { stdio: "inherit" });
+      tui.start();
+      tui.requestRender(true);
+      done(result.status);
+      return { render: () => [], invalidate: () => {} };
+    });
+    if (code !== 0) return notifyReadable(ctx, "Setup did not finish. Run /dave android setup again; it keeps the answers it saved.", "error");
+    // The reload clears the screen, so the script itself says what to do next.
+    await ctx.reload();
+  };
+
   const command = {
-    description: "Android files: status | permissions | mount <folder> | unmount | delete on|off | model start|stop|status",
+    description: "Android files: setup | status | permissions | mount <folder> | unmount | delete on|off | model start|stop|status",
     getArgumentCompletions(prefix: string) {
       const options = prefix.startsWith("model ") ? ["model start", "model stop", "model status"]
         : prefix.startsWith("delete ") ? ["delete on", "delete off"]
-        : ["status", "permissions", "mount", "unmount", "delete", "model"];
+        : ["setup", "status", "permissions", "mount", "unmount", "delete", "model"];
       return options.filter(option => option.startsWith(prefix)).map(value => ({value, label: value}));
     },
     handler: async (args: string, ctx: ExtensionCommandContext) => {
@@ -174,6 +198,7 @@ export default function android(pi: ExtensionAPI): void {
       const sub = line.split(/\s+/)[0] || "status";
       const rest = line.slice(sub.length).trim(); // kept whole, so folder names with spaces survive
       ctx.ui.setWidget(WIDGET, undefined);
+      if (sub === "setup") return setup(rest ? rest.split(/\s+/) : [], ctx);
       if (sub === "permissions" || !existsSync(path.join(places.state, "permissions-shown"))) {
         await showPermissions(ctx);
         if (sub === "permissions") return;
