@@ -7,6 +7,16 @@ if (given) {
 }
 const key = given ?? sessionStorage.getItem(NAME) ?? '';
 
+/** Ask World to do something to an agent. Always resolves to {ok, message}. */
+export async function act(request) {
+  try {
+    const response = await fetch('/api/act', {
+      method: 'POST', headers: {Authorization: `Bearer ${key}`, 'Content-Type': 'application/json'}, body: JSON.stringify(request),
+    });
+    return response.ok ? await response.json() : {ok: false, message: await response.text()};
+  } catch { return {ok: false, message: 'World did not answer. Check the terminal to see whether it arrived.'}; }
+}
+
 /** Read one of World's JSON pages. */
 export async function readData(name) {
   const response = await fetch(`/api/${name}`, {headers: {Authorization: `Bearer ${key}`}, cache: 'no-store'});

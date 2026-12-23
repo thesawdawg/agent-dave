@@ -377,5 +377,9 @@ Use DAVE for a few calls first (an allowed command, one you answer, one that is 
 | Y8 | `/dave world close` with the page open | The page says World has closed, and the old link no longer works | ☐ |
 | Y8a | Open World, then `/dave world` in a second Pi session, then quit the first | The same address opens both times, and the page carries on after a few seconds | ☐ |
 | Y8b | Leave World open with no agent working for an hour | Pi says World closed for the day | ☐ |
+| Y8c | `mdave new` in a project, let Claude Code ask for permission, and choose **Allow once** in World | The request is shown in full, and the agent carries on | ☐ |
+| Y8d | Same again, but choose **Deny** | The agent is told no | ☐ |
+| Y8e | **Send a message** and **Open terminal** on that agent | The line arrives, and a terminal window opens on the agent's screen | ☐ |
+| Y8f | Click an agent you started without `mdave` | World says it can only watch, with no control buttons | ☐ |
 | Y9 | Turn off Guard auditing, use DAVE, and refresh | The page shows existing history with no new Guard decisions | ☐ |
 | Y10 | Use a narrow window and keyboard navigation | The layout fits and the journal, replay, and receipts can all be read and operated | ☐ |

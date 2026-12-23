@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {readdir, stat} from 'node:fs/promises';
 import path from 'node:path';
+import {maskSecrets} from './guard-audit.ts';
 import {isoTime, parseLine, readWindow, record, workshopText} from './world-data.ts';
 
 export type AgentState = 'working' | 'waiting' | 'idle' | 'error' | 'unsure';
@@ -19,8 +20,19 @@ export type WorldAgent = {
   action: string;
   since: string;
   project: string;
-  /** manager-dave's id when it started this session, for `mdave attach`. */
+  /** manager-dave's id when it started this session. Only those can be controlled. */
   attach: string;
+  /** The permission request this agent waits on. */
+  prompt?: Prompt;
+};
+export type Prompt = {
+  /** Names this exact request, so an answer cannot reach another one. */
+  ref: string;
+  text: string;
+  allow: boolean;
+  deny: boolean;
+  /** Why World does not offer to allow it. */
+  why: string;
 };
 export type WorldProject = {id: string; name: string; branch: string; home: boolean};
 export type WorldRoom = {
@@ -71,6 +83,21 @@ function managerSessions(): Promise<string | undefined> {
   }));
 }
 
+/** You can only allow a request here if you can see all of it exactly as it is. */
+function readPrompt(row: Record<string, unknown>, harness: string): Prompt | undefined {
+  if (row.owned !== true) return undefined;
+  if (typeof row.prompt_ref !== 'string') return {ref: '', text: '', allow: false, deny: false, why: 'Update manager-dave to answer from World.'};
+  if (harness !== 'claude') return {ref: row.prompt_ref, text: '', allow: false, deny: false, why: 'World can only answer Claude Code so far.'};
+  const full = typeof row.prompt === 'string' ? row.prompt : '';
+  // Invisible characters can make a command look like another one.
+  const text = maskSecrets(full.replace(/[^\P{C}\n\t]/gu, '\uFFFD'));
+  const whole = full.trim() !== '' && text === full;
+  return {
+    ref: row.prompt_ref, text, allow: whole, deny: true,
+    why: whole ? '' : full ? 'Part of this request is hidden here, so allow it in the terminal.' : 'World does not have the whole request, so allow it in the terminal.',
+  };
+}
+
 /** manager-dave also reports each agent's last message. It is conversation text, so it is left out here. */
 function fromManager(json: string): Found[] {
   const rows: unknown = JSON.parse(json);
@@ -82,8 +109,10 @@ function fromManager(json: string): Found[] {
     if (!row || !state || !id || row.alive === false || typeof row.cwd !== 'string' || !path.isAbsolute(row.cwd)) return [];
     const tool = workshopText(row.tool, 50);
     // Without a tool, the detail can be your own request, which is conversation text too.
-    const action = tool || state === 'waiting' ? workshopText(row.detail, 200) : '';
+    const action = state !== 'idle' && (tool || state === 'waiting') ? workshopText(row.detail, 200) : '';
+    const prompt = state === 'waiting' ? readPrompt(row, workshopText(row.harness, 20)) : undefined;
     return [{
+      ...(prompt ? {prompt} : {}),
       id, state, action, cwd: row.cwd,
       title: workshopText(row.title, 150) || workshopText(row.name, 150),
       harness: workshopText(row.harness, 20),

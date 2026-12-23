@@ -1,5 +1,5 @@
 /** The live room: asks for the agents every few seconds, moves people about, and opens what you click. */
-import {readData} from './key.js';
+import {act, readData} from './key.js';
 import {BLOCKS, HALL_TOP, PLACES, WIDTH, drawFace, drawScene} from './room-art.js';
 
 const POLL_MS = 3000;
@@ -209,24 +209,93 @@ function element(tag, text = '', className = '') {
 const LINES = {
   waiting: () => 'I need your answer before I can go on.',
   working: agent => `I'm ${agent.doing || 'working'} in ${projectOf(agent).name}.`,
-  idle: () => 'Nothing to do right now. Give me something in my terminal.',
+  idle: agent => `Nothing to do right now. ${agent.attach ? 'Send me a message.' : 'Give me something in my terminal.'}`,
   error: () => 'Something went wrong. Please take a look at my terminal.',
   unsure: () => "I've gone quiet, so World can't tell what I'm doing.",
 };
 
+/** Which request the buttons belong to, when it appeared here, and whether an action is on its way. */
+let shown = {id: '', ref: '', at: 0};
+let busy = false;
+const SETTLE_MS = 1200;
+
+/** Change text only when it differs, so a selection or scroll position survives the regular updates. */
+function setText(id, text) {
+  if (byId(id).textContent !== text) byId(id).textContent = text;
+}
+
 function renderTalk() {
   const agent = agentById(chosen);
   byId('talk').hidden = !agent;
-  if (!agent) { chosen = undefined; return; }
-  byId('talk-name').textContent = agent.nick.toUpperCase();
-  byId('says').textContent = LINES[agent.state](agent);
-  byId('action').hidden = !agent.action;
-  byId('action').textContent = agent.action;
-  const help = [];
-  if (agent.state === 'waiting') help.push(`${agent.action.length >= 199 ? 'This text is cut short. ' : ''}Read it in full and answer in its terminal. World only watches for now.`);
-  if (agent.attach) help.push(`Open its terminal with: mdave attach ${agent.attach}`);
-  byId('help').textContent = help.join(' ');
+  if (!agent) { chosen = undefined; shown = {id: '', ref: '', at: 0}; return; }
+  const {prompt} = agent;
+  const ref = prompt?.ref ?? '';
+  if (shown.id !== agent.id) {
+    showMessageBox(false);
+    byId('line').value = '';
+    setText('result', '');
+    shown = {id: agent.id, ref, at: 0};
+  } else if (shown.ref !== ref) {
+    // The request changed under your hands. Pause the buttons so a click meant for the old one does nothing.
+    if (ref) {
+      setText('result', 'This is a new request.');
+      setTimeout(renderButtons, SETTLE_MS + 50);
+    }
+    shown = {id: agent.id, ref, at: Date.now()};
+    byId('action').scrollTop = 0;
+  }
+  setText('talk-name', agent.nick.toUpperCase());
+  setText('says', LINES[agent.state](agent));
+  const request = prompt?.text || agent.action;
+  byId('action').hidden = !request;
+  setText('action', request);
   drawFace(byId('face'), agent.harness, agent.state);
+  renderButtons();
+}
+
+function renderButtons() {
+  const agent = agentById(chosen);
+  if (!agent) return;
+  const {prompt, state} = agent;
+  const code = byId('action');
+  const unread = code.scrollTop + code.clientHeight < code.scrollHeight - 4;
+  const settling = Date.now() - shown.at < SETTLE_MS;
+  byId('allow').hidden = !prompt?.allow;
+  byId('allow').disabled = busy || settling || unread;
+  byId('deny').hidden = !prompt?.deny;
+  byId('deny').disabled = busy || settling;
+  byId('open').hidden = !agent.attach;
+  byId('open').disabled = busy;
+  byId('write').hidden = !agent.attach || state === 'waiting';
+  if (state === 'waiting' && !byId('message').hidden) showMessageBox(false);
+  byId('message').querySelector('button').disabled = busy;
+  setText('help', !agent.attach ? 'World can only watch this one, because it was not started by manager-dave.'
+    : prompt?.allow && unread ? 'Scroll to the end of the request to allow it.'
+    : prompt?.why ?? '');
+}
+
+function showMessageBox(open) {
+  byId('message').hidden = !open;
+  byId('write').setAttribute('aria-expanded', String(open));
+}
+
+/** Do one thing to the agent in the dialogue, for the request that is on screen now. */
+async function doIt(request, before) {
+  const agent = agentById(chosen);
+  if (!agent || busy) return false;
+  busy = true;
+  setText('result', before);
+  renderButtons();
+  const {ok, message} = await act({...request, session: agent.id});
+  busy = false;
+  if (chosen === agent.id) {
+    setText('result', message);
+    renderButtons();
+    // The button just used may be gone or disabled, which would drop the keyboard back to the top of the page.
+    if (document.activeElement === document.body) byId('talk-name').focus();
+  }
+  setTimeout(poll, 400);
+  return ok;
 }
 
 function renderFacts() {
@@ -403,6 +472,19 @@ document.addEventListener('keydown', event => { if (event.key === 'Escape' && (c
 byId('left').addEventListener('click', () => lookAlong(-158));
 byId('right').addEventListener('click', () => lookAlong(158));
 byId('bye').addEventListener('click', closeTalk);
+byId('allow').addEventListener('click', () => { void doIt({action: 'answer', choice: 'once', ref: shown.ref}, 'Allowing…'); });
+byId('deny').addEventListener('click', () => { void doIt({action: 'answer', choice: 'deny', ref: shown.ref}, 'Denying…'); });
+byId('open').addEventListener('click', () => { void doIt({action: 'terminal'}, 'Opening its terminal…'); });
+byId('write').addEventListener('click', () => {
+  showMessageBox(byId('message').hidden);
+  if (!byId('message').hidden) byId('line').focus();
+});
+byId('message').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (await doIt({action: 'message', text: byId('line').value}, 'Sending…')) byId('line').value = '';
+});
+byId('action').addEventListener('scroll', renderButtons);
+addEventListener('resize', renderButtons);
 byId('more').addEventListener('click', () => {
   const agent = agentById(chosen);
   if (!agent) return;
