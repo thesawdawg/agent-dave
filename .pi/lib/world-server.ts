@@ -1,13 +1,17 @@
 import {randomBytes, timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {createServer, type Server} from 'node:http';
+import {createServer, type IncomingMessage, type Server} from 'node:http';
 import path from 'node:path';
 
 export type WorldLinks = {localUrl: string};
 /** The JSON pages the key gives access to, by address. */
 export type WorldData = Record<`/api/${string}`, () => Promise<unknown>>;
 
+/** Carries out what somebody clicked. The request is untrusted JSON. */
+export type WorldAct = (request: unknown) => Promise<{ok: boolean; message: string}>;
+
 const LOOPBACK = '127.0.0.1';
+const BODY_LIMIT = 16 * 1024;
 const CACHE_MS = 2000;
 
 /** Only this machine, and only under its literal address, so another site's name cannot be pointed here. */
@@ -45,6 +49,25 @@ function hasKey(header: string | undefined, key: Buffer): boolean {
   return value.length === key.length && timingSafeEqual(value, key);
 }
 
+/** Only World's own page may act: a browser names the page a request came from, and other sites cannot fake it. */
+export function allowWorldAction(port: number, headers: IncomingMessage['headers']): boolean {
+  return (headers.origin === `http://${LOOPBACK}:${port}` || headers.origin === `http://localhost:${port}`)
+    && headers.origin === `http://${headers.host}`
+    && (headers['sec-fetch-site'] ?? 'same-origin') === 'same-origin'
+    && headers['content-type'] === 'application/json';
+}
+
+async function readBody(req: IncomingMessage): Promise<unknown> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of req as AsyncIterable<Buffer>) {
+    size += part.length;
+    if (size > BODY_LIMIT) throw new Error('Too long.');
+    parts.push(part);
+  }
+  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+}
+
 type Running = {server: Server; links: WorldLinks};
 
 /** One listener per Pi session. Starts and stops run one at a time, and each start makes a new key unless it carries on at an earlier address. */
@@ -61,7 +84,7 @@ export class WorldServer {
     return next;
   }
 
-  start(data: WorldData, at?: {port: number; key: string}): Promise<WorldLinks> {
+  start(data: WorldData, at?: {port: number; key: string}, act?: WorldAct): Promise<WorldLinks> {
     return this.enqueue(async () => {
       if (this.running) return this.running.links;
       const assets = new Map<string, {body: Buffer; type: string}>(await Promise.all(ASSETS.map(async ([url, file, type]) =>
@@ -79,6 +102,15 @@ export class WorldServer {
           res.end(body);
         };
         if (!allowWorldRequest(port, req.headers.host, req.socket.remoteAddress)) return send(403, 'DAVE World is unavailable from this address.');
+        if (act && req.method === 'POST' && req.url === '/api/act') {
+          if (!hasKey(req.headers.authorization, key)) return send(401, 'Open the private link shown in Pi.');
+          if (!allowWorldAction(port, req.headers)) return send(403, "Only World's own page can do that.");
+          let request: unknown;
+          try { request = await readBody(req); } catch { return send(400, 'World did not understand that.'); }
+          const result = await act(request).catch(() => ({ok: false, message: 'World could not do that.'}));
+          cache.clear();
+          return send(200, JSON.stringify(result), 'application/json; charset=utf-8');
+        }
         if (req.method !== 'GET') {
           res.setHeader('Allow', 'GET');
           return send(405, 'Only GET is supported.');

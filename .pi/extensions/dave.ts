@@ -19,6 +19,7 @@ import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, t
 import { openInBrowser, openWorldUrl } from '../lib/world-launch.ts';
 import { runWorldCommand, WORLD_ACTIONS } from '../lib/world-command.ts';
 import { WorldServer } from '../lib/world-server.ts';
+import { runWorldAction } from '../lib/world-actions.ts';
 import { TICK_MS, WorldHost } from '../lib/world-host.ts';
 import { lastWorkIn, readRoom } from '../lib/world-agents.ts';
 import { readWorkshop } from '../lib/world-workshop.ts';
@@ -62,6 +63,7 @@ export default function dave(pi: ExtensionAPI): void {
           board: board.state, savedAt: core.savedAt,
         }),
       }),
+      act: request => runWorldAction(request),
       workedAt: async () => lastWorkIn(await room()),
       onIdle: () => ctx.ui.notify('DAVE World closed for the day: nobody has worked for an hour. /dave world opens it again.', 'info'),
     });

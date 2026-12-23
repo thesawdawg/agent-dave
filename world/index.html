@@ -39,9 +39,19 @@
         <div>
           <h2 id="talk-name" tabindex="-1"></h2>
           <p id="says"></p>
-          <code id="action" hidden></code>
+          <code id="action" tabindex="0" aria-label="What it wants to do" hidden></code>
           <p id="help"></p>
+          <form id="message" hidden>
+            <label for="line">Message</label>
+            <input id="line" maxlength="2000" autocomplete="off">
+            <button>Send</button>
+          </form>
+          <p id="result" role="status"></p>
           <div class="buttons">
+            <button type="button" id="allow" class="yes" hidden>Allow once</button>
+            <button type="button" id="deny" class="no" hidden>Deny</button>
+            <button type="button" id="write" aria-expanded="false" hidden>Send a message</button>
+            <button type="button" id="open" hidden>Open terminal</button>
             <button type="button" id="more">Details</button>
             <button type="button" id="bye">Close</button>
           </div>
