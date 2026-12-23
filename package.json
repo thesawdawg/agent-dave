@@ -11,7 +11,8 @@
     "extensions": [
       ".pi/extensions/dave.ts",
       ".pi/extensions/guard.ts",
-      ".pi/extensions/android.ts"
+      ".pi/extensions/android.ts",
+      ".pi/extensions/cve.ts"
     ],
     "skills": [
       "skills/dave",

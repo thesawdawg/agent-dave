@@ -22,7 +22,6 @@ import { WorldServer } from '../lib/world-server.ts';
 import { readWorkshop } from '../lib/world-workshop.ts';
 import { reposCommand } from '../lib/repo-atlas-command.ts';
 import { cveCommand } from '../lib/cve-command.ts';
-import { cveStartup, cveTrackerCommand, type TrackerDeps } from '../lib/cve-tracker-command.ts';
 import { isPiMcpServerName } from '../lib/mcp-server-name.mjs';
 import { yieldToLoadedCopy } from '../lib/single-copy.ts';
 
@@ -36,15 +35,6 @@ export default function dave(pi: ExtensionAPI): void {
   let reviewMinutes = 15;
   /** The newest context seen, for the inbox timer, which runs outside any command. */
   let lastCtx: ExtensionContext | undefined;
-  /** The CVE tracker's dependencies for this session (docs/cve-review/spec.md). */
-  const cveDeps = (ctx: ExtensionContext): TrackerDeps => ({
-    agentDir: process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent'),
-    local: ctx.hasUI && ctx.mode === 'tui',
-    confirm: (title, body) => ctx.ui.confirm(title, body),
-    notify: (text, level) => notifyReadable(ctx, text, level),
-    open: openInBrowser,
-  });
-
   /** Skill names the model is told about, refreshed each prompt, for `skills hide` completion. */
   let skillNames: string[] = [];
   const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -137,11 +127,6 @@ export default function dave(pi: ExtensionAPI): void {
       ];
       if (pi.getActiveTools && pi.setActiveTools) pi.setActiveTools(pi.getActiveTools().filter(name => !unusable.includes(name)));
     },
-    start(ctx) {
-      // Refresh stale CVE data in the background and show the banner. Only with a person at a local TUI: the
-      // banner is for them, and nothing should run unseen in RPC or bridge sessions. Never awaited.
-      if (ctx.hasUI && ctx.mode === 'tui') void cveStartup(cveDeps(ctx));
-    },
     startInbox,
     publish(ctx, board, savedAt) {
       pi.appendEntry('pi-agent-hub-context', hubContext(board.state));
@@ -172,7 +157,6 @@ export default function dave(pi: ExtensionAPI): void {
       {name: 'repos', help: 'local GitHub repo atlas · repos [OWNER] | map | explain | private | lab'},
       {name: 'models', help: 'model connections · check | update | allow | revoke'},
       {name: 'skills', help: 'skills the model is told about · hide | show NAME'},
-      {name: 'cve', help: 'track CVEs in your repos · status | account | watch | refresh | report | snooze | unsnooze | app'},
       {name: 'cve-reporter', help: 'deprecated, use cve · one-off Dependabot snapshot · OWNER/REPO[, ...]'},
       {name: 'cve-patcher', help: 'deprecated, use cve · one-off patch plan · OWNER/REPO[, ...]'},
     ],
@@ -196,31 +180,15 @@ export default function dave(pi: ExtensionAPI): void {
           {name: 'private', help: 'private access · private OWNER on|off'},
           {name: 'lab', help: 'fixed Guard test examples'},
         ];
-        if (done[0] === 'cve') return [
-          {name: 'status', help: 'each account: on/off, counts, last refresh and error'},
-          {name: 'account', help: 'enable personal|work LOGIN · disable personal|work'},
-          {name: 'watch', help: 'add|remove personal|work OWNER/REPO[, ...] · list'},
-          {name: 'refresh', help: 'refresh now · [personal|work]'},
-          {name: 'report', help: 'open the report page · [personal|work]'},
-          {name: 'snooze', help: 'personal|work CVE-ID DAYS(1-30) [reason]'},
-          {name: 'unsnooze', help: 'personal|work CVE-ID'},
-          {name: 'app', help: 'tag exposure · personal|work OWNER/REPO [path=DIR] exposure=… env=…'},
-        ];
         return null;
       }
       if (done.length === 2) {
         const pair = `${done[0]} ${done[1]}`;
-        if (pair === 'cve account') return [{name: 'enable', help: 'turn on background refresh (asks first)'}, {name: 'disable', help: 'turn it off, keep saved data'}];
-        if (pair === 'cve watch') return [{name: 'add', help: 'watch repositories'}, {name: 'remove', help: 'stop watching'}, {name: 'list', help: 'both accounts'}];
-        if (['cve refresh', 'cve report', 'cve snooze', 'cve unsnooze', 'cve app'].includes(pair))
-          return [{name: 'personal', help: 'personal account'}, {name: 'work', help: 'work account'}];
         if (pair === 'repos private') return null;
         if (pair === 'models check' || pair === 'models update') return [{name: '--probe', help: 'ask each server what it has'}];
         if (pair === 'skills hide') return skillNames.filter((n) => !readHidden().includes(n)).map((name) => ({name, help: 'listed to the model'}));
         if (pair === 'skills show') return readHidden().map((name) => ({name, help: 'hidden'}));
       }
-      if (done.length === 3 && done[0] === 'cve' && ['account', 'watch'].includes(done[1]) && done[2] !== 'list')
-        return [{name: 'personal', help: 'personal account'}, {name: 'work', help: 'work account'}];
       if (done.length === 3 && done[0] === 'repos' && done[1] === 'private')
         return [{name: 'on', help: 'opt in to private repos for this owner'}, {name: 'off', help: 'back to public only'}];
       return null;
@@ -258,7 +226,6 @@ export default function dave(pi: ExtensionAPI): void {
           packageRoot,
         });
       }
-      else if (action === 'cve') await cveTrackerCommand(words.join(' '), cveDeps(ctx));
       else if (action === 'cve-reporter' || action === 'cve-patcher') {
         notifyReadable(ctx, `/dave ${action} is deprecated and will be removed in the next version. Use /dave cve (watch, refresh, report).`, 'warning');
         await cveCommand(action, words.join(' '), {
