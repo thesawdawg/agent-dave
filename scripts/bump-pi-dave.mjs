@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Work out pi-dave's next version from the commits since its last tag and write it to both packages and their changelogs.
+// Work out a package's next version from the commits since its last tag and write it to its manifest and changelog.
 // The release workflow runs this on main; it never commits, tags or pushes. To see what a merge would do:
 //
-//   node scripts/bump-pi-dave.mjs --dry-run
+//   node scripts/bump-pi-dave.mjs --dry-run              pi-dave, whose Guard keeps the same version
+//   node scripts/bump-pi-dave.mjs <folder> --dry-run     an add-on, by its folder in packages/
 //
 // Only commits that touch a file the package ships count. Of those, docs, test, ci, style and release commits make no release;
 // a breaking change is major (minor while 0.x), feat is minor and anything else is a patch.
@@ -80,16 +81,20 @@ function main() {
   /** @param {string} name */
   const load = name => {
     const file = path.join(root, 'packages', name, 'package.json');
-    /** @type {{version: string, files: string[]}} */
+    /** @type {{name: string, version: string, files: string[]}} */
     const manifest = JSON.parse(readFileSync(file, 'utf8'));
     const files = manifest.files.map(f => PACKAGE_FILES.has(f) ? `packages/${name}/${f}` : f);
     return {name, file, manifest, shipped: new Set([...files, `packages/${name}/package.json`])};
   };
-  const packages = [load('dave'), load('guard')];
-  const version = packages[0].manifest.version;
-  if (packages[1].manifest.version !== version) throw new Error('The dave and guard packages have different versions. Make them agree first.');
+  const folder = process.argv.slice(2).find(arg => !arg.startsWith('--')) ?? 'dave';
+  if (folder === 'guard') throw new Error('Guard is released with pi-dave. Run this without a folder.');
+  const packages = folder === 'dave' ? [load('dave'), load('guard')] : [load(folder)];
+  const {name: product, version} = packages[0].manifest;
+  if (packages.some(p => p.manifest.version !== version)) throw new Error('The dave and guard packages have different versions. Make them agree first.');
+  const tag = `${product}-v${version}`;
+  if (!git('tag', '--list', tag).trim()) throw new Error(`There is no ${tag} tag, so ${version} has not been released yet.`);
 
-  const log = git('log', '--no-merges', '--no-renames', '--name-only', '--format=%x1e%H%x1f%s%x1f%b%x1f', `pi-dave-v${version}..HEAD`);
+  const log = git('log', '--no-merges', '--no-renames', '--name-only', '--format=%x1e%H%x1f%s%x1f%b%x1f', `${tag}..HEAD`);
   const commits = log.split('\x1e').slice(1).map(record => {
     const [hash, subject, body, files] = record.split('\x1f');
     return {hash, subject, body, files: files.split('\n').filter(Boolean)};
@@ -98,15 +103,15 @@ function main() {
   const shipped = new Set([...packages.flatMap(p => [...p.shipped]), 'scripts/pack-core.mjs']);
   const level = levelFor(commits, shipped, version);
   if (!level) {
-    console.log(`No release: none of the ${commits.length} commits since pi-dave ${version} change what the package ships.`);
+    console.log(`No release: none of the ${commits.length} commits since ${product} ${version} change what the package ships.`);
     return;
   }
 
   const next = nextVersion(version, level);
-  console.log(`pi-dave ${version} -> ${next} (${level})\n\n${bullets(releasable(commits, shipped))}`);
+  console.log(`${product} ${version} -> ${next} (${level})\n\n${bullets(releasable(commits, shipped))}`);
   if (process.argv.includes('--dry-run')) return;
   for (const {name, file, manifest, shipped: own} of packages) {
-    const text = name === 'dave' ? bullets(releasable(commits, shipped))
+    const text = name === folder ? bullets(releasable(commits, shipped))
       : bullets(releasable(commits, own)) || 'Version aligned with Core. Standalone Guard behavior is unchanged.';
     writeFileSync(file, JSON.stringify({...manifest, version: next}, null, 2) + '\n');
     const changelog = path.join(root, 'packages', name, 'CHANGELOG.md');

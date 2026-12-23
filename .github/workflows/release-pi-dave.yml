@@ -1,5 +1,6 @@
-# When a merge to main changes what pi-dave ships, bumps its version from the commits, checks it, commits the bump to main,
-# stages the package on npm and tags the commit. scripts/bump-pi-dave.mjs decides whether and how far to bump.
+# When a merge to main changes what pi-dave or an add-on ships, bumps that package's version from the commits, checks it, commits
+# the bump to main, stages the package on npm and tags the commit. scripts/bump-pi-dave.mjs decides whether and how far to bump.
+# Every folder in packages/ whose package.json is not private is released, each with its own version and tag.
 # A maintainer then approves it with 2FA, so nothing here can make a version public.
 # Setup and release steps: docs/versioning.md
 name: Release pi-dave
@@ -7,7 +8,7 @@ name: Release pi-dave
 on:
   push:
     branches: [main]
-  # A manual run shows the next version, does the checks and builds the package without committing, staging or tagging.
+  # A manual run shows the next versions, does the checks and builds every package without committing, staging or tagging.
   workflow_dispatch:
 
 permissions: {}
@@ -31,7 +32,7 @@ jobs:
     outputs:
       release: ${{ steps.plan.outputs.release }}
       bumped: ${{ steps.plan.outputs.bumped }}
-      version: ${{ steps.plan.outputs.version }}
+      packages: ${{ steps.plan.outputs.packages }}
       base: ${{ steps.plan.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,49 +44,58 @@ jobs:
         with:
           node-version: 26.13.1
           package-manager-cache: false
-      - name: Work out the version to release
+      - name: Work out the versions to release
         id: plan
         run: |
-          version=$(jq -r .version packages/dave/package.json)
-          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Unexpected package version: $version"
-            exit 1
-          fi
-          tagged=$(git ls-remote --tags origin "refs/tags/pi-dave-v$version")
-          published=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/pi-dave/$version")
-          if [ "$published" != 200 ] && [ "$published" != 404 ]; then
-            echo "::error::npm answered $published for pi-dave $version"
-            exit 1
-          fi
-          if [ -z "$tagged" ] && [ "$published" = 200 ]; then
-            echo "::error::pi-dave $version is on npm without a tag. Tag its commit pi-dave-v$version, then run this again."
-            exit 1
-          fi
-          pending=true
+          packages='[]'
           bumped=false
-          if [ -n "$tagged" ]; then
-            node scripts/bump-pi-dave.mjs | tee -a "$GITHUB_STEP_SUMMARY"
-            next=$(jq -r .version packages/dave/package.json)
-            if [ "$next" = "$version" ]; then
+          for manifest in packages/*/package.json; do
+            if [ "$(jq -r '.private // false' "$manifest")" = true ]; then continue; fi
+            folder=$(basename "$(dirname "$manifest")")
+            name=$(jq -r .name "$manifest")
+            version=$(jq -r .version "$manifest")
+            if ! [[ $name =~ ^pi-dave(-[a-z0-9]+)*$ && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "::error::Unexpected package name or version in $manifest: $name $version"
+              exit 1
+            fi
+            tagged=$(git ls-remote --tags origin "refs/tags/$name-v$version")
+            published=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$name/$version")
+            if [ "$published" != 200 ] && [ "$published" != 404 ]; then
+              echo "::error::npm answered $published for $name $version"
+              exit 1
+            fi
+            if [ -z "$tagged" ] && [ "$published" = 200 ]; then
+              echo "::error::$name $version is on npm without a tag. Tag its commit $name-v$version, then run this again."
+              exit 1
+            fi
+            pending=true
+            if [ -n "$tagged" ]; then
+              node scripts/bump-pi-dave.mjs "$folder" | tee -a "$GITHUB_STEP_SUMMARY"
+              next=$(jq -r .version "$manifest")
+              if [ "$next" = "$version" ]; then pending=false; else bumped=true; fi
+              version=$next
+            elif [ "$GITHUB_EVENT_NAME" = push ] && [ "$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/$name")" = 404 ]; then
+              # An add-on that is not set up on npm yet must not fail the release of the others.
+              echo "::warning::$name is not on npm yet, so it was not released. See the one-time setup in docs/versioning.md."
               pending=false
             else
-              bumped=true
-              version=$next
-              git diff --binary > "$RUNNER_TEMP/bump.patch"
+              echo "$name $version was set by hand or its last release did not finish." | tee -a "$GITHUB_STEP_SUMMARY"
             fi
-          else
-            echo "pi-dave $version was set by hand or its last release did not finish." | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
+            if [ "$pending" = true ] || [ "$GITHUB_EVENT_NAME" != push ]; then
+              packages=$(jq -c --arg folder "$folder" --arg name "$name" --arg version "$version" '. + [{$folder, $name, $version}]' <<< "$packages")
+            fi
+          done
+          if [ "$bumped" = true ]; then git diff --binary > "$RUNNER_TEMP/bump.patch"; fi
           release=false
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            release=$pending
-          else
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
             echo "Manual run: check and build only." | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$packages" != '[]' ]; then
+            release=true
           fi
           {
             echo "release=$release"
             echo "bumped=$bumped"
-            echo "version=$version"
+            echo "packages=$packages"
             echo "base=$(git rev-parse HEAD)"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -126,14 +136,18 @@ jobs:
           mv .github/ci/node_modules node_modules
       - run: node scripts/typecheck.mjs
       - run: node --test tests/*.test.mjs
-      - name: Build the package
+      - name: Build the packages
+        env:
+          PACKAGES: ${{ needs.plan.outputs.packages }}
         run: |
           mkdir release
-          cp "$(node scripts/pack-core.mjs | grep -E '/pi-dave-[0-9][^/]*\.tgz$')" release/
+          for folder in $(jq -r '.[].folder' <<< "$PACKAGES"); do
+            cp "$(node scripts/pack-core.mjs "$folder" | grep -E '\.tgz$')" release/
+          done
           sha256sum release/*.tgz | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pi-dave
+          name: packages
           path: release/*.tgz
           if-no-files-found: error
 
@@ -157,19 +171,25 @@ jobs:
         with:
           name: bump
           path: ${{ runner.temp }}
-      - name: Commit the version bump to main
+      - name: Commit the version bumps to main
         id: commit
         env:
           BASE: ${{ needs.plan.outputs.base }}
           BUMPED: ${{ needs.plan.outputs.bumped }}
-          VERSION: ${{ needs.plan.outputs.version }}
+          PACKAGES: ${{ needs.plan.outputs.packages }}
         run: |
           ready=true
           if [ "$BUMPED" = true ]; then
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
             git apply --index "$RUNNER_TEMP/bump.patch"
-            git commit -q -m "chore(release): pi-dave $VERSION"
+            # One package goes in the subject. More go in the body, because a subject may have 100 characters at most.
+            list=$(jq -r '.[] | "\(.name) \(.version)"' <<< "$PACKAGES")
+            if [ "$(jq length <<< "$PACKAGES")" = 1 ]; then
+              git commit -q -m "chore(release): $list"
+            else
+              git commit -q -m "chore(release): $(jq length <<< "$PACKAGES") packages" -m "$list"
+            fi
             if ! git push origin HEAD:refs/heads/main; then
               tip=$(git ls-remote origin refs/heads/main | cut -f1)
               if [ -z "$tip" ] || [ "$tip" = "$BASE" ]; then
@@ -183,9 +203,14 @@ jobs:
           { echo "ready=$ready"; echo "sha=$(git rev-parse HEAD)"; } >> "$GITHUB_OUTPUT"
 
   # Only this job can sign in to npm. It runs no repository code and installs nothing.
+  # Each package is staged on its own, so one that fails does not hold up the others.
   stage:
-    needs: commit
+    needs: [plan, commit]
     if: needs.commit.outputs.ready == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.plan.outputs.packages) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -197,26 +222,48 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: pi-dave
+          name: packages
           path: release
       - name: Stage on npm for approval
+        env:
+          NAME: ${{ matrix.package.name }}
+          VERSION: ${{ matrix.package.version }}
         run: |
-          npm stage publish ./release/pi-dave-*.tgz --tag latest --access public
-          echo "Staged. Approve it on npmjs.com or with: npm stage approve <stage-id>" >> "$GITHUB_STEP_SUMMARY"
+          npm stage publish "./release/$NAME-$VERSION.tgz" --tag latest --access public
+          echo "Staged $NAME $VERSION. Approve it on npmjs.com or with: npm stage approve <stage-id>" >> "$GITHUB_STEP_SUMMARY"
+          mkdir staged
+          echo "$NAME-v$VERSION" > "staged/$NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staged-${{ matrix.package.name }}
+          path: staged/
+          if-no-files-found: error
+          overwrite: true
 
-  # Runs only after staging succeeds, so a failed release leaves no tag and the same version can be retried.
+  # Tags only what was staged, so a failed package leaves no tag and the same version can be retried.
   tag:
-    needs: [plan, commit, stage]
+    needs: [commit, stage]
+    if: ${{ !cancelled() && needs.commit.outputs.ready == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: staged-*
+          path: staged
+          merge-multiple: true
       - name: Tag the staged commit
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: pi-dave-v${{ needs.plan.outputs.version }}
           SHA: ${{ needs.commit.outputs.sha }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA" --silent
-          echo "Tagged $SHA as $TAG." >> "$GITHUB_STEP_SUMMARY"
+          shopt -s nullglob
+          for file in staged/*; do
+            tag=$(cat "$file")
+            # Already there when a failed package was staged by a re-run.
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then continue; fi
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$SHA" --silent
+            echo "Tagged $SHA as $tag." >> "$GITHUB_STEP_SUMMARY"
+          done

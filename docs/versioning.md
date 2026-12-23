@@ -3,7 +3,9 @@
 DAVE uses [semver](https://semver.org) (`MAJOR.MINOR.PATCH`) and [Conventional Commits](https://www.conventionalcommits.org).
 Package versions live in `packages/dave/package.json` and `packages/guard/package.json`. The two previews currently use the same version so that Core ships the matching Guard. Each has a changelog. The root manifest and tag tooling below track the development checkout separately.
 
-Build both previews with `node scripts/pack-core.mjs`. It stages reviewed files, converts TypeScript to JavaScript for Node and checks each npm archive against the manifest. Verify the archives in isolated Pi profiles before publishing. Release Core as described in [Releasing pi-dave to npm](#releasing-pi-dave-to-npm). The metadata directories alone lack runtime files. Standalone Guard remains private for a separate release.
+Each optional add-on has its own folder in `packages/`, with its own version and changelog.
+
+Build every package with `node scripts/pack-core.mjs`, or one with `node scripts/pack-core.mjs <folder>`. It stages reviewed files, converts TypeScript to JavaScript for Node and checks each npm archive against the manifest. It stops if a listed file imports one that is not listed. Verify the archives in isolated Pi profiles before publishing. Release Core as described in [Releasing pi-dave to npm](#releasing-pi-dave-to-npm). The metadata directories alone lack runtime files. Standalone Guard remains private for a separate release.
 
 ## Releasing pi-dave to npm
 
@@ -35,6 +37,19 @@ While the version is a pre-release, a bump its base version already covers only 
    npm stage approve <stage-id>
    ```
 
+### Add-ons
+
+Every folder in `packages/` whose `package.json` is not `private` is released by the same workflow and rules, with its own version and
+a `<name>-vX.Y.Z` tag. Its name must start with `pi-dave-`. A merge releases only the packages whose files it changed. A change to a
+helper file that several packages ship releases each of them, and each needs its own approval. Preview one with
+`node scripts/bump-pi-dave.mjs <folder> --dry-run`.
+
+An add-on's first release uses the version in its `package.json`, so write its first changelog entry by hand. Until the package exists on
+npm, the workflow skips it with a warning and releases the others. If staging fails for one package, the others are still staged and
+tagged: re-run the failed jobs, or merge a fix.
+
+### Choosing a version and fixing a failed run
+
 To choose the version yourself, such as the first stable one, set it in both package manifests and add both changelog entries in the
 pull request. The workflow then releases that version as it is.
 
@@ -54,6 +69,8 @@ Do this once the workflow is on GitHub and you are ready to release. npm drops t
 ```bash
 npm trust github pi-dave --file release-pi-dave.yml --repo thesawdawg/agent-dave --allow-stage-publish
 ```
+
+An add-on needs the same connection under its own name, to the same workflow file. Create its package on npm first.
 
 After the first release works, choose **Require two-factor authentication and disallow tokens** under the package's
 **Settings → Publishing access** on npmjs.com.
