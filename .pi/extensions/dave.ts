@@ -19,7 +19,8 @@ import { bundledSkillDirs, hideFrom, preferBundled, readHidden, skillsCommand, t
 import { openInBrowser, openWorldUrl } from '../lib/world-launch.ts';
 import { runWorldCommand, WORLD_ACTIONS } from '../lib/world-command.ts';
 import { WorldServer } from '../lib/world-server.ts';
-import { readRoom } from '../lib/world-agents.ts';
+import { TICK_MS, WorldHost } from '../lib/world-host.ts';
+import { lastWorkIn, readRoom } from '../lib/world-agents.ts';
 import { readWorkshop } from '../lib/world-workshop.ts';
 import { reposCommand } from '../lib/repo-atlas-command.ts';
 import { cveCommand } from '../lib/cve-command.ts';
@@ -40,28 +41,49 @@ export default function dave(pi: ExtensionAPI): void {
   let skillNames: string[] = [];
   const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
   const worldServer = new WorldServer(path.join(packageRoot, 'world'));
-  const world = (args: string, ctx: ExtensionContext) => runWorldCommand(args, {
-    local: ctx.hasUI && ctx.mode === 'tui',
-    start: () => {
-      const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
-      const current = () => ({
-        id: ctx.sessionManager.getSessionId(),
-        title: ctx.sessionManager.getSessionName() ?? '',
-        started: ctx.sessionManager.getHeader()?.timestamp ?? '',
-      });
-      return worldServer.start({
-        '/api/room': () => readRoom({cwd: ctx.cwd, agentDir, current: current()}),
+  let worldTimer: ReturnType<typeof setInterval> | undefined;
+  let worldHost: WorldHost | undefined;
+  const isLocal = (ctx: ExtensionContext): boolean => ctx.hasUI && ctx.mode === 'tui';
+  const startWorldHost = (ctx: ExtensionContext): WorldHost => {
+    const agentDir = process.env.PI_CODING_AGENT_DIR || path.join(homedir(), '.pi', 'agent');
+    const current = () => ({
+      id: ctx.sessionManager.getSessionId(),
+      title: ctx.sessionManager.getSessionName() ?? '',
+      started: ctx.sessionManager.getHeader()?.timestamp ?? '',
+    });
+    const room = () => readRoom({cwd: ctx.cwd, agentDir, current: current()});
+    const host = new WorldHost({
+      file: path.join(agentDir, 'dave-world.json'),
+      server: worldServer,
+      data: () => ({
+        '/api/room': room,
         '/api/workshop': () => readWorkshop({
           cwd: ctx.cwd, agentDir, sessionsDir: ctx.sessionManager.getSessionDir(), current: current(),
           board: board.state, savedAt: core.savedAt,
         }),
-      });
-    },
-    close: () => worldServer.close(),
+      }),
+      workedAt: async () => lastWorkIn(await room()),
+      onIdle: () => ctx.ui.notify('DAVE World closed for the day: nobody has worked for an hour. /dave world opens it again.', 'info'),
+    });
+    if (worldTimer) clearInterval(worldTimer);
+    worldTimer = setInterval(() => { void host.tick().catch(() => undefined); }, TICK_MS);
+    worldTimer.unref();
+    return host;
+  };
+  pi.on('session_start', (_event, ctx) => { if (isLocal(ctx)) worldHost = startWorldHost(ctx); });
+  const world = (args: string, ctx: ExtensionContext) => runWorldCommand(args, {
+    local: isLocal(ctx),
+    start: () => (worldHost ??= startWorldHost(ctx)).open(),
+    close: async () => await worldHost?.close() ?? false,
     open: openWorldUrl,
     notify: (text, level) => ctx.ui.notify(text, level),
   });
-  pi.on('session_shutdown', async () => { if (inboxTimer) clearInterval(inboxTimer); await worldServer.close(); });
+  pi.on('session_shutdown', async () => {
+    if (inboxTimer) clearInterval(inboxTimer);
+    if (worldTimer) clearInterval(worldTimer);
+    await worldHost?.leave();
+    worldHost = undefined;
+  });
 
   /** Record a reviewer or writer on the task that asked for it, so the board shows the task and its subagents together. Never throws: a worker's bookkeeping must not fail its run. */
   const trackWorker = async (ctx: ExtensionContext, taskId: string, info: {id: string; kind: 'review' | 'implement'; state: string; branch?: string; worktree?: string}): Promise<void> => {

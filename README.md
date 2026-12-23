@@ -200,13 +200,14 @@ An 8-bit workshop where you can watch your agents at work. Every project with an
 | Command | What it does |
 | --- | --- |
 | `/dave world` or `/dave world open` | Open the workshop in your browser, on this machine only. |
-| `/dave world close` | Stop serving it and end its link. Pi also closes it when the session ends or reloads. |
+| `/dave world close` | Close it for every Pi session and end its link. |
 
 - **Look around.** Click an agent to talk to it, and choose **Details** for its project, branch, task and last Guard decisions. You can also walk with the arrow keys and press Enter next to someone. The same agents are listed as text below the picture. With reduced motion turned on, nobody walks or fidgets.
 - **Light.** Day from 7:00 to 18:00 and night after that, or fix it with the switch.
 - **Where agents come from.** With manager-dave installed, World shows every session it follows: Claude Code, Pi, Codex and Devin. Without it, World shows Pi sessions used in the last 30 minutes. It cannot tell then whether one is closed or waiting for you.
+- **One World for all your Pi sessions.** A second session opens the World that is already running. If the session running it ends, another open one takes over within a few seconds. World closes with the last Pi session, or once no agent has worked for an hour.
 - **View only.** World cannot answer, message or stop an agent yet. Do that in the agent's terminal.
-- **Save point and log.** The task board, log and Gatehouse in the hall open a page about the project World was opened from: its task, latest decision, plan, questions and evidence, plus up to 24 recent sessions with up to 80 Guard decisions each. In **The Gatehouse**, choose a call and step through each decision or play the replay.
+- **Save point and log.** The task board, log and Gatehouse in the hall open a page about the project of the Pi session running World: its task, latest decision, plan, questions and evidence, plus up to 24 recent sessions with up to 80 Guard decisions each. In **The Gatehouse**, choose a call and step through each decision or play the replay.
 
 World only answers this machine, and only with the private key in its link. It shows session names, folder names, board notes, and commands with secret-looking values masked. Messages between you and an agent are never shown.
 

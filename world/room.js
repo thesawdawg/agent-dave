@@ -19,6 +19,7 @@ let chosen;
 let detailed;
 let hover;
 let polling = false;
+let missed = 0;
 /** People by session id: where they stand, and the steps still to walk. area says whether x counts from the rooms or the hall. */
 const people = new Map();
 const you = {x: 233, y: 206, dir: 'down', step: 0};
@@ -242,7 +243,7 @@ function renderFacts() {
 async function renderRecords(agent) {
   const box = byId('records');
   if (!projectOf(agent).home) {
-    box.replaceChildren(element('p', 'The task and Guard log are only available for the project World was opened from.'));
+    box.replaceChildren(element('p', 'The task and Guard log are only available for the project of the Pi session running World.'));
     return;
   }
   box.replaceChildren(element('p', 'Reading the task and log…'));
@@ -320,6 +321,7 @@ async function poll() {
   try {
     const first = !data;
     data = await readData('room');
+    missed = 0;
     layRooms();
     placePeople(first);
     renderList();
@@ -334,7 +336,9 @@ async function poll() {
   } catch (error) {
     status.textContent = error.status === 401 ? 'This link has expired. Run /dave world in Pi for a new one.'
       : error.status ? 'World could not read the agents. Trying again.'
-      : 'World has closed, so this picture is no longer live. Run /dave world in Pi to open it again.';
+      // Another Pi session may be taking over, which takes a few seconds.
+      : ++missed < 6 ? 'Lost touch with World. Trying again…'
+      : 'World has closed, so this picture is no longer live. It closes when the last Pi session ends, or after an hour without work. Run /dave world in Pi to open it again.';
   } finally { polling = false; }
 }
 

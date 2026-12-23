@@ -22,7 +22,7 @@ export async function runWorldCommand(args: string, env: WorldCommand): Promise<
     return;
   }
   if (action === 'close') {
-    env.notify(await env.close() ? 'DAVE World is closed.' : 'DAVE World is already closed.');
+    env.notify(await env.close() ? 'DAVE World is closing.' : 'DAVE World is already closed.');
     return;
   }
   if (!env.local) {
@@ -35,7 +35,7 @@ export async function runWorldCommand(args: string, env: WorldCommand): Promise<
     const lines = [
       'DAVE World is open on this machine only.',
       `${opened ? 'Address' : 'Open in your browser'}: ${localUrl}`,
-      'Use /dave world close to stop serving.',
+      'It closes by itself after an hour without work. /dave world close stops it now, for every Pi session.',
     ];
     env.notify(lines.join('\n'));
   } catch (error) {

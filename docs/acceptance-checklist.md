@@ -375,5 +375,7 @@ Use DAVE for a few calls first (an allowed command, one you answer, one that is 
 | Y6 | On the save point page, select a call and step through the Gatehouse | Each gate shows its reason, including who settled the call and who was skipped | ☐ |
 | Y7 | Enable reduced motion | Agents change place without walking, and the replay button is hidden | ☐ |
 | Y8 | `/dave world close` with the page open | The page says World has closed, and the old link no longer works | ☐ |
+| Y8a | Open World, then `/dave world` in a second Pi session, then quit the first | The same address opens both times, and the page carries on after a few seconds | ☐ |
+| Y8b | Leave World open with no agent working for an hour | Pi says World closed for the day | ☐ |
 | Y9 | Turn off Guard auditing, use DAVE, and refresh | The page shows existing history with no new Guard decisions | ☐ |
 | Y10 | Use a narrow window and keyboard navigation | The layout fits and the journal, replay, and receipts can all be read and operated | ☐ |
