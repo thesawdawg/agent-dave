@@ -193,3 +193,8 @@ export async function readRoom({cwd, agentDir, current, now = new Date(), listSe
   });
   return {source, note: note.trim(), generated: now.toISOString(), projects, agents};
 }
+
+/** When somebody in the room last did something. An agent that is working counts as now. */
+export function lastWorkIn(room: WorldRoom, now = Date.now()): number {
+  return Math.max(0, ...room.agents.map(agent => agent.state === 'working' ? now : Date.parse(agent.since) || 0));
+}

@@ -47,7 +47,7 @@ function hasKey(header: string | undefined, key: Buffer): boolean {
 
 type Running = {server: Server; links: WorldLinks};
 
-/** One listener per Pi runtime. Starts and stops run one at a time, and each start makes a new key. */
+/** One listener per Pi session. Starts and stops run one at a time, and each start makes a new key unless it carries on at an earlier address. */
 export class WorldServer {
   private readonly assetsDir: string;
   private running?: Running;
@@ -61,12 +61,12 @@ export class WorldServer {
     return next;
   }
 
-  start(data: WorldData): Promise<WorldLinks> {
+  start(data: WorldData, at?: {port: number; key: string}): Promise<WorldLinks> {
     return this.enqueue(async () => {
       if (this.running) return this.running.links;
       const assets = new Map<string, {body: Buffer; type: string}>(await Promise.all(ASSETS.map(async ([url, file, type]) =>
         [url, {body: await readFile(path.join(this.assetsDir, file)), type}] as const)));
-      const token = randomBytes(24).toString('base64url');
+      const token = at?.key ?? randomBytes(24).toString('base64url');
       const key = Buffer.from(`Bearer ${token}`);
       const readers = new Map(Object.entries(data));
       const cache = new Map<string, {until: number; body: Promise<string>}>();
@@ -106,7 +106,7 @@ export class WorldServer {
       server.on('error', () => { if (this.running?.server === server) void this.close(); });
       port = await new Promise<number>((resolve, reject) => {
         server.once('error', reject);
-        server.listen({host: LOOPBACK, port: 0}, () => {
+        server.listen({host: LOOPBACK, port: at?.port ?? 0}, () => {
           server.removeListener('error', reject);
           const address = server.address();
           if (address && typeof address !== 'string') resolve(address.port);
