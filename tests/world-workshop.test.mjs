@@ -57,7 +57,7 @@ test('workshop server accepts a scoped key and stops serving on close', async t 
   const server = new WorldServer(path.join(root, 'world'));
   t.after(() => server.close());
   const snapshot = {project: 'Example'};
-  const opened = await server.start('local', async () => snapshot);
+  const opened = await server.start({'/api/workshop': async () => snapshot});
   const url = new URL(opened.localUrl);
   assert.equal(url.hostname, '127.0.0.1');
   const page = await fetch(url);
@@ -70,61 +70,32 @@ test('workshop server accepts a scoped key and stops serving on close', async t 
   assert.equal((await fetch(api, {method: 'POST', headers})).status, 405);
   assert.deepEqual(await (await fetch(api, {headers})).json(), snapshot);
   assert.equal((await fetch(new URL('/package.json', url), {headers})).status, 404);
-  assert.equal((await server.start('local', async () => snapshot)).localUrl, opened.localUrl);
+  assert.equal((await server.start({'/api/workshop': async () => snapshot})).localUrl, opened.localUrl);
   assert.equal(await server.close(), true);
   assert.equal(await server.close(), false);
   await assert.rejects(fetch(api, {headers}));
 });
 
-test('LAN requests require a matching host and a peer on an eligible IPv4 subnet', () => {
-  const localNetworks = [{address: '192.168.4.10', cidr: '192.168.4.10/24'}];
-  const args = {port: 1234, networks: localNetworks};
-  assert.equal(allowWorldRequest(args, '192.168.4.10:1234', '192.168.4.17'), true);
-  assert.equal(allowWorldRequest(args, 'evil.example:1234', '127.0.0.1'), false);
-  assert.equal(allowWorldRequest(args, '192.168.4.10:1234', '192.168.5.17'), false);
-  assert.equal(allowWorldRequest(args, '127.0.0.1:1234', '127.0.0.1'), true);
-  assert.equal(allowWorldRequest({port: 1234, networks: []}, '127.0.0.1:1234', '192.168.4.17'), false);
+test('only this machine, under its own address, may ask', () => {
+  assert.equal(allowWorldRequest(1234, '127.0.0.1:1234', '127.0.0.1'), true);
+  assert.equal(allowWorldRequest(1234, 'evil.example:1234', '127.0.0.1'), false);
+  assert.equal(allowWorldRequest(1234, '127.0.0.1:1234', '192.168.4.17'), false);
 });
 
-test('switching from LAN to loopback closes the old listener and revokes its key', async t => {
-  const server = new WorldServer(path.join(root, 'world'));
-  t.after(() => server.close());
-  const snapshot = async () => ({project: 'LAN fixture'});
-  let lan;
-  try { lan = await server.start('lan', snapshot); }
-  catch (error) {
-    if (!error.message.startsWith('No private IPv4 LAN address')) throw error;
-    t.skip('This host has no private IPv4 interface');
-    return;
-  }
-  const url = new URL(lan.lanUrls[0]);
-  const api = new URL('/api/workshop', url);
-  const headers = {Authorization: `Bearer ${url.hash.slice(1)}`};
-  assert.equal((await fetch(api, {signal: AbortSignal.timeout(3000)})).status, 401);
-  assert.deepEqual(await (await fetch(api, {headers, signal: AbortSignal.timeout(3000)})).json(), await snapshot());
-  const local = new URL((await server.start('local', snapshot)).localUrl);
-  assert.notEqual(local.hash, url.hash);
-  assert.equal((await fetch(new URL('/api/workshop', local), {headers})).status, 401);
-  await assert.rejects(fetch(api, {headers, signal: AbortSignal.timeout(3000)}));
-});
-
-test('open and start select LAN, soft-open selects loopback, and close is idempotent', async () => {
-  const calls = [];
+test('every way of opening World stays on this machine, and close is idempotent', async () => {
+  let starts = 0;
   const notices = [];
   const deps = {
     local: true,
-    start: async mode => {
-      calls.push(mode);
-      return {localUrl: 'http://127.0.0.1:1234/#key', lanUrls: mode === 'lan' ? ['http://192.168.4.10:1234/#key'] : []};
-    },
+    start: async () => { starts++; return {localUrl: 'http://127.0.0.1:1234/#key'}; },
     close: async () => false,
     open: async () => true,
     notify: text => notices.push(text),
   };
   for (const action of ['', 'soft-open', 'open', 'start', 'close', 'open extra']) await runWorldCommand(action, deps);
   await runWorldCommand('open', {...deps, local: false});
-  assert.deepEqual(calls, ['local', 'local', 'lan', 'lan']);
-  assert.match(notices[2], /192\.168\.4\.10/);
+  assert.equal(starts, 4);
+  assert.match(notices[2], /this machine only/);
   assert.match(notices[4], /already closed/);
   assert.match(notices[5], /Usage/);
   assert.match(notices[6], /local Pi terminal/);

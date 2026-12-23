@@ -110,8 +110,11 @@ Code: `.pi/lib/guard-models.ts` (rules), `guard-models-command.ts` (`/guard mode
   what the rulebook or pattern clerk said first, each checker's verdict, your answers). DAVE World reads bounded portions
   of the two audit logs and the current project's Pi session metadata. It combines them with the active task board in
   `.pi/lib/world-workshop.ts`. The reader filters project paths on the server and omits transcript text. The page reads
-  JSON from an allowlisted HTTP server whose snapshot endpoint requires a fresh link key per listener.
-  Tests use scratch records (`tests/world-workshop.test.mjs`).
+  JSON from an allowlisted HTTP server on this machine whose data endpoints require a fresh link key per listener.
+  The live room's agents come from `.pi/lib/world-agents.ts`: `mdave status --json` when it is installed, otherwise the last
+  record of recent Pi session files. Only states, tool names and masked commands leave it. `world/room.js` moves people about
+  and `world/room-art.js` draws them.
+  Tests use scratch records (`tests/world-workshop.test.mjs`, `tests/world-agents.test.mjs`).
 
 ## Reviewer and Hub tools
 

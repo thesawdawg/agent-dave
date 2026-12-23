@@ -1,7 +1,7 @@
+import {readData} from './key.js';
 import {drawBench, drawGates, onSpritesReady} from './workshop-art.js';
 
 const byId = id => document.getElementById(id);
-const token = location.hash.slice(1);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const story = window.DaveStory;
 let workshop;
@@ -11,6 +11,7 @@ let walk;
 let step = 0;
 let playing;
 let refreshing = false;
+let first = true;
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -217,20 +218,15 @@ async function refresh() {
   const status = byId('workshop-status');
   try {
     status.textContent = 'Reading the workbench…';
-    if (!token) {
-      status.textContent = 'Use the complete private link shown by /dave world in Pi.';
-      return;
-    }
-    const response = await fetch('/api/workshop', {headers: {Authorization: `Bearer ${token}`}, cache: 'no-store'});
-    if (response.status === 401) {
-      status.textContent = 'This link has expired. Open the current private link from Pi.';
-      return;
-    }
-    if (!response.ok) throw new Error('Snapshot unavailable');
-    render(await response.json());
+    render(await readData('workshop'));
     status.textContent = '';
-  } catch {
-    status.textContent = 'Could not refresh. Check that DAVE World is still open in Pi.';
+    // The sections are hidden until now, so a link to one of them could not scroll there by itself.
+    if (first && location.hash) document.querySelector(location.hash)?.scrollIntoView();
+    first = false;
+  } catch (error) {
+    status.textContent = error.status === 401
+      ? 'This link has expired. Open the current private link from Pi.'
+      : 'Could not refresh. Check that DAVE World is still open in Pi.';
   } finally {
     refreshing = false;
   }

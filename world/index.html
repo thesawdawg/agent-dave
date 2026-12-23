@@ -5,67 +5,57 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>DAVE World</title>
-  <link rel="stylesheet" href="/style.css">
-  <script defer src="/atlas.js"></script>
-  <script defer src="/story.js"></script>
-  <script type="module" src="/workshop.js"></script>
+  <link rel="stylesheet" href="/room.css">
+  <script type="module" src="/room.js"></script>
 </head>
 <body>
-  <header class="top">
-    <div class="shell top-row">
-      <span class="wordmark"><span class="spark" aria-hidden="true">✦</span> DAVE WORLD</span>
-      <div class="snapshot">
-        <span id="snapshot-time"></span>
-        <button type="button" id="refresh">Refresh</button>
-      </div>
+  <header>
+    <h1>DAVE WORLD</h1>
+    <div class="tools">
+      <label>Light
+        <select id="light">
+          <option value="clock">Follow my clock</option>
+          <option value="day">Always day</option>
+          <option value="night">Always night</option>
+        </select>
+      </label>
+      <a href="/journal">Save point and log</a>
     </div>
   </header>
-  <main class="shell" id="workbench">
-    <p id="workshop-status" class="status" role="status">Opening the workshop…</p>
-    <noscript><p>Enable JavaScript to read the workbench and session journal.</p></noscript>
-    <div id="workshop" hidden>
-      <section aria-labelledby="project">
-        <div class="project-heading">
-          <h1 id="project"></h1>
-          <span id="branch" class="tag" hidden></span>
-        </div>
-        <div class="bench">
-          <div class="bench-view" aria-hidden="true"><canvas id="bench-art" width="320" height="170"></canvas></div>
-          <div class="save-point">
-            <h2>Save point</h2>
-            <div id="checkpoint"></div>
-          </div>
-        </div>
-      </section>
-      <section class="journal" aria-labelledby="journal-heading">
-        <div class="section-heading">
-          <h2 id="journal-heading">Session journal</h2>
-          <p id="history-note"></p>
-        </div>
-        <div class="journal-grid">
-          <nav aria-label="Sessions"><ul id="sessions" class="sessions"></ul></nav>
-          <div class="journal-main">
-            <div id="session-detail"></div>
-            <section id="gatehouse" aria-labelledby="gatehouse-heading" hidden>
-              <div class="gatehouse-heading">
-                <div>
-                  <h3 id="gatehouse-heading" tabindex="-1">The Gatehouse</h3>
-                  <p id="verdict"></p>
-                </div>
-                <div class="replay-controls" role="group" aria-label="Guard replay controls">
-                  <button type="button" id="previous">Previous</button>
-                  <button type="button" id="next">Next</button>
-                  <button type="button" id="play">Play replay</button>
-                </div>
-              </div>
-              <canvas id="gate-art" width="312" height="57" aria-hidden="true"></canvas>
-              <ol id="gate-list" class="gates"></ol>
-              <div id="gate-detail" class="gate-detail" aria-live="polite"></div>
-            </section>
+  <main>
+    <div id="stage">
+      <canvas id="scene" width="480" height="270" tabindex="0" role="application" aria-describedby="how"
+        aria-label="The workshop floor. The same agents are listed below."></canvas>
+      <button type="button" id="left" class="scroll" aria-label="Show rooms to the left" hidden>◀</button>
+      <button type="button" id="right" class="scroll" aria-label="Show rooms to the right" hidden>▶</button>
+      <aside id="panel" aria-labelledby="panel-name" hidden>
+        <h2 id="panel-name" tabindex="-1"></h2>
+        <dl id="facts"></dl>
+        <div id="records"></div>
+        <button type="button" id="panel-close">Close details</button>
+      </aside>
+      <section id="talk" aria-labelledby="talk-name" hidden>
+        <canvas id="face" width="24" height="28" aria-hidden="true"></canvas>
+        <div>
+          <h2 id="talk-name" tabindex="-1"></h2>
+          <p id="says"></p>
+          <code id="action" hidden></code>
+          <p id="help"></p>
+          <div class="buttons">
+            <button type="button" id="more">Details</button>
+            <button type="button" id="bye">Close</button>
           </div>
         </div>
       </section>
     </div>
+    <p id="how">Click an agent, or walk with the arrow keys and press Enter next to someone.</p>
+    <p id="status" role="status">Opening the workshop…</p>
+    <p id="note"></p>
+    <section aria-labelledby="who">
+      <h2 id="who">Everyone here</h2>
+      <div id="list"></div>
+    </section>
+    <noscript><p>Turn on JavaScript to see the workshop.</p></noscript>
   </main>
 </body>
 </html>
