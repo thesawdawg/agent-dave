@@ -28,6 +28,8 @@ export type Rule = {
   n: number;
   /** A short hash of what it matches plus its mode, so a saved approval can name the rule it excepts. */
   id: string;
+  /** Where it comes from when that isn't the policy file (this session's task rules). */
+  from?: string;
 };
 
 // models: the per-user reviewer settings (guard-models.json), never from the project file.

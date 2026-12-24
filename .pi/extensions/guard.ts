@@ -35,7 +35,8 @@ import { MODEL_DEFAULTS, WHEEL, checkersFor, combine, endpointOf, parseModelSett
 import type { TSchema } from "typebox";
 import { activityBoard } from "../lib/activity.ts";
 import { notifyReadable, renderToolResult } from "../lib/terminal-text.ts";
-import { AGENT_EXTENSIONS_READONLY, PROTECTION_SUMMARY, agentFileAccess, globMayHitAgentExtensions, globMayHitSecret, inAgentSkills, inSkillRoot, insideProtection, protection, realish } from "../lib/guard-protect.ts";
+import { TASK_ENV, TASK_FLAG, readTaskRules, withTaskRules, type TaskRules } from "../lib/guard-task.ts";
+import { AGENT_EXTENSIONS_READONLY, PROTECTION_SUMMARY, agentFileAccess, globMayHitAgentExtensions, globMayHitSecret, inAgentSkills, inSkillRoot, insideProtection, protectTaskRules, protection, realish } from "../lib/guard-protect.ts";
 import { cdTarget, expandHome, shellPaths, toolPaths, type TouchedPath } from "../lib/guard-paths.ts";
 import {
   AGENT_DIR, CONFIG_NAME, DIALS, DIAL_HELP, JUDGE_DEFAULTS, JUDGE_FILE, MODELS_FILE, MODES, USER_CONFIG, USER_SOURCE,
@@ -377,6 +378,8 @@ export default function (pi: ExtensionAPI) {
   let drillApp: DrillApp | undefined;
   // The bypass: asks/checks run without a card at the level the person picked. Memory only, never saved.
   let bypass: BypassState | undefined;
+  // Extra rules this session was started with (--guard-task). Read once, so changing the file can't loosen a running session.
+  let task: (TaskRules & { problems: string[] }) | undefined;
   // Whether an agent run is in flight — a prompt bypass armed while idle covers the next one.
   let agentRunning = false;
 
@@ -407,6 +410,7 @@ export default function (pi: ExtensionAPI) {
       const models = readModelSettings(MODELS_FILE);
       config.models = models.settings;
       problems.push(...models.problems);
+      if (task) { config = withTaskRules(config, task); problems.push(...task.problems); }
       cache = { file, mtime, judgeMtime, modelsMtime, config, problems, told: false };
       verdicts.clear();
     }
@@ -692,7 +696,7 @@ export default function (pi: ExtensionAPI) {
 
   /** The rule that decided, as written in guard.jsonc (comments and line number included), for the approval card. */
   function ruleBlock(config: Config, r: Rule, cwd: string): CodeBlock {
-    if (r.n > 0 && (config.source === CONFIG || config.source === USER_SOURCE)) {
+    if (!r.from && r.n > 0 && (config.source === CONFIG || config.source === USER_SOURCE)) {
       try {
         const found = arrayElementSource(readFileSync(config.source === CONFIG ? path.join(cwd, CONFIG) : USER_CONFIG, "utf8"), "rules", r.n - 1);
         if (found) return { label: `rule ${r.n} · ${config.source}:${found.line}`, text: found.text };
@@ -700,7 +704,7 @@ export default function (pi: ExtensionAPI) {
     }
     const { pattern, command, exact, file, tool, mode, why } = r;
     const def = Object.fromEntries(Object.entries({ pattern, command, exact: exact || undefined, file, tool, mode, why }).filter(([, v]) => v !== undefined));
-    return { label: r.n === 0 ? "session pattern" : `rule ${r.n} · ${config.source}`, text: JSON.stringify(def) };
+    return { label: r.n === 0 ? "session pattern" : `rule ${r.n} · ${r.from ?? config.source}`, text: JSON.stringify(def) };
   }
 
   // The rulebook, for the model: why something was blocked or asked, in plain words. It's built from the
@@ -755,7 +759,23 @@ export default function (pi: ExtensionAPI) {
     warmReviewer(config, ctx);
   };
 
+  // Optional calls: the tests' stand-in for Pi has no flags.
+  pi.registerFlag?.(TASK_FLAG, { type: "string", description: "Extra guard rules for this session only, from a file (they can't weaken yours)" });
+
+  /** Read the task's rules, from the flag or from the Pi that started this one. */
+  function readTask(cwd: string): void {
+    const named = pi.getFlag?.(TASK_FLAG) || process.env[TASK_ENV];
+    if (typeof named !== "string" || !named) { task = undefined; protectTaskRules(undefined); return; }
+    const file = path.resolve(cwd, named);
+    process.env[TASK_ENV] = file;
+    protectTaskRules(file);
+    const problems: string[] = [];
+    task = { ...readTaskRules(file, problems), problems };
+  }
+
   pi.on("session_start", async (_event, ctx) => {
+    readTask(ctx.cwd);
+    cache = undefined;
     slash = bindCommand() ? "/dave guard" : "/guard";
     on = true;
     dialOverride = undefined;
@@ -917,12 +937,12 @@ export default function (pi: ExtensionAPI) {
     const readOnly = hits.filter(isReadOnlyWrite);
     if (readOnly.length) {
       const [first] = readOnly;
-      const reason = `guard: ${first.text} is in Pi's read-only user extensions. DAVE may not change it. ${RULES_HINT}`;
+      const reason = `guard: ${first.text} is in ${first.what}. DAVE may not change it. ${RULES_HINT}`;
       showBlocked(ctx, event.toolName, input, {
-        title: "guard · protected", lead: `DAVE tried to change Pi's read-only user extensions: ${first.text}. That's always blocked.`, blocks: marked(readOnly),
-        details: [["protected", `Pi's read-only user extensions, on the guard's built-in list; guard.jsonc can't change that`], ...warned, ["told DAVE", reason]],
+        title: "guard · protected", lead: `DAVE tried to change ${first.what}: ${first.text}. That's always blocked.`, blocks: marked(readOnly),
+        details: [["protected", `${first.what}, on the guard's built-in list; guard.jsonc can't change that`], ...warned, ["told DAVE", reason]],
       });
-      trace.protection = { what: `Pi's read-only user extensions: ${first.text}`, asked: false };
+      trace.protection = { what: `${first.what}: ${first.text}`, asked: false };
       return { block: { block: true, reason } };
     }
     // Running an installed skill's script (dave.sh config) reads it; it is not a change to the file. Changing a skill still needs RUN.
@@ -1042,7 +1062,7 @@ export default function (pi: ExtensionAPI) {
       }
     }
     if (scope.startsWith("Save in ")) {
-      try { setDial(effectiveFile(ctx.cwd), dial); dialOverride = undefined; cache = undefined; }
+      try { setDial(effectiveFile(ctx.cwd), dial); dialOverride = task ? dial : undefined; cache = undefined; }
       catch (err) {
         if (setup) {
           await setupDetails(ctx, "Guard", "Could not save this level. Check the policy format and file permissions.");
@@ -1847,7 +1867,7 @@ export default function (pi: ExtensionAPI) {
         record(config, ctx, { event: "setting", what: "dial", from: config.dial, to: want, scope: saving ? "saved" : "session", level: after.level });
         const tone = want === WHEEL ? "danger" : "info";
         if (saving) {
-          try { setDial(effectiveFile(ctx.cwd), want as Dial); dialOverride = undefined; cache = undefined; verdicts.clear(); showDial(ctx); return show(ctx, noticeCard("guard · dial", `Dial is now ${want} (saved in ${savedWhere(ctx.cwd)}).`, tone, riskRows)); }
+          try { setDial(effectiveFile(ctx.cwd), want as Dial); dialOverride = task ? want as Dial : undefined; cache = undefined; verdicts.clear(); showDial(ctx); return show(ctx, noticeCard("guard · dial", `Dial is now ${want} (saved in ${savedWhere(ctx.cwd)}).`, tone, riskRows)); }
           catch (err) { return say(`guard: couldn't save the dial (${err instanceof Error ? err.message : String(err)}).`, "warning"); }
         }
         dialOverride = want as Dial;
@@ -1951,6 +1971,24 @@ export default function (pi: ExtensionAPI) {
         ], `Kept in ${APPROVALS_FILE}, outside this repo. ${slash} approvals remove <number|id> · ${slash} approvals import <file>.`));
       }
       if (sub === "judge") return judgeCommand(restWords[0] || "", ctx);
+      if (sub === "try" && restWords.length) {
+        // For another program that shows what the guard would do (over RPC): one line of JSON. Asks no model and runs nothing.
+        const input = { command: rest };
+        const hits = protectedTouches("bash", input, ctx.cwd);
+        const blocked = hits.find((h) => h.level === "secret" || isReadOnlyWrite(h));
+        const guarded = hits.find((h) => (h.level === "guard" || h.level === "readonly") && h.access === "write");
+        const sensitive = hits.find((h) => h.level === "sensitive" && h.access === "write");
+        const bad = catastropheIn("bash", input, ctx.cwd);
+        const d = decide(config, "bash", input, ctx.cwd, ctx.model);
+        const builtIn = "built-in protection";
+        const [mode, why, by] = blocked ? ["never", `use ${blocked.what}`, builtIn]
+          : d.mode === "never" && !(d.nevers?.length && isTrusting(config.dial)) ? ["never", d.why, d.source]
+          : guarded ? ["run", `change ${guarded.what}`, builtIn]
+          : bad ? ["run", bad, builtIn]
+          : d.mode === "never" ? ["run", d.why, d.source]
+          : sensitive && d.mode === "allow" ? ["ask", `change ${sensitive.what}`, builtIn] : [d.mode, d.why, d.source];
+        return ctx.ui.notify(JSON.stringify({ guardTry: { mode, why, by, rule: by === d.source && d.rule ? ruleBlock(config, d.rule, ctx.cwd).text : "", dial: config.dial, problems } }), "info");
+      }
       if ((sub === "test" || sub === "test-file" || sub === "test-read") && restWords.length) {
         // The same path as a real call: built-in protection first, then the rules and the judge.
         const [toolName, input]: [string, Record<string, unknown>] = sub === "test" ? ["bash", { command: rest }] : [sub === "test-read" ? "read" : "write", { path: rest }];
@@ -2016,6 +2054,7 @@ export default function (pi: ExtensionAPI) {
           targets: (r.pattern ? [`${r.pattern.tool} ${r.pattern.glob}`] : (r.command || r.file || r.tool)!).join(", "), why: r.why,
         })),
         settings: [
+          ...(task ? [["this task's rules", `${task.rules.length} added${task.dial ? `; dial at least as strict as ${task.dial}` : ""}`] as [string, string]] : []),
           ["other commands", config.otherCommands ?? "decided by the dial"], ["changes outside this folder", config.outsideThisFolder], ["reads outside this folder", config.readOutsideThisFolder],
           ["the project's own code (tests, builds, scripts)", config.projectCode ?? "decided by the dial"],
           ["installed skills (read, run)", config.installedSkills], ["read-only commands here", config.readOnlyCommands], ["destructive MCP tools", config.destructiveTools], ["when nobody can answer", config.noOneToAsk],

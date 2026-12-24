@@ -53,6 +53,7 @@
     ".pi/lib/guard-setup.ts",
     ".pi/lib/setup-menu.ts",
     ".pi/lib/guard-skills.ts",
+    ".pi/lib/guard-task.ts",
     ".pi/lib/guard-trail.ts",
     ".pi/lib/jsonc-source.ts",
     ".pi/lib/model-check.ts",
