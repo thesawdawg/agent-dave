@@ -88,6 +88,16 @@ const agentExtensions = () => agentRoots().flatMap(root => { const dir = path.jo
 export const AGENT_EXTENSIONS_READONLY = { level: "readonly", what: "Pi's read-only user extensions" } as const;
 const agentMarkdown = new RegExp("^(?:AGENTS(?:\\.dave|\\.override)?|CLAUDE|MEMORY|README)\\.md$", process.platform === "win32" ? "i" : "");
 
+/** The file `--guard-task` named, and its folder when that is kept for such files. */
+let taskRules: string[] = [];
+export const TASK_RULES_READONLY = { level: "readonly", what: "this task's Guard rules" } as const;
+/** Make this session's task rules read-only for its tools. */
+export function protectTaskRules(file: string | undefined): void {
+  if (!file) { taskRules = []; return; }
+  const dir = path.dirname(file);
+  taskRules = [...new Set([file, ...(path.basename(dir) === "guard-tasks" ? [dir] : [])].flatMap(p => [p, realish(p)]))];
+}
+
 /** Location where native editing is allowed; scripts here are not pretrusted. */
 export function inAgentSkills(abs: string): boolean {
   return agentRoots().some(root => [abs, realish(abs)].some(p => inside(p, path.join(root, "skills")) || inside(p, realish(path.join(root, "skills")))));
@@ -145,6 +155,7 @@ function classify(p: string, cwd: string): Protection | undefined {
   if (!NOT_SECRET.test(name)) for (const [re, what] of SECRET_NAMES) if (re.test(name)) return { level: "secret", what };
   // pi's own extension code is read-only for tools: a write the guard can identify is a hard no.
   if (agentExtensions().some(root => inside(p, root))) return AGENT_EXTENSIONS_READONLY;
+  if (taskRules.some(root => inside(p, root))) return TASK_RULES_READONLY;
   for (const g of GUARD_PROJECT) if (inside(p, path.join(cwd, g))) return { level: "guard", what: "the guard's own settings and code" };
   if (agentRoots().some(root => inside(p, root))) return { level: "guard", what: "pi's own settings and extensions" };
   for (const g of GUARD_HOME) if (inside(p, path.join(home, g))) return { level: "guard", what: g === ".pi/agent" ? "pi's own settings and extensions" : "a shell startup file" };
@@ -160,7 +171,7 @@ export function insideProtection(abs: string, cwd: string, access: { write: bool
   const dirs = [abs, realish(abs)];
   const holds = (place: string) => dirs.some(d => d !== place && inside(place, d));
   if (access.readsAll && secretPlaces().some(([place]) => holds(place))) return { level: "secret", what: "a folder that holds secrets" };
-  if (access.write && [...GUARD_PROJECT.map(g => path.join(cwd, g)), ...agentRoots()].some(holds)) return { level: "guard", what: "a folder that holds the guard's own files" };
+  if (access.write && [...GUARD_PROJECT.map(g => path.join(cwd, g)), ...agentRoots(), ...taskRules].some(holds)) return { level: "guard", what: "a folder that holds the guard's own files" };
   // Deleting or moving a folder that holds a login (rm -rf ~/.config) destroys it without reading it.
   if (access.write && secretPlaces().some(([place]) => holds(place))) return { level: "guard", what: "a folder that holds logins or keys" };
   return undefined;
@@ -201,7 +212,7 @@ function expandBraces(word: string, limit = 32): string[] {
 
 /** Whether a shell write glob can select the extension directory or a path below it. */
 export function globMayHitAgentExtensions(word: string, cwd: string): boolean {
-  const roots = agentExtensions().map(root => pathKey(root).split(path.sep));
+  const roots = [...agentExtensions(), ...taskRules].map(root => pathKey(root).split(path.sep));
   return expandBraces(word).some(expanded => {
     const parts = pathKey(path.resolve(cwd, expanded)).split(path.sep);
     const globStar = parts.indexOf("**");
