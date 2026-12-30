@@ -106,7 +106,7 @@ function outcome(fx: EffectFacts, config: Config): { mode: Mode; why: string; so
 
 /** Which rule, approval, setting or effect decides this tool call. */
 export function decide(config: Config, toolName: string, input: Record<string, unknown>, cwd: string, deps: DecideDeps = {}): Decision {
-  const rule = (r: Rule, hits: Span[]): Decision => ({ mode: r.mode, why: r.why, source: r.n === 0 ? "session pattern" : `rule ${r.n} in ${config.source}`, key: `rule:${r.n}:${r.why}`, rule: r, hits });
+  const rule = (r: Rule, hits: Span[]): Decision => ({ mode: r.mode, why: r.why, source: r.n === 0 ? "session pattern" : `rule ${r.n} in ${r.from ?? config.source}`, key: `rule:${r.n}:${r.why}`, rule: r, hits });
   const command = SHELLS.has(toolName) ? String(input.command ?? "") : undefined;
   // Heredocs are grouped only for Bash: PowerShell must never hide purported POSIX literal payloads.
   const heredocs = toolName === "bash";
