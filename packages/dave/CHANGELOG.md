@@ -1,5 +1,9 @@
 # DAVE Core
 
+## [0.2.0-alpha.9]
+
+- **guard:** add rules for one session with --guard-task
+
 ## [0.2.0-alpha.8]
 
 - **skills:** install plan-with-questions with the pi-dave package

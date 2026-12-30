@@ -1,5 +1,9 @@
 # DAVE Guard
 
+## [0.2.0-alpha.9]
+
+- **guard:** add rules for one session with --guard-task
+
 ## [0.2.0-alpha.8]
 
 Version aligned with Core. Standalone Guard behavior is unchanged.
